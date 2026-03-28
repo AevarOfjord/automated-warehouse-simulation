@@ -75,7 +75,7 @@ function drawRack(ctx, rack) {
   }
 
   const labelX = x + width / 2;
-  const labelY = y - 10;
+  const labelY = Math.max(14, y - 10);
   ctx.fillStyle = COLORS.textPrimary;
   ctx.font = '700 14px "Avenir Next", "Trebuchet MS", sans-serif';
   ctx.textAlign = 'center';
@@ -97,6 +97,53 @@ function drawDockQueue(ctx, items, zone, limit = zone.width * zone.height) {
     ctx.strokeStyle = withAlpha('#000000', 0.25);
     ctx.strokeRect(x, y, boxSize, boxSize);
   });
+}
+
+function drawOutboundOrders(ctx, orders, zone, limit = zone.width * zone.height) {
+  orders.slice(0, limit).forEach((order, index) => {
+    const colOffset = index % zone.width;
+    const rowOffset = Math.floor(index / zone.width);
+    const centerX = (zone.colStart + colOffset) * GRID.CELL_SIZE + GRID.CELL_SIZE / 2;
+    const centerY = (zone.rowStart + rowOffset) * GRID.CELL_SIZE + GRID.CELL_SIZE / 2;
+
+    ctx.beginPath();
+    ctx.arc(centerX, centerY, 7, 0, Math.PI * 2);
+    ctx.fillStyle = withAlpha('#ffffff', 0.92);
+    ctx.fill();
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = ITEM_COLORS[order.itemType];
+    ctx.stroke();
+
+    ctx.fillStyle = COLORS.outbound;
+    ctx.font = '700 10px "Avenir Next", "Trebuchet MS", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(order.itemType, centerX, centerY + 0.5);
+  });
+}
+
+function drawParkingSpots(ctx, parkingSpots) {
+  ctx.save();
+  ctx.strokeStyle = withAlpha(COLORS.textSecondary, 0.45);
+  ctx.fillStyle = withAlpha('#ffffff', 0.65);
+  ctx.lineWidth = 1.5;
+  ctx.font = '700 9px "Avenir Next", "Trebuchet MS", sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+
+  parkingSpots.forEach((spot) => {
+    const x = spot.col * GRID.CELL_SIZE + GRID.CELL_SIZE / 2;
+    const y = spot.row * GRID.CELL_SIZE + GRID.CELL_SIZE / 2;
+    ctx.beginPath();
+    ctx.arc(x, y, 7, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = withAlpha(COLORS.textSecondary, 0.7);
+    ctx.fillText('P', x, y + 0.5);
+    ctx.fillStyle = withAlpha('#ffffff', 0.65);
+  });
+
+  ctx.restore();
 }
 
 function drawPaths(ctx, robots) {
@@ -179,8 +226,9 @@ export function WarehouseCanvas({ state }) {
     drawGrid(ctx);
     drawDock(ctx, state.warehouse.dockZones.outbound, COLORS.outbound);
     drawDock(ctx, state.warehouse.dockZones.inbound, COLORS.inbound);
-    drawDockQueue(ctx, state.outboundQueue, state.warehouse.dockZones.outbound);
+    drawParkingSpots(ctx, state.warehouse.parkingSpots);
     drawDockQueue(ctx, state.inboundQueue, state.warehouse.dockZones.inbound);
+    drawOutboundOrders(ctx, state.outboundQueue, state.warehouse.dockZones.outbound);
     [...state.primaryRacks, ...state.bufferRacks].forEach((rack) => drawRack(ctx, rack));
     drawPaths(ctx, state.robots);
     drawRobots(ctx, state.robots);

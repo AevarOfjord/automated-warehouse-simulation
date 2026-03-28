@@ -1,22 +1,22 @@
-import { GRID } from '../constants';
+import { GRID, ROBOT } from '../constants';
 import { manhattanDistance } from '../utils/geometry';
 
 const PRIMARY_RACK_LAYOUT = [
-  { itemType: 'A', positionId: 'A', colStart: 3, rowStart: 2 },
-  { itemType: 'B', positionId: 'B', colStart: 7, rowStart: 2 },
-  { itemType: 'C', positionId: 'C', colStart: 11, rowStart: 2 },
-  { itemType: 'D', positionId: 'D', colStart: 15, rowStart: 2 },
-  { itemType: 'E', positionId: 'E', colStart: 3, rowStart: 9 },
-  { itemType: 'F', positionId: 'F', colStart: 7, rowStart: 9 },
-  { itemType: 'G', positionId: 'G', colStart: 11, rowStart: 9 },
-  { itemType: 'H', positionId: 'H', colStart: 15, rowStart: 9 },
-  { itemType: 'I', positionId: 'I', colStart: 3, rowStart: 16 },
-  { itemType: 'J', positionId: 'J', colStart: 7, rowStart: 16 },
+  { itemType: 'A', positionId: 'A', colStart: 2, rowStart: 0 },
+  { itemType: 'B', positionId: 'B', colStart: 6, rowStart: 0 },
+  { itemType: 'C', positionId: 'C', colStart: 10, rowStart: 0 },
+  { itemType: 'D', positionId: 'D', colStart: 14, rowStart: 0 },
+  { itemType: 'E', positionId: 'E', colStart: 2, rowStart: 7 },
+  { itemType: 'F', positionId: 'F', colStart: 6, rowStart: 7 },
+  { itemType: 'G', positionId: 'G', colStart: 10, rowStart: 7 },
+  { itemType: 'H', positionId: 'H', colStart: 14, rowStart: 7 },
+  { itemType: 'I', positionId: 'I', colStart: 2, rowStart: 14 },
+  { itemType: 'J', positionId: 'J', colStart: 6, rowStart: 14 },
 ];
 
 const BUFFER_RACK_LAYOUT = [
-  { id: 'BUF1', label: 'BUF-1', positionId: 'BUF1', colStart: 11, rowStart: 16 },
-  { id: 'BUF2', label: 'BUF-2', positionId: 'BUF2', colStart: 15, rowStart: 16 },
+  { id: 'BUF1', label: 'BUF-1', positionId: 'BUF1', colStart: 10, rowStart: 14 },
+  { id: 'BUF2', label: 'BUF-2', positionId: 'BUF2', colStart: 14, rowStart: 14 },
 ];
 
 function createRackGeometry(definition, dockCell) {
@@ -47,7 +47,7 @@ function createRackGeometry(definition, dockCell) {
   };
 }
 
-function createNavigabilityGrid(primaryRackPositions, bufferRackPositions, dockZones) {
+function createNavigabilityGrid(primaryRackPositions, bufferRackPositions, dockZones, parkingSpots) {
   const grid = Array.from({ length: GRID.HEIGHT }, (_, row) =>
     Array.from({ length: GRID.WIDTH }, (_, col) => row > 0 && row < GRID.HEIGHT - 1 && col > 0 && col < GRID.WIDTH - 1),
   );
@@ -75,6 +75,10 @@ function createNavigabilityGrid(primaryRackPositions, bufferRackPositions, dockZ
     grid[zone.accessCell.row][zone.accessCell.col] = true;
   }
 
+  for (const spot of parkingSpots) {
+    grid[spot.row][spot.col] = true;
+  }
+
   return grid;
 }
 
@@ -82,25 +86,26 @@ export function createWarehouse() {
   const dockZones = {
     outbound: {
       label: 'OUTBOUND',
-      colStart: 20,
-      rowStart: 2,
+      colStart: 19,
+      rowStart: 0,
       width: 3,
       height: 5,
-      accessCell: { col: 21, row: 3 },
+      accessCell: { col: 20, row: 1 },
     },
     inbound: {
       label: 'INBOUND',
-      colStart: 20,
-      rowStart: 16,
+      colStart: 19,
+      rowStart: 14,
       width: 3,
       height: 5,
-      accessCell: { col: 21, row: 18 },
+      accessCell: { col: 20, row: 16 },
     },
   };
   const dockCells = {
     outbound: dockZones.outbound.accessCell,
     inbound: dockZones.inbound.accessCell,
   };
+  const parkingSpots = ROBOT.HOME_CELLS.map((cell) => ({ ...cell }));
 
   const primaryRackPositions = PRIMARY_RACK_LAYOUT.map((definition) =>
     createRackGeometry(definition, dockCells.outbound),
@@ -110,7 +115,7 @@ export function createWarehouse() {
     createRackGeometry(definition, dockCells.outbound),
   );
 
-  const navigabilityGrid = createNavigabilityGrid(primaryRackPositions, bufferRackPositions, dockZones);
+  const navigabilityGrid = createNavigabilityGrid(primaryRackPositions, bufferRackPositions, dockZones, parkingSpots);
   const aisleCells = [];
 
   for (let row = 0; row < GRID.HEIGHT; row += 1) {
@@ -133,6 +138,7 @@ export function createWarehouse() {
     rackFootprints: [...primaryRackPositions, ...bufferRackPositions],
     docks: dockCells,
     dockZones,
+    parkingSpots,
     aisleCells,
   };
 }

@@ -1,5 +1,5 @@
 import { EVENTS, ROBOT } from '../constants';
-import { cellToPixel, lerpPoint, nearestCellFrom } from '../utils/geometry';
+import { cellToPixel, clamp, lerpPoint, nearestCellFrom } from '../utils/geometry';
 import { appendEventLog } from './stateUtils';
 
 export function createRobot(id, startCell, color) {
@@ -135,8 +135,23 @@ function advanceAlongPath(robot, state) {
   }
 }
 
-export function updateRobotAnimation(robot) {
-  robot.pixelPos = lerpPoint(robot.pixelPos, robot.targetPixelPos, ROBOT.PIXEL_LERP_SPEED);
+export function updateRobotAnimation(robot, tickFraction = 0) {
+  const isMoving = (robot.state === 'MOVING_TO_PICKUP' || robot.state === 'MOVING_TO_DEPOSIT') && robot.path.length > 0;
+
+  if (!isMoving) {
+    const restingPixel = cellToPixel(robot.cell.col, robot.cell.row);
+    robot.pixelPos = restingPixel;
+    robot.targetPixelPos = restingPixel;
+    return;
+  }
+
+  const startPixel = cellToPixel(robot.cell.col, robot.cell.row);
+  const nextCell = robot.path[0];
+  const endPixel = cellToPixel(nextCell.col, nextCell.row);
+  const progress = clamp((robot.moveTimer + tickFraction) / ROBOT.TICKS_PER_CELL, 0, 1);
+
+  robot.pixelPos = lerpPoint(startPixel, endPixel, progress);
+  robot.targetPixelPos = endPixel;
 }
 
 export function robotTick(robot, state) {
@@ -150,6 +165,12 @@ export function robotTick(robot, state) {
 
     case 'MOVING_TO_PICKUP':
       if (robot.path.length === 0) {
+        if (robot.task?.type === 'PARK') {
+          robot.task = null;
+          robot.state = 'IDLE';
+          robot.plannedPath = [];
+          break;
+        }
         robot.state = 'PICKING';
         robot.actionTimer = EVENTS.PICKUP_DURATION_TICKS;
       } else {

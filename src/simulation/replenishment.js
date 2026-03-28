@@ -17,24 +17,29 @@ export function checkReplenishment(state) {
   }
 
   const createdTasks = [];
+  const candidateRacks = [...state.primaryRacks]
+    .filter((rack) => {
+      if (replenishTaskExistsFor(rack.id, state.tasks)) {
+        return false;
+      }
 
-  for (const rack of state.primaryRacks) {
-    if (rack.stockLevel > REPLENISHMENT.THRESHOLD) {
-      continue;
-    }
-    if (replenishTaskExistsFor(rack.id, state.tasks)) {
-      continue;
-    }
+      const bufferSlot = state.storageManager.findBufferItem(rack.itemType);
+      if (!bufferSlot) {
+        return false;
+      }
 
+      const targetSlot = state.storageManager.findEmptySlotInRack(rack.id);
+      if (!targetSlot) {
+        return false;
+      }
+
+      return true;
+    })
+    .sort((a, b) => a.stockLevel - b.stockLevel || a.index - b.index);
+
+  for (const rack of candidateRacks) {
     const bufferSlot = state.storageManager.findBufferItem(rack.itemType);
-    if (!bufferSlot) {
-      continue;
-    }
-
     const targetSlot = state.storageManager.findEmptySlotInRack(rack.id);
-    if (!targetSlot) {
-      continue;
-    }
 
     const idleRobots = state.robots.filter((robot) => robot.state === 'IDLE' && !robot.task);
     const assignedTasks = state.tasks.filter((task) => task.status === 'ASSIGNED');
@@ -71,9 +76,12 @@ export function checkReplenishment(state) {
     state.tasks.push(task);
     createdTasks.push(task);
     appendEventLog(state, {
-      level: 'warning',
+      level: rack.stockLevel <= REPLENISHMENT.THRESHOLD ? 'warning' : 'info',
       category: 'replenishment',
-      message: `Replenishment triggered: Item ${rack.itemType} (rack ${rack.id} at ${rack.stockLevel}/5)`,
+      message:
+        rack.stockLevel <= REPLENISHMENT.THRESHOLD
+          ? `Replenishment triggered: Item ${rack.itemType} (rack ${rack.id} at ${rack.stockLevel}/5)`
+          : `Buffer return triggered: Item ${rack.itemType} moved from buffer back to rack ${rack.id}`,
     });
 
     if (createdTasks.length + activeReplenishments >= REPLENISHMENT.MAX_SIMULTANEOUS_REPLENISH) {

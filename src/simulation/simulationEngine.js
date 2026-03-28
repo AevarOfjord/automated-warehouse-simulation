@@ -261,9 +261,9 @@ export function createSimulationEngine() {
   let paused = false;
   let accumulatedTicks = 0;
 
-  function animateRobots() {
+  function animateRobots(tickFraction = 0) {
     for (const robot of state.robots) {
-      updateRobotAnimation(robot);
+      updateRobotAnimation(robot, tickFraction);
     }
   }
 
@@ -279,7 +279,7 @@ export function createSimulationEngine() {
       }
     }
 
-    animateRobots();
+    animateRobots(accumulatedTicks);
     lastTimestamp = timestamp;
     return createRenderSnapshot(state);
   }

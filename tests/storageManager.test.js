@@ -21,8 +21,8 @@ describe('createStorageManager', () => {
 
     const rackA = storageManager.getPrimaryRacks().find((rack) => rack.id === 'A');
     expect(rackA.positionId).toBe('A');
-    expect(rackA.colStart).toBe(3);
-    expect(rackA.rowStart).toBe(2);
+    expect(rackA.colStart).toBe(2);
+    expect(rackA.rowStart).toBe(0);
     expect(rackA.slots[0].accessCells).toHaveLength(2);
 
     const firstSlot = storageManager.findStorageSlot('A');

@@ -44,6 +44,10 @@ function getTaskDepositCandidates(task) {
   return task.depositOptions?.length ? task.depositOptions : [task.depositCell].filter(Boolean);
 }
 
+function sameCell(a, b) {
+  return Boolean(a && b && a.col === b.col && a.row === b.row);
+}
+
 function nearestDistance(origin, targets) {
   return Math.min(...targets.map((target) => manhattanDistance(origin, target)));
 }
@@ -181,6 +185,71 @@ function assignTaskToRobot(state, task, robot) {
   robot.moveTimer = 0;
 }
 
+function clearParkingTask(robot) {
+  if (robot.task?.type !== 'PARK') {
+    return;
+  }
+
+  robot.task = null;
+  robot.state = 'IDLE';
+  robot.path = [];
+  robot.plannedPath = [];
+  robot.moveTimer = 0;
+}
+
+function isParkingSpotReserved(state, candidate, robotId) {
+  return state.robots.some((robot) => {
+    if (robot.id === robotId) {
+      return false;
+    }
+
+    if (sameCell(robot.cell, candidate)) {
+      return true;
+    }
+
+    return robot.task?.type === 'PARK' && sameCell(robot.task.pickupCell, candidate);
+  });
+}
+
+function parkIdleRobots(state) {
+  const idleRobots = state.robots.filter((robot) => robot.state === 'IDLE' && !robot.task);
+  if (!idleRobots.length) {
+    return false;
+  }
+
+  let parkedAny = false;
+
+  for (const robot of idleRobots) {
+    if (state.warehouse.parkingSpots.some((spot) => sameCell(spot, robot.cell))) {
+      continue;
+    }
+
+    const availableSpots = state.warehouse.parkingSpots.filter((spot) => !isParkingSpotReserved(state, spot, robot.id));
+    if (!availableSpots.length) {
+      continue;
+    }
+
+    const parkingSpot = nearestCellFrom(robot.cell, availableSpots);
+    robot.task = {
+      id: `park_${robot.id}_${state.currentTick}`,
+      type: 'PARK',
+      assignedRobotId: robot.id,
+      status: 'ASSIGNED',
+      createdAt: state.currentTick,
+      assignedAt: state.currentTick,
+      pickupCell: parkingSpot,
+      completedAt: null,
+    };
+    robot.state = 'MOVING_TO_PICKUP';
+    robot.path = [];
+    robot.plannedPath = [];
+    robot.moveTimer = 0;
+    parkedAny = true;
+  }
+
+  return parkedAny;
+}
+
 function getGoalForRobot(robot) {
   if (!robot.task) {
     return null;
@@ -255,6 +324,13 @@ export function fleetManagerTick(state) {
     generateStoreTasks(state);
   }
 
+  const pendingOperationalTasks = state.tasks.some((task) => task.status === 'PENDING');
+  if (pendingOperationalTasks) {
+    for (const robot of state.robots) {
+      clearParkingTask(robot);
+    }
+  }
+
   if (state.currentTick % REPLENISHMENT.CHECK_INTERVAL_TICKS === 0 || state.needsReplenishmentCheck) {
     checkReplenishment(state);
     state.needsReplenishmentCheck = false;
@@ -281,6 +357,12 @@ export function fleetManagerTick(state) {
     }
 
     if (assignmentsChanged) {
+      state.needsReplan = true;
+    }
+  }
+
+  if (!state.tasks.some((task) => task.status === 'PENDING')) {
+    if (parkIdleRobots(state)) {
       state.needsReplan = true;
     }
   }
