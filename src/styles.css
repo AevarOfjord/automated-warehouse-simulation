@@ -144,10 +144,9 @@ button {
 }
 
 .dashboard {
-  display: grid;
-  grid-template-columns: minmax(0, 1.7fr) minmax(280px, 340px);
-  gap: 14px;
-  align-items: start;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
 }
 
 .simulation-column {
@@ -177,8 +176,8 @@ canvas {
 }
 
 .sidebar {
-  display: flex;
-  flex-direction: column;
+  display: grid;
+  grid-template-columns: minmax(0, 1.1fr) minmax(0, 0.9fr);
   gap: 12px;
 }
 
@@ -374,12 +373,8 @@ canvas {
 }
 
 @media (max-width: 1180px) {
-  .dashboard {
-    grid-template-columns: 1fr;
-  }
-
   .sidebar {
-    order: 2;
+    grid-template-columns: 1fr;
   }
 }
 

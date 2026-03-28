@@ -1,14 +1,15 @@
 import { FLEET, REPLENISHMENT } from '../constants';
 import { aStar, pathToCells } from '../utils/pathfinding';
-import { manhattanDistance } from '../utils/geometry';
+import { manhattanDistance, nearestCellFrom } from '../utils/geometry';
 import { CBS } from './cbsPlanner';
 import { checkReplenishment } from './replenishment';
 import { appendEventLog, ensureWaitingEntry, hasOpenTaskFor, nextTaskId, removeWaitingEntry, activeTaskCount } from './stateUtils';
 
 const TASK_PRIORITY = {
-  RETRIEVE: 0,
-  STORE: 1,
-  REPLENISH: 2,
+  CROSS_DOCK: 0,
+  RETRIEVE: 1,
+  STORE: 2,
+  REPLENISH: 3,
 };
 
 function createTaskRecord(state, partialTask) {
@@ -27,15 +28,36 @@ function taskAlreadyExists(state, predicate) {
   return hasOpenTaskFor(state.tasks, predicate);
 }
 
-export function nearestRobot(robots, targetCell) {
+function taskExistsForPackage(state, packageId) {
+  return taskAlreadyExists(state, (task) => task.packageId === packageId);
+}
+
+function taskExistsForOrder(state, orderId) {
+  return taskAlreadyExists(state, (task) => task.orderId === orderId);
+}
+
+function getTaskPickupCandidates(task) {
+  return task.pickupOptions?.length ? task.pickupOptions : [task.pickupCell].filter(Boolean);
+}
+
+function getTaskDepositCandidates(task) {
+  return task.depositOptions?.length ? task.depositOptions : [task.depositCell].filter(Boolean);
+}
+
+function nearestDistance(origin, targets) {
+  return Math.min(...targets.map((target) => manhattanDistance(origin, target)));
+}
+
+export function nearestRobot(robots, targetCellOrCells) {
+  const targets = Array.isArray(targetCellOrCells) ? targetCellOrCells : [targetCellOrCells];
   return robots.reduce((best, robot) =>
-    manhattanDistance(robot.cell, targetCell) < manhattanDistance(best.cell, targetCell) ? robot : best,
+    nearestDistance(robot.cell, targets) < nearestDistance(best.cell, targets) ? robot : best,
   );
 }
 
 export function generateStoreTasks(state) {
   for (const pkg of state.inboundQueue) {
-    if (taskAlreadyExists(state, (task) => task.type === 'STORE' && task.packageId === pkg.id)) {
+    if (taskExistsForPackage(state, pkg.id)) {
       continue;
     }
 
@@ -67,7 +89,35 @@ export function generateStoreTasks(state) {
         itemType: pkg.itemType,
         pickupCell: state.warehouse.docks.inbound,
         depositCell: targetSlot.cell,
+        depositOptions: targetSlot.accessCells,
         targetSlotId: targetSlot.id,
+      }),
+    );
+  }
+}
+
+export function generateCrossDockTasks(state) {
+  for (const order of state.outboundQueue) {
+    if (taskExistsForOrder(state, order.id)) {
+      continue;
+    }
+
+    const inboundPackage = state.inboundQueue.find(
+      (pkg) => pkg.itemType === order.itemType && !taskExistsForPackage(state, pkg.id),
+    );
+
+    if (!inboundPackage) {
+      continue;
+    }
+
+    state.tasks.push(
+      createTaskRecord(state, {
+        type: 'CROSS_DOCK',
+        orderId: order.id,
+        packageId: inboundPackage.id,
+        itemType: order.itemType,
+        pickupCell: state.warehouse.docks.inbound,
+        depositCell: state.warehouse.docks.outbound,
       }),
     );
   }
@@ -75,7 +125,7 @@ export function generateStoreTasks(state) {
 
 export function generateRetrieveTasks(state) {
   for (const order of state.outboundQueue) {
-    if (taskAlreadyExists(state, (task) => task.type === 'RETRIEVE' && task.orderId === order.id)) {
+    if (taskExistsForOrder(state, order.id)) {
       continue;
     }
 
@@ -107,6 +157,7 @@ export function generateRetrieveTasks(state) {
         itemType: order.itemType,
         packageId: sourceSlot.packageId,
         pickupCell: sourceSlot.cell,
+        pickupOptions: sourceSlot.accessCells,
         depositCell: state.warehouse.docks.outbound,
         sourceSlotId: sourceSlot.id,
       }),
@@ -115,6 +166,12 @@ export function generateRetrieveTasks(state) {
 }
 
 function assignTaskToRobot(state, task, robot) {
+  if (task.pickupOptions?.length) {
+    task.pickupCell = nearestCellFrom(robot.cell, task.pickupOptions);
+  }
+  if (task.depositOptions?.length) {
+    task.depositCell = nearestCellFrom(task.pickupCell ?? robot.cell, task.depositOptions);
+  }
   task.assignedRobotId = robot.id;
   task.assignedAt = state.currentTick;
   task.status = 'ASSIGNED';
@@ -193,6 +250,7 @@ export function replanAllRobots(state) {
 
 export function fleetManagerTick(state) {
   if (activeTaskCount(state.tasks) < FLEET.MAX_TASKS_IN_FLIGHT) {
+    generateCrossDockTasks(state);
     generateRetrieveTasks(state);
     generateStoreTasks(state);
   }
@@ -216,7 +274,7 @@ export function fleetManagerTick(state) {
       if (!availableRobots.length) {
         break;
       }
-      const robot = nearestRobot(availableRobots, task.pickupCell);
+      const robot = nearestRobot(availableRobots, getTaskPickupCandidates(task));
       assignTaskToRobot(state, task, robot);
       assignedRobotIds.add(robot.id);
       assignmentsChanged = true;

@@ -19,16 +19,36 @@ function drawGrid(ctx) {
     ctx.lineTo(GRID.CANVAS_WIDTH, y);
     ctx.stroke();
   }
+
+  for (let row = 0; row < GRID.HEIGHT; row += 1) {
+    for (let col = 0; col < GRID.WIDTH; col += 1) {
+      const x = col * GRID.CELL_SIZE + GRID.CELL_SIZE / 2;
+      const y = row * GRID.CELL_SIZE + GRID.CELL_SIZE / 2;
+      ctx.beginPath();
+      ctx.arc(x, y, 1.5, 0, Math.PI * 2);
+      ctx.fillStyle = withAlpha('#000000', 0.12);
+      ctx.fill();
+    }
+  }
 }
 
-function drawDock(ctx, label, colStart, rowStart, color) {
+function drawDock(ctx, zone, color) {
   ctx.fillStyle = color;
-  ctx.fillRect(colStart * GRID.CELL_SIZE, rowStart * GRID.CELL_SIZE, GRID.CELL_SIZE * 3, GRID.CELL_SIZE * 3);
+  ctx.fillRect(
+    zone.colStart * GRID.CELL_SIZE,
+    zone.rowStart * GRID.CELL_SIZE,
+    GRID.CELL_SIZE * zone.width,
+    GRID.CELL_SIZE * zone.height,
+  );
   ctx.fillStyle = withAlpha('#ffffff', 0.88);
   ctx.font = '700 12px "Avenir Next", "Trebuchet MS", sans-serif';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText(label, (colStart + 1.5) * GRID.CELL_SIZE, (rowStart + 1.5) * GRID.CELL_SIZE);
+  ctx.fillText(
+    zone.label,
+    (zone.colStart + zone.width / 2) * GRID.CELL_SIZE,
+    (zone.rowStart + zone.height / 2) * GRID.CELL_SIZE,
+  );
 }
 
 function drawRack(ctx, rack) {
@@ -45,12 +65,13 @@ function drawRack(ctx, rack) {
   ctx.strokeRect(x + 1, y + 1, width - 2, height - 2);
 
   for (const slot of rack.slots) {
-    const slotX = slot.cell.col * GRID.CELL_SIZE;
-    const slotY = slot.cell.row * GRID.CELL_SIZE;
+    const slotSize = Math.min(GRID.CELL_SIZE - 8, width - 14);
+    const slotX = x + width / 2 - slotSize / 2;
+    const slotY = y + slot.index * GRID.CELL_SIZE + (GRID.CELL_SIZE - slotSize) / 2;
     ctx.fillStyle = slot.packageId ? ITEM_COLORS[slot.itemType] : COLORS.rackSlotEmpty;
-    ctx.fillRect(slotX + 4, slotY + 4, GRID.CELL_SIZE - 8, GRID.CELL_SIZE - 8);
+    ctx.fillRect(slotX, slotY, slotSize, slotSize);
     ctx.strokeStyle = withAlpha('#000000', 0.2);
-    ctx.strokeRect(slotX + 4, slotY + 4, GRID.CELL_SIZE - 8, GRID.CELL_SIZE - 8);
+    ctx.strokeRect(slotX, slotY, slotSize, slotSize);
   }
 
   const labelX = x + width / 2;
@@ -59,22 +80,22 @@ function drawRack(ctx, rack) {
   ctx.font = '700 14px "Avenir Next", "Trebuchet MS", sans-serif';
   ctx.textAlign = 'center';
   ctx.fillText(rack.label ?? rack.id, labelX, labelY);
-
-  const barX = x + width + 6;
-  for (let index = 0; index < 5; index += 1) {
-    ctx.fillStyle = index < rack.stockLevel ? (rack.stockLevel <= 2 ? COLORS.warning : COLORS.success) : withAlpha('#000000', 0.08);
-    ctx.fillRect(barX, y + index * 18 + 6, 8, 12);
-  }
 }
 
-function drawInboundQueue(ctx, inboundQueue) {
-  inboundQueue.slice(0, 5).forEach((pkg, index) => {
-    const x = 28 * GRID.CELL_SIZE + 6 + (index % 3) * 14;
-    const y = 20 * GRID.CELL_SIZE + 6 + Math.floor(index / 3) * 14;
-    ctx.fillStyle = ITEM_COLORS[pkg.itemType];
-    ctx.fillRect(x, y, 12, 12);
+function drawDockQueue(ctx, items, zone, limit = zone.width * zone.height) {
+  items.slice(0, limit).forEach((item, index) => {
+    const colOffset = index % zone.width;
+    const rowOffset = Math.floor(index / zone.width);
+    const cellX = (zone.colStart + colOffset) * GRID.CELL_SIZE;
+    const cellY = (zone.rowStart + rowOffset) * GRID.CELL_SIZE;
+    const boxSize = 12;
+    const x = cellX + (GRID.CELL_SIZE - boxSize) / 2;
+    const y = cellY + (GRID.CELL_SIZE - boxSize) / 2;
+
+    ctx.fillStyle = ITEM_COLORS[item.itemType];
+    ctx.fillRect(x, y, boxSize, boxSize);
     ctx.strokeStyle = withAlpha('#000000', 0.25);
-    ctx.strokeRect(x, y, 12, 12);
+    ctx.strokeRect(x, y, boxSize, boxSize);
   });
 }
 
@@ -156,10 +177,11 @@ export function WarehouseCanvas({ state }) {
     ctx.fillRect(0, 0, GRID.CANVAS_WIDTH, GRID.CANVAS_HEIGHT);
 
     drawGrid(ctx);
-    drawDock(ctx, 'OUTBOUND', 28, 1, COLORS.outbound);
-    drawDock(ctx, 'INBOUND', 28, 20, COLORS.inbound);
+    drawDock(ctx, state.warehouse.dockZones.outbound, COLORS.outbound);
+    drawDock(ctx, state.warehouse.dockZones.inbound, COLORS.inbound);
+    drawDockQueue(ctx, state.outboundQueue, state.warehouse.dockZones.outbound);
+    drawDockQueue(ctx, state.inboundQueue, state.warehouse.dockZones.inbound);
     [...state.primaryRacks, ...state.bufferRacks].forEach((rack) => drawRack(ctx, rack));
-    drawInboundQueue(ctx, state.inboundQueue);
     drawPaths(ctx, state.robots);
     drawRobots(ctx, state.robots);
   }, [state]);

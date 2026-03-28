@@ -1,5 +1,5 @@
 import { EVENTS, ROBOT } from '../constants';
-import { cellToPixel, lerpPoint } from '../utils/geometry';
+import { cellToPixel, lerpPoint, nearestCellFrom } from '../utils/geometry';
 import { appendEventLog } from './stateUtils';
 
 export function createRobot(id, startCell, color) {
@@ -39,7 +39,7 @@ function claimPackage(robot, state) {
     return null;
   }
 
-  if (task.type === 'STORE') {
+  if (task.type === 'STORE' || task.type === 'CROSS_DOCK') {
     removeInboundPackage(state, task.packageId);
     const packageRecord = state.packages[task.packageId];
     packageRecord.location = 'robot';
@@ -72,7 +72,7 @@ function completeTask(robot, state) {
     robot.carryingPackage.robotId = null;
   }
 
-  if (task.type === 'RETRIEVE') {
+  if (task.type === 'RETRIEVE' || task.type === 'CROSS_DOCK') {
     removeOutboundOrder(state, task.orderId);
     state.metrics.outboundCompleted += 1;
     state.metrics.totalThroughput += 1;
@@ -92,21 +92,28 @@ function completeTask(robot, state) {
     appendEventLog(state, {
       level: 'success',
       category: 'task',
-      message: `R${robot.id} stored Item ${task.itemType} at ${task.targetSlotId}`,
+      message: `R${robot.id} stored Item ${task.itemType} (${task.packageId}) at ${task.targetSlotId}`,
     });
   }
   if (task.type === 'RETRIEVE') {
     appendEventLog(state, {
       level: 'success',
       category: 'task',
-      message: `R${robot.id} retrieved Item ${task.itemType} from ${task.sourceSlotId} to outbound dock`,
+      message: `R${robot.id} retrieved Item ${task.itemType} (${task.packageId}) from ${task.sourceSlotId} to outbound dock`,
+    });
+  }
+  if (task.type === 'CROSS_DOCK') {
+    appendEventLog(state, {
+      level: 'success',
+      category: 'task',
+      message: `R${robot.id} cross-docked Item ${task.itemType} (${task.packageId}) from inbound to outbound`,
     });
   }
   if (task.type === 'REPLENISH') {
     appendEventLog(state, {
       level: 'warning',
       category: 'replenishment',
-      message: `R${robot.id} replenished Item ${task.itemType} from ${task.sourceSlotId} to ${task.targetSlotId}`,
+      message: `R${robot.id} replenished Item ${task.itemType} (${task.packageId}) from ${task.sourceSlotId} to ${task.targetSlotId}`,
     });
   }
 
@@ -154,6 +161,9 @@ export function robotTick(robot, state) {
       robot.actionTimer -= 1;
       if (robot.actionTimer <= 0) {
         robot.carryingPackage = claimPackage(robot, state);
+        if (robot.task?.depositOptions?.length) {
+          robot.task.depositCell = nearestCellFrom(robot.cell, robot.task.depositOptions);
+        }
         robot.state = 'MOVING_TO_DEPOSIT';
         state.needsReplan = true;
       }

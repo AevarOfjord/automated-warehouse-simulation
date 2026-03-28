@@ -1,9 +1,9 @@
 export const GRID = {
-  WIDTH: 32,
-  HEIGHT: 24,
+  WIDTH: 24,
+  HEIGHT: 23,
   CELL_SIZE: 24,
-  CANVAS_WIDTH: 768,
-  CANVAS_HEIGHT: 576,
+  CANVAS_WIDTH: 576,
+  CANVAS_HEIGHT: 552,
 };
 
 export const STORAGE = {
@@ -27,7 +27,7 @@ export const EVENTS = {
 };
 
 export const FLEET = {
-  ROBOT_COUNT: 3,
+  ROBOT_COUNT: 5,
   REPLAN_ON_CONFLICT: true,
   MAX_TASKS_IN_FLIGHT: 9,
   ASSIGNMENT_INTERVAL_TICKS: 5,
@@ -39,9 +39,11 @@ export const ROBOT = {
   DEPOSIT_DURATION_TICKS: EVENTS.DEPOSIT_DURATION_TICKS,
   PIXEL_LERP_SPEED: 0.25,
   HOME_CELLS: [
-    { col: 22, row: 21 },
-    { col: 22, row: 12 },
-    { col: 22, row: 2 },
+    { col: 19, row: 18 },
+    { col: 18, row: 14 },
+    { col: 19, row: 10 },
+    { col: 18, row: 6 },
+    { col: 19, row: 4 },
   ],
 };
 

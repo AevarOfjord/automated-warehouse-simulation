@@ -38,9 +38,11 @@ export function checkReplenishment(state) {
 
     const idleRobots = state.robots.filter((robot) => robot.state === 'IDLE' && !robot.task);
     const assignedTasks = state.tasks.filter((task) => task.status === 'ASSIGNED');
-    const onlyRetrieveTasks = assignedTasks.length > 0 && assignedTasks.every((task) => task.type === 'RETRIEVE');
+    const onlyOutboundTasks =
+      assignedTasks.length > 0 &&
+      assignedTasks.every((task) => task.type === 'RETRIEVE' || task.type === 'CROSS_DOCK');
 
-    if (idleRobots.length === 0 && !onlyRetrieveTasks) {
+    if (idleRobots.length === 0 && !onlyOutboundTasks) {
       continue;
     }
 
@@ -53,7 +55,9 @@ export function checkReplenishment(state) {
       itemType: rack.itemType,
       packageId: bufferSlot.packageId,
       pickupCell: bufferSlot.cell,
+      pickupOptions: bufferSlot.accessCells,
       depositCell: targetSlot.cell,
+      depositOptions: targetSlot.accessCells,
       sourceSlotId: bufferSlot.id,
       targetSlotId: targetSlot.id,
       targetRackId: rack.id,

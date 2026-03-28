@@ -5,7 +5,7 @@ Autonomous warehouse fulfillment simulation built with React, Canvas, and plain 
 ## Features
 
 - Browser-only simulation with no backend or install-time services
-- 32x24 warehouse layout with ABC slotting across 10 primary racks and 2 buffer racks
+- 32x24 warehouse layout with a fixed alphabetical rack grid across 10 primary racks and 2 buffer racks
 - Three autonomous robots executing `STORE`, `RETRIEVE`, and `REPLENISH` tasks
 - Conflict-free multi-robot path planning with CBS and time-expanded A*
 - Live metrics for throughput, planner load, rack occupancy, queue depth, and event history
@@ -14,7 +14,7 @@ Autonomous warehouse fulfillment simulation built with React, Canvas, and plain 
 ## Architecture
 
 - `src/simulation/warehouse.js`: warehouse geometry, rack placement, navigability grid
-- `src/simulation/storageManager.js`: slot assignment, reservations, primary/buffer behavior, ABC slotting
+- `src/simulation/storageManager.js`: slot assignment, reservations, primary/buffer behavior, and popularity weighting
 - `src/simulation/cbsPlanner.js`: CBS high-level search and conflict detection
 - `src/simulation/robot.js`: robot state machine, pickup/deposit timing, task completion
 - `src/simulation/fleetManager.js`: task generation, prioritization, assignment, replanning
@@ -27,9 +27,9 @@ Autonomous warehouse fulfillment simulation built with React, Canvas, and plain 
 
 The fleet manager replans all active robots together whenever assignments or goals change. A root node plans each robot independently, conflicts are detected in the joint plan, and child nodes add robot-specific constraints until the planner finds a conflict-free set of paths.
 
-### ABC Slotting
+### Demand Weighting
 
-Item popularity is randomized at startup. The most popular item types are assigned to the rack positions nearest the outbound dock, which reduces expected outbound travel distance versus a random rack assignment baseline.
+Item popularity is randomized at startup and drives inbound/outbound demand rates. The rack layout remains fixed in alphabetical order so the warehouse stays visually legible while the metrics still show how demand concentration affects travel distance.
 
 ### Replenishment
 

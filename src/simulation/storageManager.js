@@ -10,7 +10,9 @@ function normalizeRack(definition, itemType, index, popularityRank) {
     index: slotIndex,
     itemType: itemType ?? null,
     packageId: null,
-    cell,
+    cell: definition.slotAccessCells[slotIndex][1],
+    accessCells: definition.slotAccessCells[slotIndex],
+    visualCell: cell,
     reserved: false,
     reservedPackageId: null,
   }));
@@ -22,6 +24,7 @@ function normalizeRack(definition, itemType, index, popularityRank) {
     positionId: definition.positionId ?? definition.id,
     popularityRank,
     slotCells: definition.slotCells,
+    slotAccessCells: definition.slotAccessCells,
     colStart: definition.colStart,
     rowStart: definition.rowStart,
     colEnd: definition.colEnd,
@@ -76,24 +79,24 @@ export function createStorageManager(warehouse) {
     }, {});
 
     const sortedItemTypes = [...STORAGE.ITEM_TYPES].sort((a, b) => popularity[b] - popularity[a]);
-    const sortedPositions = [...warehouse.primaryRackPositions].sort(
-      (a, b) => a.distanceToOutbound - b.distanceToOutbound,
+    const popularityRanks = Object.fromEntries(
+      sortedItemTypes.map((itemType, index) => [itemType, index + 1]),
     );
 
-    primaryRacks = sortedItemTypes.map((itemType, index) =>
-      normalizeRack(sortedPositions[index], itemType, index, index + 1),
+    primaryRacks = warehouse.primaryRackPositions.map((definition, index) =>
+      normalizeRack(definition, definition.itemType, index, popularityRanks[definition.itemType]),
     );
     updateRackStockLevels();
 
-    const weightedAssignedDistance = sortedItemTypes.reduce(
-      (sum, itemType, index) => sum + popularity[itemType] * sortedPositions[index].distanceToOutbound,
+    const weightedAssignedDistance = primaryRacks.reduce(
+      (sum, rack) => sum + popularity[rack.itemType] * rack.distanceToOutbound,
       0,
     );
     const averagePositionDistance =
-      sortedPositions.reduce((sum, position) => sum + position.distanceToOutbound, 0) / sortedPositions.length;
+      primaryRacks.reduce((sum, rack) => sum + rack.distanceToOutbound, 0) / primaryRacks.length;
     const totalWeight = Object.values(popularity).reduce((sum, value) => sum + value, 0) || 1;
     const randomBaselineDistance = averagePositionDistance * totalWeight;
-    const gainPercent = Math.max(0, ((randomBaselineDistance - weightedAssignedDistance) / randomBaselineDistance) * 100);
+    const gainPercent = ((randomBaselineDistance - weightedAssignedDistance) / randomBaselineDistance) * 100;
 
     slottingStats = {
       weightedAssignedDistance,

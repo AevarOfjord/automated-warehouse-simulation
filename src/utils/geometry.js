@@ -54,3 +54,13 @@ export function average(values) {
   }
   return values.reduce((sum, value) => sum + value, 0) / values.length;
 }
+
+export function nearestCellFrom(origin, candidates = []) {
+  if (!candidates.length) {
+    return null;
+  }
+
+  return candidates.reduce((best, candidate) =>
+    manhattanDistance(origin, candidate) < manhattanDistance(origin, best) ? candidate : best,
+  );
+}

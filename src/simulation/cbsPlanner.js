@@ -9,6 +9,29 @@ export function sumPathLengths(paths) {
   return Object.values(paths).reduce((sum, path) => sum + path.length, 0);
 }
 
+function orientation(a, b, c) {
+  return (b.row - a.row) * (c.col - b.col) - (b.col - a.col) * (c.row - b.row);
+}
+
+function segmentsIntersectStrict(a, b, c, d) {
+  const endpoints = [
+    `${a.col},${a.row}`,
+    `${b.col},${b.row}`,
+    `${c.col},${c.row}`,
+    `${d.col},${d.row}`,
+  ];
+  if (new Set(endpoints).size < 4) {
+    return false;
+  }
+
+  const o1 = orientation(a, b, c);
+  const o2 = orientation(a, b, d);
+  const o3 = orientation(c, d, a);
+  const o4 = orientation(c, d, b);
+
+  return Math.sign(o1) !== Math.sign(o2) && Math.sign(o3) !== Math.sign(o4);
+}
+
 export function findFirstConflict(paths) {
   const robotIds = Object.keys(paths);
   const maxT = Math.max(...Object.values(paths).map((path) => path.length), 0);
@@ -45,8 +68,29 @@ export function findFirstConflict(paths) {
               type: 'edge',
               robot1: Number(robotI),
               robot2: Number(robotJ),
+              robot1FromCol: prevI.col,
+              robot1FromRow: prevI.row,
               robot1Col: posI.col,
               robot1Row: posI.row,
+              robot2FromCol: prevJ.col,
+              robot2FromRow: prevJ.row,
+              robot2Col: posJ.col,
+              robot2Row: posJ.row,
+              t,
+            };
+          }
+
+          if (segmentsIntersectStrict(prevI, posI, prevJ, posJ)) {
+            return {
+              type: 'edge',
+              robot1: Number(robotI),
+              robot2: Number(robotJ),
+              robot1FromCol: prevI.col,
+              robot1FromRow: prevI.row,
+              robot1Col: posI.col,
+              robot1Row: posI.row,
+              robot2FromCol: prevJ.col,
+              robot2FromRow: prevJ.row,
               robot2Col: posJ.col,
               robot2Row: posJ.row,
               t,
@@ -103,16 +147,32 @@ export function CBS(robots, goals, navigabilityGrid) {
 
     for (const robotId of [conflict.robot1, conflict.robot2]) {
       const robot = robots.find((candidate) => candidate.id === robotId);
-      const constraintCell =
+      const constraint =
         conflict.type === 'edge'
           ? robotId === conflict.robot1
-            ? { col: conflict.robot1Col, row: conflict.robot1Row }
-            : { col: conflict.robot2Col, row: conflict.robot2Row }
-          : { col: conflict.col, row: conflict.row };
+            ? {
+                type: 'edge',
+                robotId,
+                fromCol: conflict.robot1FromCol ?? robot.cell.col,
+                fromRow: conflict.robot1FromRow ?? robot.cell.row,
+                toCol: conflict.robot1Col,
+                toRow: conflict.robot1Row,
+                t: conflict.t,
+              }
+            : {
+                type: 'edge',
+                robotId,
+                fromCol: conflict.robot2FromCol ?? robot.cell.col,
+                fromRow: conflict.robot2FromRow ?? robot.cell.row,
+                toCol: conflict.robot2Col,
+                toRow: conflict.robot2Row,
+                t: conflict.t,
+              }
+          : { robotId, col: conflict.col, row: conflict.row, t: conflict.t };
       const child = {
         constraints: [
           ...node.constraints,
-          { robotId, col: constraintCell.col, row: constraintCell.row, t: conflict.t },
+          constraint,
         ],
         paths: { ...node.paths },
         cost: 0,

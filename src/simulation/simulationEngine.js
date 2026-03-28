@@ -223,7 +223,7 @@ export function initSimulationState() {
   appendEventLog(state, {
     level: 'info',
     category: 'system',
-    message: 'Simulation initialized: ABC slotting assigned and warehouse seeded',
+    message: 'Simulation initialized: rack grid ready and warehouse seeded',
   });
   updateMetricsHistory(state);
   return state;

@@ -17,5 +17,7 @@ export default defineConfig({
   },
   test: {
     environment: 'node',
+    maxWorkers: 1,
+    minWorkers: 1,
   },
 });

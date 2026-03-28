@@ -105,8 +105,8 @@ export function MetricsPanel({ metrics, popularity }) {
           <p>Robot distance: {metrics.totalRobotDistance} cells</p>
         </div>
         <div>
-          <h3>ABC Slotting</h3>
-          <p>Efficiency gain: {metrics.slotting.gainPercent.toFixed(0)}%</p>
+          <h3>Demand Profile</h3>
+          <p>Layout score: {metrics.slotting.gainPercent.toFixed(0)}%</p>
           <p>Weighted distance: {metrics.slotting.weightedAssignedDistance.toFixed(0)}</p>
           <p>Random baseline: {metrics.slotting.randomBaselineDistance.toFixed(0)}</p>
           <p className="small-note">Top demand: {popularityEntries.map(([item]) => item).join(', ')}</p>

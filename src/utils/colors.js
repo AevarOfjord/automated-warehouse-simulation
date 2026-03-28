@@ -18,6 +18,8 @@ export const COLORS = {
   robot0: '#D85A30',
   robot1: '#1D9E75',
   robot2: '#534AB7',
+  robot3: '#B74A6C',
+  robot4: '#247C99',
 };
 
 export const ITEM_COLORS = {
@@ -33,7 +35,7 @@ export const ITEM_COLORS = {
   J: '#BA7517',
 };
 
-export const ROBOT_COLORS = [COLORS.robot0, COLORS.robot1, COLORS.robot2];
+export const ROBOT_COLORS = [COLORS.robot0, COLORS.robot1, COLORS.robot2, COLORS.robot3, COLORS.robot4];
 
 export function darken(hexColor, amount = 0.2) {
   const value = hexColor.replace('#', '');

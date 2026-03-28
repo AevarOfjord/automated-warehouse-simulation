@@ -1,5 +1,5 @@
-import { GRID, SIMULATION } from '../constants';
-import { isNavigable, keyCell, manhattanDistance } from './geometry';
+import { GRID } from '../constants';
+import { isNavigable, keyCell } from './geometry';
 
 class MinHeap {
   constructor(compareFn = (a, b) => a.priority - b.priority) {
@@ -84,18 +84,61 @@ function stateKey(col, row, t) {
 }
 
 function isConstrained(col, row, t, constraints) {
-  return constraints.some((constraint) => constraint.col === col && constraint.row === row && constraint.t === t);
+  return constraints.some(
+    (constraint) =>
+      constraint.type !== 'edge' && constraint.col === col && constraint.row === row && constraint.t === t,
+  );
+}
+
+function isEdgeConstrained(fromCol, fromRow, toCol, toRow, t, constraints) {
+  return constraints.some(
+    (constraint) =>
+      constraint.type === 'edge' &&
+      constraint.t === t &&
+      constraint.fromCol === fromCol &&
+      constraint.fromRow === fromRow &&
+      constraint.toCol === toCol &&
+      constraint.toRow === toRow,
+  );
+}
+
+function octileDistance(a, b) {
+  const dx = Math.abs(a.col - b.col);
+  const dy = Math.abs(a.row - b.row);
+  const diagonal = Math.min(dx, dy);
+  const straight = Math.max(dx, dy) - diagonal;
+  return diagonal * Math.SQRT2 + straight;
 }
 
 function getNeighbors(node, grid) {
   const candidates = [
-    { col: node.col + 1, row: node.row },
-    { col: node.col - 1, row: node.row },
-    { col: node.col, row: node.row + 1 },
-    { col: node.col, row: node.row - 1 },
-    { col: node.col, row: node.row },
+    { col: node.col + 1, row: node.row, cost: 1 },
+    { col: node.col - 1, row: node.row, cost: 1 },
+    { col: node.col, row: node.row + 1, cost: 1 },
+    { col: node.col, row: node.row - 1, cost: 1 },
+    { col: node.col + 1, row: node.row + 1, cost: Math.SQRT2 },
+    { col: node.col + 1, row: node.row - 1, cost: Math.SQRT2 },
+    { col: node.col - 1, row: node.row + 1, cost: Math.SQRT2 },
+    { col: node.col - 1, row: node.row - 1, cost: Math.SQRT2 },
+    { col: node.col, row: node.row, cost: 1 },
   ];
-  return candidates.filter((cell) => isNavigable(cell.col, cell.row, grid));
+
+  return candidates.filter((cell) => {
+    if (!isNavigable(cell.col, cell.row, grid)) {
+      return false;
+    }
+
+    const deltaCol = cell.col - node.col;
+    const deltaRow = cell.row - node.row;
+    if (Math.abs(deltaCol) === 1 && Math.abs(deltaRow) === 1) {
+      return (
+        isNavigable(node.col + deltaCol, node.row, grid) &&
+        isNavigable(node.col, node.row + deltaRow, grid)
+      );
+    }
+
+    return true;
+  });
 }
 
 export function aStar(start, goal, navigabilityGrid, constraints = []) {
@@ -114,7 +157,7 @@ export function aStar(start, goal, navigabilityGrid, constraints = []) {
     row: start.row,
     t: 0,
     g: 0,
-    h: manhattanDistance(start, goal),
+    h: octileDistance(start, goal),
     parent: null,
   };
 
@@ -147,9 +190,12 @@ export function aStar(start, goal, navigabilityGrid, constraints = []) {
       if (isConstrained(neighbor.col, neighbor.row, nextT, constraints)) {
         continue;
       }
+      if (isEdgeConstrained(current.col, current.row, neighbor.col, neighbor.row, nextT, constraints)) {
+        continue;
+      }
 
       const nextKey = stateKey(neighbor.col, neighbor.row, nextT);
-      const nextG = current.g + 1;
+      const nextG = current.g + neighbor.cost;
       const previousBest = bestCost.get(nextKey);
 
       if (previousBest !== undefined && previousBest <= nextG) {
@@ -162,7 +208,7 @@ export function aStar(start, goal, navigabilityGrid, constraints = []) {
         row: neighbor.row,
         t: nextT,
         g: nextG,
-        h: manhattanDistance(neighbor, goal),
+        h: octileDistance(neighbor, goal),
         parent: current,
       });
     }

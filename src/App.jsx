@@ -51,7 +51,7 @@ export default function App() {
       <header className="topbar">
         <h1>Automated Warehouse</h1>
         <p className="hero-copy">
-          Three robots coordinate inbound storage, outbound retrieval, ABC slotting, and replenishment with
+          Five robots coordinate inbound storage, outbound retrieval, demand-weighted inventory flow, and replenishment with
           conflict-free path planning.
         </p>
       </header>
