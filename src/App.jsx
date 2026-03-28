@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from 'react';
+import { memo, startTransition, useEffect, useRef, useState } from 'react';
+import { SIMULATION } from './constants';
 import { createSimulationEngine } from './simulation/simulationEngine';
 import { SpeedControl } from './components/SpeedControl';
 import { WarehouseCanvas } from './components/WarehouseCanvas';
@@ -7,13 +8,29 @@ import { RackStatusGrid } from './components/RackStatusGrid';
 import { EventLog } from './components/EventLog';
 import { formatSimTime } from './utils/geometry';
 
+const InfoBar = memo(function InfoBar({ state, speed }) {
+  return (
+    <section className="info-bar">
+      <span>Sim time: {formatSimTime(state.simulationSeconds)}</span>
+      <span>Speed: {speed}x</span>
+      <span>Packages in: {state.metrics.inboundReceived}</span>
+      <span>Packages out: {state.metrics.outboundCompleted}</span>
+      <span>Robots active: {state.metrics.robotsActive}</span>
+      <span>Inbound queue: {state.metrics.queueDepth.inbound}</span>
+      <span>Outbound queue: {state.metrics.queueDepth.outbound}</span>
+    </section>
+  );
+});
+
 export default function App() {
   const engineRef = useRef(null);
+  const lastDashboardRefreshRef = useRef(0);
   if (!engineRef.current) {
     engineRef.current = createSimulationEngine();
   }
 
-  const [renderState, setRenderState] = useState(() => engineRef.current.getState());
+  const [frameState, setFrameState] = useState(() => engineRef.current.getFrameState());
+  const [dashboardState, setDashboardState] = useState(() => engineRef.current.getDashboardState());
   const [paused, setPaused] = useState(() => engineRef.current.isPaused());
   const [speed, setSpeed] = useState(() => engineRef.current.getSpeed());
 
@@ -21,7 +38,16 @@ export default function App() {
     let animationFrameId = 0;
 
     const frame = (timestamp) => {
-      setRenderState(engineRef.current.tick(timestamp));
+      setFrameState(engineRef.current.tick(timestamp));
+      if (
+        lastDashboardRefreshRef.current === 0 ||
+        timestamp - lastDashboardRefreshRef.current >= SIMULATION.DASHBOARD_REFRESH_MS
+      ) {
+        lastDashboardRefreshRef.current = timestamp;
+        startTransition(() => {
+          setDashboardState(engineRef.current.getDashboardState());
+        });
+      }
       animationFrameId = window.requestAnimationFrame(frame);
     };
 
@@ -42,8 +68,10 @@ export default function App() {
   const handleReset = () => {
     engineRef.current.reset();
     engineRef.current.resume();
+    lastDashboardRefreshRef.current = 0;
     setPaused(false);
-    setRenderState(engineRef.current.getState());
+    setFrameState(engineRef.current.getFrameState());
+    setDashboardState(engineRef.current.getDashboardState());
   };
 
   return (
@@ -66,27 +94,19 @@ export default function App() {
         />
       </section>
 
-      <section className="info-bar">
-        <span>Sim time: {formatSimTime(renderState.simulationSeconds)}</span>
-        <span>Speed: {speed}x</span>
-        <span>Packages in: {renderState.metrics.inboundReceived}</span>
-        <span>Packages out: {renderState.metrics.outboundCompleted}</span>
-        <span>Robots active: {renderState.metrics.robotsActive}</span>
-        <span>Inbound queue: {renderState.metrics.queueDepth.inbound}</span>
-        <span>Outbound queue: {renderState.metrics.queueDepth.outbound}</span>
-      </section>
+      <InfoBar state={dashboardState} speed={speed} />
 
       <main className="dashboard">
         <section className="simulation-column">
           <section className="canvas-section panel">
-            <WarehouseCanvas state={renderState} />
+            <WarehouseCanvas state={frameState} />
           </section>
-          <RackStatusGrid primaryRacks={renderState.primaryRacks} bufferRacks={renderState.bufferRacks} />
+          <RackStatusGrid primaryRacks={dashboardState.primaryRacks} bufferRacks={dashboardState.bufferRacks} />
         </section>
 
         <aside className="sidebar">
-          <MetricsPanel metrics={renderState.metrics} popularity={renderState.popularity} />
-          <EventLog events={renderState.eventLog} />
+          <MetricsPanel metrics={dashboardState.metrics} popularity={dashboardState.popularity} />
+          <EventLog events={dashboardState.eventLog} />
         </aside>
       </main>
     </div>

@@ -1,3 +1,4 @@
+import { memo } from 'react';
 import { ITEM_COLORS } from '../utils/colors';
 
 function renderSegments(occupied, total) {
@@ -16,7 +17,7 @@ function bufferBreakdown(rack) {
   }, {});
 }
 
-export function RackStatusGrid({ primaryRacks, bufferRacks }) {
+export const RackStatusGrid = memo(function RackStatusGrid({ primaryRacks, bufferRacks }) {
   const orderedPrimary = [...primaryRacks].sort((a, b) => a.id.localeCompare(b.id));
 
   return (
@@ -69,4 +70,4 @@ export function RackStatusGrid({ primaryRacks, bufferRacks }) {
       </div>
     </section>
   );
-}
+});

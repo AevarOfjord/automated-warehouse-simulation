@@ -1,3 +1,4 @@
+import { memo } from 'react';
 import {
   Bar,
   BarChart,
@@ -19,7 +20,7 @@ function QueueMetric({ label, value }) {
   );
 }
 
-export function MetricsPanel({ metrics, popularity }) {
+export const MetricsPanel = memo(function MetricsPanel({ metrics, popularity }) {
   const robotUtilizationData = metrics.robotUtilization.map((robot) => ({
     name: `R${robot.id}`,
     utilization: Number(robot.utilization.toFixed(1)),
@@ -114,4 +115,4 @@ export function MetricsPanel({ metrics, popularity }) {
       </div>
     </section>
   );
-}
+});

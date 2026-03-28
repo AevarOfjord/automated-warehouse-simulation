@@ -106,7 +106,54 @@ function updateMetricsHistory(state) {
   state.metrics.racksAtThreshold = state.primaryRacks.filter((rack) => rack.stockLevel <= 2).length;
 }
 
-function createRenderSnapshot(state) {
+function cloneRobotFrame(robot) {
+  return {
+    id: robot.id,
+    color: robot.color,
+    cell: { ...robot.cell },
+    homeCell: { ...robot.homeCell },
+    plannedPath: robot.plannedPath.map((cell) => ({ ...cell })),
+    pixelPos: { ...robot.pixelPos },
+    targetPixelPos: { ...robot.targetPixelPos },
+    task: robot.task ? { type: robot.task.type } : null,
+    carryingPackage: robot.carryingPackage
+      ? { id: robot.carryingPackage.id, itemType: robot.carryingPackage.itemType }
+      : null,
+  };
+}
+
+function cloneRackFrame(rack) {
+  return {
+    id: rack.id,
+    label: rack.label,
+    itemType: rack.itemType,
+    colStart: rack.colStart,
+    rowStart: rack.rowStart,
+    colEnd: rack.colEnd,
+    rowEnd: rack.rowEnd,
+    stockLevel: rack.stockLevel,
+    slots: rack.slots.map((slot) => ({
+      index: slot.index,
+      itemType: slot.itemType,
+      packageId: slot.packageId,
+    })),
+  };
+}
+
+function createFrameSnapshot(state) {
+  return {
+    currentTick: state.currentTick,
+    simulationSeconds: state.currentTick / EVENTS.TICK_RATE,
+    warehouse: state.warehouse,
+    robots: state.robots.map(cloneRobotFrame),
+    inboundQueue: state.inboundQueue.map((pkg) => ({ id: pkg.id, itemType: pkg.itemType })),
+    outboundQueue: state.outboundQueue.map((order) => ({ id: order.id, itemType: order.itemType })),
+    primaryRacks: state.primaryRacks.map(cloneRackFrame),
+    bufferRacks: state.bufferRacks.map(cloneRackFrame),
+  };
+}
+
+function createDashboardSnapshot(state) {
   const stockSummary = state.storageManager.getStockSummary();
   const robotUtilization = state.robots.map((robot) => ({
     id: robot.id,
@@ -116,23 +163,8 @@ function createRenderSnapshot(state) {
   return {
     currentTick: state.currentTick,
     simulationSeconds: state.currentTick / EVENTS.TICK_RATE,
-    warehouse: state.warehouse,
-    robots: state.robots.map((robot) => ({
-      ...robot,
-      cell: { ...robot.cell },
-      homeCell: { ...robot.homeCell },
-      path: robot.path.map((cell) => ({ ...cell })),
-      plannedPath: robot.plannedPath.map((cell) => ({ ...cell })),
-      pixelPos: { ...robot.pixelPos },
-      targetPixelPos: { ...robot.targetPixelPos },
-      task: robot.task ? { ...robot.task } : null,
-      carryingPackage: robot.carryingPackage ? { ...robot.carryingPackage } : null,
-    })),
-    inboundQueue: state.inboundQueue.map((pkg) => ({ ...pkg })),
-    outboundQueue: state.outboundQueue.map((order) => ({ ...order })),
     waitingInbound: state.waitingInbound.map((pkg) => ({ ...pkg })),
     waitingOutbound: state.waitingOutbound.map((order) => ({ ...order })),
-    tasks: state.tasks.map((task) => ({ ...task })),
     primaryRacks: state.primaryRacks.map((rack) => ({
       ...rack,
       slots: rack.slots.map((slot) => ({ ...slot })),
@@ -281,7 +313,7 @@ export function createSimulationEngine() {
 
     animateRobots(accumulatedTicks);
     lastTimestamp = timestamp;
-    return createRenderSnapshot(state);
+    return createFrameSnapshot(state);
   }
 
   function reset() {
@@ -293,7 +325,9 @@ export function createSimulationEngine() {
   return {
     tick,
     reset,
-    getState: () => createRenderSnapshot(state),
+    getState: () => createDashboardSnapshot(state),
+    getFrameState: () => createFrameSnapshot(state),
+    getDashboardState: () => createDashboardSnapshot(state),
     pause: () => {
       paused = true;
     },

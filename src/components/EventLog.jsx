@@ -1,6 +1,7 @@
+import { memo } from 'react';
 import { formatSimTime } from '../utils/geometry';
 
-export function EventLog({ events }) {
+export const EventLog = memo(function EventLog({ events }) {
   return (
     <section className="panel event-panel">
       <div className="panel-header">
@@ -18,4 +19,4 @@ export function EventLog({ events }) {
       </div>
     </section>
   );
-}
+});
