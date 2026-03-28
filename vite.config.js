@@ -1,9 +1,10 @@
 import { defineConfig } from 'vite';
-import react from '@vitejs/plugin-react';
 
 export default defineConfig({
   base: '/Automated-Warehouse/',
-  plugins: [react()],
+  esbuild: {
+    jsx: 'automatic',
+  },
   build: {
     chunkSizeWarningLimit: 700,
     rollupOptions: {

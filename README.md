@@ -1,78 +1,120 @@
 # Automated Warehouse
 
-Autonomous warehouse fulfillment simulation built with React, Canvas, and plain JavaScript. The system runs entirely in the browser: inbound packages arrive, outbound orders are generated, three robots coordinate through Conflict-Based Search (CBS), and the dashboard exposes throughput, utilization, queue pressure, and replenishment behavior in real time.
-
-## Features
-
-- Browser-only simulation with no backend or install-time services
-- 32x24 warehouse layout with a fixed alphabetical rack grid across 10 primary racks and 2 buffer racks
-- Three autonomous robots executing `STORE`, `RETRIEVE`, and `REPLENISH` tasks
-- Conflict-free multi-robot path planning with CBS and time-expanded A*
-- Live metrics for throughput, planner load, rack occupancy, queue depth, and event history
-- GitHub Pages-ready Vite build configured for `/Automated-Warehouse/`
+Local-first warehouse simulation with a React/Vite frontend and a native C++ HTTP backend. The browser is now a rendering shell only; simulation state, task flow, robot behavior, storage decisions, and planning all run in the native service under `native/`.
 
 ## Architecture
 
-- `src/simulation/warehouse.js`: warehouse geometry, rack placement, navigability grid
-- `src/simulation/storageManager.js`: slot assignment, reservations, primary/buffer behavior, and popularity weighting
-- `src/simulation/cbsPlanner.js`: CBS high-level search and conflict detection
-- `src/simulation/robot.js`: robot state machine, pickup/deposit timing, task completion
-- `src/simulation/fleetManager.js`: task generation, prioritization, assignment, replanning
-- `src/simulation/simulationEngine.js`: simulation loop, event application, metrics snapshots
-- `src/components/*`: canvas renderer, controls, metrics, rack cards, event log
+- `native/src/warehouse_core.cpp`
+  Native simulation engine: warehouse layout, stock seeding, inbound/outbound event flow, task generation, robot state progression, replenishment logic, A*, CBS, metrics, and JSON snapshot generation.
+- `native/src/server_main.cpp`
+  Small HTTP server exposing `/health`, `/snapshot`, `/step`, `/reset`, `/pause`, `/resume`, and `/speed`.
+- `src/adapters/cppSimulationRuntime.js`
+  HTTP-backed runtime adapter used by the React app.
+- `src/components/*`
+  Canvas renderer, controls, metrics, rack status, and event log.
+- `src/utils/colors.js`, `src/utils/geometry.js`
+  Frontend-only rendering helpers.
+- `Plan/`
+  Original design documents retained as reference.
 
-## Algorithms
+`native/build/` is disposable generated output and is ignored by git.
 
-### Conflict-Based Search
+## Local Workflow
 
-The fleet manager replans all active robots together whenever assignments or goals change. A root node plans each robot independently, conflicts are detected in the joint plan, and child nodes add robot-specific constraints until the planner finds a conflict-free set of paths.
+`make clean`
 
-### Demand Weighting
+- removes generated artifacts only:
+  - `dist/`
+  - `native/build/`
+- does not remove `.venv/` or source files
 
-Item popularity is randomized at startup and drives inbound/outbound demand rates. The rack layout remains fixed in alphabetical order so the warehouse stays visually legible while the metrics still show how demand concentration affects travel distance.
+`make install`
 
-### Replenishment
+- creates `.venv/` if missing
+- installs or updates Node dependencies
+- does not start the app
 
-When a primary rack drops to the replenishment threshold and matching stock exists in the buffer, the system creates low-priority replenishment work without pre-empting higher-priority outbound and inbound tasks.
+`make run`
 
-## Development
+- builds the native backend
+- requires frontend dependencies to already exist
+- starts the native backend and frontend together
 
-```bash
-npm install
-npm run dev
-```
-
-Make targets are available if you want one-command setup and launch:
-
-```bash
-make install   # create/update .venv and sync npm dependencies
-make venv      # open a subshell with .venv activated
-make run       # start the Vite dev server
-```
-
-Run tests:
-
-```bash
-npm test
-```
-
-Build for production:
+Install dependencies first:
 
 ```bash
-npm run build
+make install
 ```
 
-Deploy to GitHub Pages:
+Run the complete app locally:
 
 ```bash
-npm run deploy
+make run
 ```
 
-The Pages build is configured for the current repository path, so the app should publish to:
+That target:
 
-`https://aevarofjord.github.io/Automated-Warehouse/`
+1. builds the native backend
+2. starts `warehouse_server` on `http://127.0.0.1:8080`
+3. starts the Vite frontend on `http://localhost:5173`
+
+If you already have the native backend running and only want the frontend:
+
+```bash
+make run-app
+```
+
+Short aliases are also available:
+
+```bash
+make back   # native C++ backend only
+make front  # frontend only
+```
+
+## Native Commands
+
+```bash
+make build-native       # configure and build the C++ backend
+make run-native         # print a JSON snapshot from the native core
+make run-native-server  # run the native HTTP service on port 8080
+```
+
+## Verification
+
+Run frontend/runtime tests plus native build verification:
+
+```bash
+make test
+```
+
+Build the production frontend bundle:
+
+```bash
+make build
+```
+
+The production build is generated with a lightweight `esbuild` pipeline. React, React DOM, and Recharts are externalized through an import map so the bundle stays deterministic while the app continues to rely on the local native backend.
+
+Clean generated artifacts:
+
+```bash
+make clean
+```
+
+## HTTP API
+
+- `GET /health`
+- `GET /snapshot`
+- `GET /snapshot?step=N`
+- `GET /step?ticks=N`
+- `GET /reset`
+- `GET /pause`
+- `GET /resume`
+- `GET /speed?value=X`
+
+All control endpoints return the current full simulation snapshot so the frontend can stay stateless aside from cached frame/dashboard copies.
 
 ## Notes
 
-- The original planning documents remain in `Plan/` and were used as the implementation source of truth.
-- The build currently emits a bundle size warning because Recharts is included in the main client bundle; this does not block deployment, but code-splitting would be the next optimization pass.
+- GitHub Pages deployment is no longer the primary target. The intended deployment model is local frontend + local native backend.
+- The JavaScript simulation engine has been removed from the active app path. The frontend should not import anything from `src/simulation/`.

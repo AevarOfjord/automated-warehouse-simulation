@@ -1,6 +1,6 @@
 import { memo, startTransition, useEffect, useRef, useState } from 'react';
 import { SIMULATION } from './constants';
-import { createSimulationEngine } from './simulation/simulationEngine';
+import { createSimulationRuntime } from './adapters/simulationRuntime';
 import { SpeedControl } from './components/SpeedControl';
 import { WarehouseCanvas } from './components/WarehouseCanvas';
 import { MetricsPanel } from './components/MetricsPanel';
@@ -26,7 +26,7 @@ export default function App() {
   const engineRef = useRef(null);
   const lastDashboardRefreshRef = useRef(0);
   if (!engineRef.current) {
-    engineRef.current = createSimulationEngine();
+    engineRef.current = createSimulationRuntime();
   }
 
   const [frameState, setFrameState] = useState(() => engineRef.current.getFrameState());
