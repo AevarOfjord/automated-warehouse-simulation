@@ -241,10 +241,6 @@ function drawGoalMarkers(ctx, robots) {
 function drawRobots(ctx, robots) {
   for (const robot of robots) {
     const { x, y } = robot.pixelPos;
-    const headingX = robot.targetPixelPos.x - x;
-    const headingY = robot.targetPixelPos.y - y;
-    const hasHeading = Math.abs(headingX) + Math.abs(headingY) > 0.5;
-    const headingAngle = Math.atan2(headingY, headingX);
 
     ctx.save();
     ctx.shadowColor = withAlpha(robot.color, 0.35);
@@ -257,20 +253,6 @@ function drawRobots(ctx, robots) {
     ctx.strokeStyle = darken(robot.color, 0.25);
     ctx.stroke();
     ctx.restore();
-
-    if (hasHeading) {
-      ctx.save();
-      ctx.translate(x, y);
-      ctx.rotate(headingAngle);
-      ctx.beginPath();
-      ctx.moveTo(11, 0);
-      ctx.lineTo(2, -5);
-      ctx.lineTo(2, 5);
-      ctx.closePath();
-      ctx.fillStyle = withAlpha('#ffffff', 0.92);
-      ctx.fill();
-      ctx.restore();
-    }
 
     ctx.fillStyle = '#fff';
     ctx.font = '700 12px "Avenir Next", "Trebuchet MS", sans-serif';
