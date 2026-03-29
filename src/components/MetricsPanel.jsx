@@ -1,21 +1,57 @@
 import { memo } from 'react';
-import {
-  Bar,
-  BarChart,
-  CartesianGrid,
-  Line,
-  LineChart,
-  ResponsiveContainer,
-  Tooltip,
-  XAxis,
-  YAxis,
-} from 'recharts';
 
 function QueueMetric({ label, value }) {
   return (
     <div className="metric-chip">
       <span>{label}</span>
       <strong>{value}</strong>
+    </div>
+  );
+}
+
+function MiniLineChart({ points = [] }) {
+  const width = 420;
+  const height = 150;
+  const padding = 16;
+  const usableWidth = width - padding * 2;
+  const usableHeight = height - padding * 2;
+  const values = points.map((point) => Number(point.throughput ?? point.value ?? 0));
+  const maxValue = Math.max(1, ...values);
+  const path = points
+    .map((point, index) => {
+      const value = Number(point.throughput ?? point.value ?? 0);
+      const x = padding + (points.length === 1 ? usableWidth / 2 : (usableWidth * index) / Math.max(points.length - 1, 1));
+      const y = padding + usableHeight - (usableHeight * value) / maxValue;
+      return `${x},${y}`;
+    })
+    .join(' ');
+
+  return (
+    <svg className="mini-line-chart" viewBox={`0 0 ${width} ${height}`} preserveAspectRatio="none" aria-hidden="true">
+      <line x1={padding} y1={height - padding} x2={width - padding} y2={height - padding} className="mini-axis" />
+      <line x1={padding} y1={padding} x2={padding} y2={height - padding} className="mini-axis" />
+      {points.length > 1 ? <polyline points={path} className="mini-line" /> : null}
+      {points.map((point, index) => {
+        const value = Number(point.throughput ?? point.value ?? 0);
+        const x = padding + (points.length === 1 ? usableWidth / 2 : (usableWidth * index) / Math.max(points.length - 1, 1));
+        const y = padding + usableHeight - (usableHeight * value) / maxValue;
+        return <circle key={`${point.time}-${index}`} cx={x} cy={y} r="3.5" className="mini-point" />;
+      })}
+    </svg>
+  );
+}
+
+function MiniBarChart({ bars = [] }) {
+  return (
+    <div className="mini-bars" aria-hidden="true">
+      {bars.map((bar) => (
+        <div key={bar.name} className="mini-bar-column">
+          <div className="mini-bar-track">
+            <div className="mini-bar-fill" style={{ height: `${Math.max(4, bar.utilization)}%` }} />
+          </div>
+          <span>{bar.name}</span>
+        </div>
+      ))}
     </div>
   );
 }
@@ -43,15 +79,7 @@ export const MetricsPanel = memo(function MetricsPanel({ metrics, popularity }) 
           <span>Rolling 60s window</span>
         </div>
         <div className="chart-frame">
-          <ResponsiveContainer width="100%" height={180}>
-            <LineChart data={metrics.throughputHistory}>
-              <CartesianGrid strokeDasharray="3 3" stroke="rgba(0,0,0,0.08)" />
-              <XAxis dataKey="time" tickFormatter={(value) => `${value}s`} />
-              <YAxis allowDecimals={false} />
-              <Tooltip formatter={(value) => [`${value} pkg/min`, 'Throughput']} />
-              <Line type="monotone" dataKey="throughput" stroke="#0C447C" strokeWidth={3} dot={false} />
-            </LineChart>
-          </ResponsiveContainer>
+          <MiniLineChart points={metrics.throughputHistory} />
         </div>
       </div>
 
@@ -61,15 +89,7 @@ export const MetricsPanel = memo(function MetricsPanel({ metrics, popularity }) 
           <span>Target 60-80%</span>
         </div>
         <div className="chart-frame">
-          <ResponsiveContainer width="100%" height={150}>
-            <BarChart data={robotUtilizationData}>
-              <CartesianGrid strokeDasharray="3 3" stroke="rgba(0,0,0,0.08)" />
-              <XAxis dataKey="name" />
-              <YAxis domain={[0, 100]} />
-              <Tooltip formatter={(value) => [`${value}%`, 'Utilization']} />
-              <Bar dataKey="utilization" fill="#D85A30" radius={[8, 8, 0, 0]} />
-            </BarChart>
-          </ResponsiveContainer>
+          <MiniBarChart bars={robotUtilizationData} />
         </div>
       </div>
 

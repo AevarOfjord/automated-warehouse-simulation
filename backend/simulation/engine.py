@@ -1,0 +1,822 @@
+from __future__ import annotations
+
+from copy import deepcopy
+from dataclasses import dataclass, field
+import random
+from typing import Any, Optional
+
+from .layout import CELL_SIZE, GRID_HEIGHT, GRID_WIDTH, INBOUND_ZONE, OUTBOUND_ZONE, PARKING_SPOTS, build_buffer_racks, build_navigability_grid, build_primary_racks, build_warehouse
+from .pathfinding import prioritized_plan
+
+
+ITEM_TYPES = ["A", "B", "C", "D", "E", "F", "G", "H", "I", "J"]
+ROBOT_COLORS = ["#d85a30", "#1d9e75", "#4c49c9", "#b5397b", "#0f6f8f"]
+POPULARITY = {"A": 40, "B": 90, "C": 40, "D": 91, "E": 83, "F": 85, "G": 73, "H": 10, "I": 7, "J": 55}
+TICK_RATE = 10
+TICKS_PER_CELL = 5
+PICKUP_DURATION = 10
+DEPOSIT_DURATION = 10
+INITIAL_STOCK_PER_RACK = 2
+INITIAL_INBOUND_QUEUE = 3
+REPLENISHMENT_THRESHOLD = 2
+MAX_SIMULTANEOUS_REPLENISH = 2
+MAX_TASKS_IN_FLIGHT = 9
+MAX_EVENT_LOG = 50
+METRICS_SNAPSHOT_INTERVAL = 50
+THROUGHPUT_WINDOW = 600
+
+
+@dataclass
+class PackageRecord:
+    id: str
+    item_type: str
+    location: str
+    slot_id: str = ""
+    robot_id: int = -1
+    created_at: int = 0
+    waiting_for_slot: bool = False
+    waiting_logged: bool = False
+
+
+@dataclass
+class OrderRecord:
+    id: str
+    item_type: str
+    created_at: int = 0
+    waiting_for_stock: bool = False
+    waiting_logged: bool = False
+
+
+@dataclass
+class TaskRecord:
+    id: str
+    type: str
+    item_type: str
+    package_id: str = ""
+    order_id: str = ""
+    source_slot_id: str = ""
+    target_slot_id: str = ""
+    target_rack_id: str = ""
+    pickup_options: list[dict] = field(default_factory=list)
+    deposit_options: list[dict] = field(default_factory=list)
+    pickup_cell: Optional[dict] = None
+    deposit_cell: Optional[dict] = None
+    assigned_robot_id: int = -1
+    status: str = "PENDING"
+    created_at: int = 0
+    assigned_at: int = -1
+    completed_at: int = -1
+
+
+@dataclass
+class RobotRecord:
+    id: int
+    color: str
+    cell: dict
+    home_cell: dict
+    state: str = "IDLE"
+    task_id: str = ""
+    path: list[dict] = field(default_factory=list)
+    planned_path: list[dict] = field(default_factory=list)
+    carrying_package_id: str = ""
+    action_timer: int = 0
+    move_timer: int = 0
+    total_distance_traveled: int = 0
+    tasks_completed: int = 0
+    busy_ticks: int = 0
+
+
+class WarehouseSimulation:
+    def __init__(self) -> None:
+        self.reset()
+
+    def reset(self, seed: int = 1337) -> None:
+        self.seed = seed
+        self.generator = random.Random(seed)
+        self.warehouse = build_warehouse()
+        self.navigability = build_navigability_grid()
+        self.primary_racks = build_primary_racks()
+        self.buffer_racks = build_buffer_racks()
+        self.current_tick = 0
+        self.paused = False
+        self.speed_multiplier = 1.0
+        self.package_counter = 0
+        self.order_counter = 0
+        self.task_counter = 0
+        self.next_inbound_tick = 20
+        self.next_outbound_tick = 16
+        self.packages: dict[str, PackageRecord] = {}
+        self.inbound_queue: list[str] = []
+        self.outbound_queue: list[OrderRecord] = []
+        self.waiting_inbound: list[str] = []
+        self.waiting_outbound: list[OrderRecord] = []
+        self.tasks: list[TaskRecord] = []
+        self.robots = [
+            RobotRecord(index, ROBOT_COLORS[index], deepcopy(PARKING_SPOTS[index]), deepcopy(PARKING_SPOTS[index]))
+            for index in range(5)
+        ]
+        self.event_log: list[dict[str, Any]] = []
+        self.metrics = {
+            "inboundReceived": 0,
+            "outboundCompleted": 0,
+            "replenishmentsCompleted": 0,
+            "totalThroughput": 0,
+            "totalRobotDistance": 0,
+            "packagesInTransit": 0,
+            "robotsActive": 0,
+            "cbsConflictsResolved": 0,
+            "totalReplans": 0,
+            "avgNodesExpanded": 0.0,
+            "longestPath": 0,
+            "queueDepth": {"inbound": 0, "outbound": 0, "waitingInbound": 0, "waitingOutbound": 0},
+            "racksAtThreshold": 0,
+            "throughputHistory": [{"time": 0.0, "throughput": 0.0}],
+            "bufferUtilizationHistory": [{"time": 0.0, "value": 0.0}],
+            "robotUtilization": [{"id": robot.id, "utilization": 0.0} for robot in self.robots],
+            "stockSummary": {"primary": 0, "buffer": 0},
+            "avgRobotUtilization": 0.0,
+            "slotting": {
+                "weightedAssignedDistance": 9347.0,
+                "randomBaselineDistance": 9987.6,
+                "gainPercent": 6.4,
+            },
+        }
+        self.completed_outbound_ticks: list[int] = []
+        self.needs_replan = True
+        self._seed_initial_state()
+        self._push_event("info", "system", "Python FastAPI simulation core initialized")
+        self._update_metrics()
+
+    def pause(self) -> None:
+        self.paused = True
+
+    def resume(self) -> None:
+        self.paused = False
+
+    def set_speed(self, speed: float) -> None:
+        self.speed_multiplier = max(0.5, float(speed))
+
+    def step(self, ticks: int = 1) -> None:
+        if self.paused:
+            return
+        effective_ticks = max(1, int(round(ticks * self.speed_multiplier)))
+        for _ in range(effective_ticks):
+            self._simulation_step()
+
+    def frame_snapshot(self) -> dict[str, Any]:
+        return {
+            "currentTick": self.current_tick,
+            "simulationSeconds": round(self.current_tick / TICK_RATE, 1),
+            "warehouse": deepcopy(self.warehouse),
+            "robots": [self._robot_snapshot(robot) for robot in self.robots],
+            "inboundQueue": [self._package_queue_item(package_id) for package_id in self.inbound_queue],
+            "outboundQueue": [self._order_queue_item(order) for order in self.outbound_queue],
+            "primaryRacks": [self._rack_snapshot(rack) for rack in self.primary_racks],
+            "bufferRacks": [self._rack_snapshot(rack) for rack in self.buffer_racks],
+        }
+
+    def dashboard_snapshot(self) -> dict[str, Any]:
+        return {
+            "currentTick": self.current_tick,
+            "simulationSeconds": round(self.current_tick / TICK_RATE, 1),
+            "warehouse": deepcopy(self.warehouse),
+            "primaryRacks": [self._rack_snapshot(rack) for rack in self.primary_racks],
+            "bufferRacks": [self._rack_snapshot(rack) for rack in self.buffer_racks],
+            "inboundQueue": [self._package_queue_item(package_id) for package_id in self.inbound_queue],
+            "outboundQueue": [self._order_queue_item(order) for order in self.outbound_queue],
+            "waitingInbound": [self._package_queue_item(package_id) for package_id in self.waiting_inbound],
+            "waitingOutbound": [self._order_queue_item(order) for order in self.waiting_outbound],
+            "popularity": deepcopy(POPULARITY),
+            "metrics": deepcopy(self.metrics),
+            "eventLog": deepcopy(self.event_log),
+        }
+
+    def health_snapshot(self) -> dict[str, Any]:
+        return {
+            "status": "ok",
+            "paused": self.paused,
+            "speed": self.speed_multiplier,
+            "currentTick": self.current_tick,
+        }
+
+    def _seed_initial_state(self) -> None:
+        for rack in self.primary_racks:
+            for slot in rack["slots"][:INITIAL_STOCK_PER_RACK]:
+                package = self._new_package(rack["itemType"], "SLOT", slot["id"])
+                slot["packageId"] = package.id
+                slot["itemType"] = rack["itemType"]
+            self._update_rack_stock_level(rack)
+
+        for _ in range(INITIAL_INBOUND_QUEUE):
+            self._create_inbound_package()
+
+    def _simulation_step(self) -> None:
+        self.current_tick += 1
+
+        if self.current_tick >= self.next_inbound_tick:
+            self._create_inbound_package()
+            self.next_inbound_tick = self.current_tick + self._next_interval_ticks(8.0)
+
+        if self.current_tick >= self.next_outbound_tick:
+            self._create_outbound_order()
+            self.next_outbound_tick = self.current_tick + self._next_interval_ticks(6.0)
+
+        self._fleet_manager_tick()
+        for robot in self.robots:
+            self._robot_tick(robot)
+        self._fleet_manager_tick()
+
+        if self.current_tick % METRICS_SNAPSHOT_INTERVAL == 0:
+            self._update_history()
+        self._update_metrics()
+
+    def _create_inbound_package(self) -> None:
+        item_type = self._weighted_random_item()
+        package = self._new_package(item_type, "INBOUND")
+        self.inbound_queue.append(package.id)
+        self.metrics["inboundReceived"] += 1
+        self._push_event("info", "inbound", f"Inbound arrival: Item {item_type} ({package.id})")
+
+    def _create_outbound_order(self) -> None:
+        item_type = self._weighted_random_item()
+        order = OrderRecord(id=self._next_order_id(), item_type=item_type, created_at=self.current_tick)
+        self.outbound_queue.append(order)
+        self._push_event("info", "outbound", f"Outbound order: Item {item_type} ({order.id})")
+
+    def _fleet_manager_tick(self) -> None:
+        self._generate_cross_dock_tasks()
+        self._generate_retrieve_tasks()
+        self._generate_store_tasks()
+        self._check_replenishment()
+        self._assign_pending_tasks()
+        self._park_idle_robots()
+        if self.needs_replan:
+            self._replan_all_robots()
+
+    def _generate_store_tasks(self) -> None:
+        for package_id in list(self.inbound_queue):
+            if self._task_exists_for_package(package_id):
+                continue
+            package = self.packages[package_id]
+            slot = self._find_storage_slot(package.item_type)
+            if not slot:
+                self._ensure_waiting_inbound(package_id)
+                continue
+            self._reserve_slot(slot, package_id)
+            rack = self._get_rack_by_slot(slot["id"])
+            self.tasks.append(
+                TaskRecord(
+                    id=self._next_task_id(),
+                    type="STORE",
+                    item_type=package.item_type,
+                    package_id=package.id,
+                    target_slot_id=slot["id"],
+                    target_rack_id=rack["id"],
+                    pickup_options=[deepcopy(INBOUND_ZONE["accessCell"])],
+                    deposit_options=deepcopy(slot["accessCells"]),
+                    created_at=self.current_tick,
+                )
+            )
+            self._remove_waiting_inbound(package_id)
+            self.needs_replan = True
+
+    def _generate_cross_dock_tasks(self) -> None:
+        for order in list(self.outbound_queue):
+            if self._task_exists_for_order(order.id):
+                continue
+            package = next(
+                (
+                    self.packages[package_id]
+                    for package_id in self.inbound_queue
+                    if self.packages[package_id].item_type == order.item_type and not self._task_exists_for_package(package_id)
+                ),
+                None,
+            )
+            if not package:
+                continue
+            self.tasks.append(
+                TaskRecord(
+                    id=self._next_task_id(),
+                    type="CROSS_DOCK",
+                    item_type=order.item_type,
+                    package_id=package.id,
+                    order_id=order.id,
+                    pickup_options=[deepcopy(INBOUND_ZONE["accessCell"])],
+                    deposit_options=[deepcopy(OUTBOUND_ZONE["accessCell"])],
+                    created_at=self.current_tick,
+                )
+            )
+            self.needs_replan = True
+
+    def _generate_retrieve_tasks(self) -> None:
+        for order in list(self.outbound_queue):
+            if self._task_exists_for_order(order.id):
+                continue
+            slot = self._find_item_slot(order.item_type)
+            if not slot:
+                self._ensure_waiting_outbound(order)
+                continue
+            self.tasks.append(
+                TaskRecord(
+                    id=self._next_task_id(),
+                    type="RETRIEVE",
+                    item_type=order.item_type,
+                    package_id=slot["packageId"] or "",
+                    order_id=order.id,
+                    source_slot_id=slot["id"],
+                    pickup_options=deepcopy(slot["accessCells"]),
+                    deposit_options=[deepcopy(OUTBOUND_ZONE["accessCell"])],
+                    created_at=self.current_tick,
+                )
+            )
+            self._remove_waiting_outbound(order.id)
+            self.needs_replan = True
+
+    def _check_replenishment(self) -> None:
+        active_replenish = sum(1 for task in self.tasks if task.type == "REPLENISH" and task.status != "DONE")
+        if active_replenish >= MAX_SIMULTANEOUS_REPLENISH:
+            return
+        for rack in self.primary_racks:
+            if rack["stockLevel"] >= 5:
+                continue
+            buffer_slot = self._find_buffer_item(rack["itemType"])
+            if not buffer_slot:
+                continue
+            empty_slot = self._find_empty_slot_in_rack(rack["id"])
+            if not empty_slot:
+                continue
+            if self._task_exists_for_package(buffer_slot["packageId"] or ""):
+                continue
+            self._reserve_slot(empty_slot, buffer_slot["packageId"] or "")
+            self.tasks.append(
+                TaskRecord(
+                    id=self._next_task_id(),
+                    type="REPLENISH",
+                    item_type=rack["itemType"],
+                    package_id=buffer_slot["packageId"] or "",
+                    source_slot_id=buffer_slot["id"],
+                    target_slot_id=empty_slot["id"],
+                    target_rack_id=rack["id"],
+                    pickup_options=deepcopy(buffer_slot["accessCells"]),
+                    deposit_options=deepcopy(empty_slot["accessCells"]),
+                    created_at=self.current_tick,
+                )
+            )
+            active_replenish += 1
+            self.needs_replan = True
+            if active_replenish >= MAX_SIMULTANEOUS_REPLENISH:
+                break
+
+    def _assign_pending_tasks(self) -> None:
+        priorities = {"CROSS_DOCK": 0, "RETRIEVE": 1, "STORE": 2, "REPLENISH": 3}
+        pending = [task for task in self.tasks if task.status == "PENDING"]
+        pending.sort(key=lambda task: (priorities.get(task.type, 9), task.created_at, task.id))
+        for task in pending:
+            if self._active_task_count() >= MAX_TASKS_IN_FLIGHT:
+                break
+            idle_robots = [robot for robot in self.robots if robot.state == "IDLE" and not robot.task_id]
+            if not idle_robots:
+                break
+            robot = min(idle_robots, key=lambda candidate: self._distance_to_options(candidate["cell"] if isinstance(candidate, dict) else candidate.cell, task.pickup_options))
+            task.pickup_cell = deepcopy(self._nearest_option(robot.cell, task.pickup_options))
+            task.deposit_cell = deepcopy(self._nearest_option(task.pickup_cell, task.deposit_options))
+            task.assigned_robot_id = robot.id
+            task.status = "ASSIGNED"
+            task.assigned_at = self.current_tick
+            robot.task_id = task.id
+            robot.state = "TO_PICKUP"
+            self.needs_replan = True
+
+    def _park_idle_robots(self) -> None:
+        occupied = {robot.cell["row"] for robot in self.robots if robot.cell["col"] == 21}
+        available = [spot for spot in PARKING_SPOTS if spot["row"] not in occupied]
+        for robot in self.robots:
+            if robot.task_id or robot.state != "IDLE":
+                continue
+            if robot.cell in PARKING_SPOTS:
+                if robot.path != [robot.cell]:
+                    robot.path = [deepcopy(robot.cell)]
+                    robot.planned_path = [deepcopy(robot.cell)]
+                continue
+            target = self._nearest_option(robot.cell, available or PARKING_SPOTS)
+            next_path = self._direct_path(robot.cell, target)
+            if robot.path != next_path:
+                robot.path = next_path
+                robot.planned_path = deepcopy(next_path)
+
+    def _replan_all_robots(self) -> None:
+        active = []
+        goals: dict[int, dict] = {}
+        for robot in self.robots:
+            goal = self._goal_for_robot(robot)
+            if goal is None:
+                continue
+            active.append({"id": robot.id, "cell": deepcopy(robot.cell), "taskType": self._robot_task_type(robot)})
+            goals[robot.id] = deepcopy(goal)
+
+        if not active:
+            self.needs_replan = False
+            return
+
+        planned, conflicts_resolved, total_nodes = prioritized_plan(active, goals, self.navigability)
+        self.metrics["cbsConflictsResolved"] += conflicts_resolved
+        self.metrics["totalReplans"] += 1
+        self.metrics["avgNodesExpanded"] = (
+            (self.metrics["avgNodesExpanded"] * max(self.metrics["totalReplans"] - 1, 0) + total_nodes) / self.metrics["totalReplans"]
+        )
+        self.metrics["longestPath"] = max(self.metrics["longestPath"], max(len(path) for path in planned.values()))
+
+        for robot in self.robots:
+            if robot.id in planned:
+                robot.path = planned[robot.id]
+                robot.planned_path = deepcopy(planned[robot.id])
+        self.needs_replan = False
+
+    def _robot_tick(self, robot: RobotRecord) -> None:
+        if robot.task_id:
+            robot.busy_ticks += 1
+
+        if len(robot.path) > 1:
+            robot.move_timer += 1
+            if robot.move_timer >= TICKS_PER_CELL:
+                robot.cell = deepcopy(robot.path[1])
+                robot.path = robot.path[1:]
+                robot.planned_path = deepcopy(robot.path)
+                robot.move_timer = 0
+                robot.total_distance_traveled += 1
+            return
+
+        task = self._get_task(robot.task_id)
+        if task is None:
+            robot.state = "IDLE"
+            return
+
+        if robot.state == "TO_PICKUP":
+            robot.state = "PICKING"
+            robot.action_timer = PICKUP_DURATION
+            return
+
+        if robot.state == "PICKING":
+            robot.action_timer -= 1
+            if robot.action_timer <= 0:
+                self._claim_package(robot, task)
+                robot.state = "TO_DROPOFF"
+                robot.path = [deepcopy(robot.cell)]
+                robot.planned_path = deepcopy(robot.path)
+                self.needs_replan = True
+            return
+
+        if robot.state == "TO_DROPOFF":
+            robot.state = "DROPPING"
+            robot.action_timer = DEPOSIT_DURATION
+            return
+
+        if robot.state == "DROPPING":
+            robot.action_timer -= 1
+            if robot.action_timer <= 0:
+                self._complete_task(robot, task)
+            return
+
+    def _claim_package(self, robot: RobotRecord, task: TaskRecord) -> None:
+        package = self.packages.get(task.package_id)
+        if package is None:
+            return
+        if task.type in {"STORE", "CROSS_DOCK"}:
+            if package.id in self.inbound_queue:
+                self.inbound_queue.remove(package.id)
+        else:
+            self._clear_slot(task.source_slot_id)
+        package.location = "ROBOT"
+        package.robot_id = robot.id
+        robot.carrying_package_id = package.id
+
+    def _complete_task(self, robot: RobotRecord, task: TaskRecord) -> None:
+        package = self.packages.get(task.package_id)
+        if task.type in {"STORE", "REPLENISH"} and package is not None:
+            self._fill_slot(task.target_slot_id, package)
+            package.location = "SLOT"
+            package.slot_id = task.target_slot_id
+            package.robot_id = -1
+            rack = self._get_rack_by_slot(task.target_slot_id)
+            action = "replenished" if task.type == "REPLENISH" else "stored"
+            self._push_event(
+                "success",
+                task.type.lower(),
+                f"R{robot.id} {action} Item {package.item_type} ({package.id}) at {rack['label']}-{self._slot_index(task.target_slot_id)}",
+            )
+            if task.type == "REPLENISH":
+                self.metrics["replenishmentsCompleted"] += 1
+        elif task.type in {"RETRIEVE", "CROSS_DOCK"}:
+            order = next((entry for entry in self.outbound_queue if entry.id == task.order_id), None)
+            if order:
+                self.outbound_queue.remove(order)
+            self._remove_waiting_outbound(task.order_id)
+            if package is not None:
+                self.packages.pop(package.id, None)
+            self.metrics["outboundCompleted"] += 1
+            self.completed_outbound_ticks.append(self.current_tick)
+            self._push_event(
+                "success",
+                task.type.lower(),
+                f"R{robot.id} retrieved Item {task.item_type} ({task.package_id}) to outbound dock",
+            )
+
+        task.status = "DONE"
+        task.completed_at = self.current_tick
+        robot.task_id = ""
+        robot.state = "IDLE"
+        robot.carrying_package_id = ""
+        robot.tasks_completed += 1
+        robot.action_timer = 0
+        robot.path = [deepcopy(robot.cell)]
+        robot.planned_path = deepcopy(robot.path)
+        self.needs_replan = True
+
+    def _goal_for_robot(self, robot: RobotRecord) -> Optional[dict]:
+        task = self._get_task(robot.task_id)
+        if task is None:
+            return None
+        if robot.state in {"TO_PICKUP", "PICKING"}:
+            return task.pickup_cell
+        if robot.state in {"TO_DROPOFF", "DROPPING"}:
+            return task.deposit_cell
+        return None
+
+    def _robot_task_type(self, robot: RobotRecord) -> str:
+        task = self._get_task(robot.task_id)
+        return task.type if task else "PARK"
+
+    def _active_task_count(self) -> int:
+        return sum(1 for task in self.tasks if task.status not in {"DONE", "CANCELLED"})
+
+    def _task_exists_for_package(self, package_id: str) -> bool:
+        return any(task.package_id == package_id and task.status != "DONE" for task in self.tasks if package_id)
+
+    def _task_exists_for_order(self, order_id: str) -> bool:
+        return any(task.order_id == order_id and task.status != "DONE" for task in self.tasks if order_id)
+
+    def _find_storage_slot(self, item_type: str) -> Optional[dict]:
+        primary = next(rack for rack in self.primary_racks if rack["itemType"] == item_type)
+        for slot in primary["slots"]:
+            if not slot["packageId"] and not slot["reserved"]:
+                return slot
+        for rack in self.buffer_racks:
+            for slot in rack["slots"]:
+                if not slot["packageId"] and not slot["reserved"]:
+                    return slot
+        return None
+
+    def _find_item_slot(self, item_type: str) -> Optional[dict]:
+        for rack in self.primary_racks:
+            if rack["itemType"] != item_type:
+                continue
+            for slot in rack["slots"]:
+                if slot["packageId"]:
+                    return slot
+        return self._find_buffer_item(item_type)
+
+    def _find_buffer_item(self, item_type: str) -> Optional[dict]:
+        for rack in self.buffer_racks:
+            for slot in rack["slots"]:
+                if slot["packageId"] and slot["itemType"] == item_type:
+                    return slot
+        return None
+
+    def _find_empty_slot_in_rack(self, rack_id: str) -> Optional[dict]:
+        rack = next((entry for entry in self.primary_racks if entry["id"] == rack_id), None)
+        if rack is None:
+            return None
+        for slot in rack["slots"]:
+            if not slot["packageId"] and not slot["reserved"]:
+                return slot
+        return None
+
+    def _reserve_slot(self, slot: dict, package_id: str) -> None:
+        slot["reserved"] = True
+        slot["reservedPackageId"] = package_id
+
+    def _clear_slot(self, slot_id: str) -> None:
+        slot = self._get_slot(slot_id)
+        if slot:
+            slot["packageId"] = None
+            slot["reserved"] = False
+            slot["reservedPackageId"] = ""
+            if self._get_rack_by_slot(slot_id)["isBuffer"]:
+                slot["itemType"] = ""
+        rack = self._get_rack_by_slot(slot_id)
+        self._update_rack_stock_level(rack)
+
+    def _fill_slot(self, slot_id: str, package: PackageRecord) -> None:
+        slot = self._get_slot(slot_id)
+        if slot is None:
+            return
+        slot["packageId"] = package.id
+        slot["itemType"] = package.item_type
+        slot["reserved"] = False
+        slot["reservedPackageId"] = ""
+        rack = self._get_rack_by_slot(slot_id)
+        self._update_rack_stock_level(rack)
+
+    def _get_slot(self, slot_id: str) -> Optional[dict]:
+        for rack in [*self.primary_racks, *self.buffer_racks]:
+            for slot in rack["slots"]:
+                if slot["id"] == slot_id:
+                    return slot
+        return None
+
+    def _get_rack_by_slot(self, slot_id: str) -> dict:
+        for rack in [*self.primary_racks, *self.buffer_racks]:
+            if any(slot["id"] == slot_id for slot in rack["slots"]):
+                return rack
+        raise KeyError(slot_id)
+
+    def _get_task(self, task_id: str) -> Optional[TaskRecord]:
+        return next((task for task in self.tasks if task.id == task_id and task.status != "DONE"), None)
+
+    def _update_rack_stock_level(self, rack: dict) -> None:
+        rack["stockLevel"] = sum(1 for slot in rack["slots"] if slot["packageId"])
+
+    def _update_metrics(self) -> None:
+        for rack in [*self.primary_racks, *self.buffer_racks]:
+            self._update_rack_stock_level(rack)
+        self.metrics["totalThroughput"] = self.metrics["outboundCompleted"] + self.metrics["replenishmentsCompleted"]
+        self.metrics["totalRobotDistance"] = sum(robot.total_distance_traveled for robot in self.robots)
+        self.metrics["packagesInTransit"] = sum(1 for package in self.packages.values() if package.location == "ROBOT")
+        self.metrics["robotsActive"] = sum(1 for robot in self.robots if robot.task_id)
+        self.metrics["queueDepth"] = {
+            "inbound": len(self.inbound_queue),
+            "outbound": len(self.outbound_queue),
+            "waitingInbound": len(self.waiting_inbound),
+            "waitingOutbound": len(self.waiting_outbound),
+        }
+        self.metrics["stockSummary"] = {
+            "primary": sum(rack["stockLevel"] for rack in self.primary_racks),
+            "buffer": sum(rack["stockLevel"] for rack in self.buffer_racks),
+        }
+        self.metrics["racksAtThreshold"] = sum(1 for rack in self.primary_racks if rack["stockLevel"] <= REPLENISHMENT_THRESHOLD)
+        horizon = max(1, self.current_tick)
+        utilization = []
+        for robot in self.robots:
+            value = 100.0 * robot.busy_ticks / horizon
+            utilization.append({"id": robot.id, "utilization": round(value, 1)})
+        self.metrics["robotUtilization"] = utilization
+        self.metrics["avgRobotUtilization"] = round(sum(entry["utilization"] for entry in utilization) / len(utilization), 1)
+
+    def _update_history(self) -> None:
+        time_seconds = round(self.current_tick / TICK_RATE, 1)
+        recent = [tick for tick in self.completed_outbound_ticks if tick >= self.current_tick - THROUGHPUT_WINDOW]
+        throughput = len(recent)
+        self.metrics["throughputHistory"].append({"time": time_seconds, "throughput": float(throughput)})
+        self.metrics["throughputHistory"] = self.metrics["throughputHistory"][-20:]
+        buffer_fill = self.metrics["stockSummary"]["buffer"] / 10 if 10 else 0
+        self.metrics["bufferUtilizationHistory"].append({"time": time_seconds, "value": round(buffer_fill * 100, 1)})
+        self.metrics["bufferUtilizationHistory"] = self.metrics["bufferUtilizationHistory"][-20:]
+
+    def _weighted_random_item(self) -> str:
+        total = sum(POPULARITY.values())
+        value = self.generator.randint(1, total)
+        running = 0
+        for item_type in ITEM_TYPES:
+            running += POPULARITY[item_type]
+            if value <= running:
+                return item_type
+        return ITEM_TYPES[-1]
+
+    def _next_interval_ticks(self, mean_seconds: float) -> int:
+        seconds = max(0.5, self.generator.expovariate(1 / mean_seconds))
+        return max(4, int(round(seconds * TICK_RATE)))
+
+    def _new_package(self, item_type: str, location: str, slot_id: str = "") -> PackageRecord:
+        package = PackageRecord(
+            id=self._next_package_id(),
+            item_type=item_type,
+            location=location,
+            slot_id=slot_id,
+            created_at=self.current_tick,
+        )
+        self.packages[package.id] = package
+        return package
+
+    def _next_package_id(self) -> str:
+        self.package_counter += 1
+        return f"pkg_{self.package_counter:04d}"
+
+    def _next_order_id(self) -> str:
+        self.order_counter += 1
+        return f"ord_{self.order_counter:04d}"
+
+    def _next_task_id(self) -> str:
+        self.task_counter += 1
+        return f"task_{self.task_counter:04d}"
+
+    def _push_event(self, level: str, category: str, message: str) -> None:
+        event = {
+            "id": f"{category}_{self.current_tick}_{len(self.event_log)}",
+            "tick": self.current_tick,
+            "timeSeconds": round(self.current_tick / TICK_RATE, 1),
+            "level": level,
+            "category": category,
+            "message": message,
+        }
+        self.event_log.insert(0, event)
+        self.event_log = self.event_log[:MAX_EVENT_LOG]
+
+    def _package_queue_item(self, package_id: str) -> dict:
+        package = self.packages[package_id]
+        return {"id": package.id, "itemType": package.item_type}
+
+    def _order_queue_item(self, order: OrderRecord) -> dict:
+        return {"id": order.id, "itemType": order.item_type}
+
+    def _rack_snapshot(self, rack: dict) -> dict:
+        return {
+            "id": rack["id"],
+            "label": rack["label"],
+            "itemType": rack["itemType"],
+            "colStart": rack["colStart"],
+            "rowStart": rack["rowStart"],
+            "colEnd": rack["colEnd"],
+            "rowEnd": rack["rowEnd"],
+            "popularityRank": rack["popularityRank"],
+            "stockLevel": rack["stockLevel"],
+            "slots": [
+                {
+                    "index": slot["index"],
+                    "itemType": slot["itemType"],
+                    "packageId": slot["packageId"],
+                }
+                for slot in rack["slots"]
+            ],
+        }
+
+    def _robot_snapshot(self, robot: RobotRecord) -> dict:
+        path = robot.planned_path or [deepcopy(robot.cell)]
+        current = robot.cell
+        target = path[1] if len(path) > 1 else current
+        progress = robot.move_timer / TICKS_PER_CELL if len(path) > 1 else 0.0
+        pixel = self._cell_to_pixel(current)
+        target_pixel = self._cell_to_pixel(target)
+        position = {
+            "x": round(pixel["x"] + (target_pixel["x"] - pixel["x"]) * progress, 2),
+            "y": round(pixel["y"] + (target_pixel["y"] - pixel["y"]) * progress, 2),
+        }
+        carrying = None
+        if robot.carrying_package_id:
+            package = self.packages.get(robot.carrying_package_id)
+            if package:
+                carrying = {"id": package.id, "itemType": package.item_type}
+        task = self._get_task(robot.task_id)
+        return {
+            "id": robot.id,
+            "color": robot.color,
+            "cell": deepcopy(robot.cell),
+            "homeCell": deepcopy(robot.home_cell),
+            "plannedPath": [deepcopy(cell) for cell in path],
+            "pixelPos": position,
+            "targetPixelPos": target_pixel,
+            "task": {"type": task.type} if task else None,
+            "carryingPackage": carrying,
+        }
+
+    def _cell_to_pixel(self, cell: dict) -> dict:
+        return {"x": cell["col"] * CELL_SIZE + CELL_SIZE / 2, "y": cell["row"] * CELL_SIZE + CELL_SIZE / 2}
+
+    def _nearest_option(self, origin: dict, options: list[dict]) -> dict:
+        return min(options, key=lambda option: self._distance(origin, option))
+
+    def _distance_to_options(self, origin: dict, options: list[dict]) -> float:
+        return min(self._distance(origin, option) for option in options)
+
+    def _distance(self, a: dict, b: dict) -> float:
+        return abs(a["col"] - b["col"]) + abs(a["row"] - b["row"])
+
+    def _ensure_waiting_inbound(self, package_id: str) -> None:
+        if package_id not in self.waiting_inbound:
+            self.waiting_inbound.append(package_id)
+
+    def _ensure_waiting_outbound(self, order: OrderRecord) -> None:
+        if not any(entry.id == order.id for entry in self.waiting_outbound):
+            self.waiting_outbound.append(order)
+
+    def _remove_waiting_inbound(self, package_id: str) -> None:
+        if package_id in self.waiting_inbound:
+            self.waiting_inbound.remove(package_id)
+
+    def _remove_waiting_outbound(self, order_id: str) -> None:
+        self.waiting_outbound = [order for order in self.waiting_outbound if order.id != order_id]
+
+    def _slot_index(self, slot_id: str) -> int:
+        return int(slot_id.split("-")[-1])
+
+    def _direct_path(self, start: dict, target: dict) -> list[dict]:
+        path = [deepcopy(start)]
+        current = deepcopy(start)
+        while current != target:
+            next_col = current["col"] + (1 if target["col"] > current["col"] else -1 if target["col"] < current["col"] else 0)
+            next_row = current["row"] + (1 if target["row"] > current["row"] else -1 if target["row"] < current["row"] else 0)
+            if 0 <= next_col < GRID_WIDTH and 0 <= next_row < GRID_HEIGHT and self.navigability[next_row][next_col]:
+                current = {"col": next_col, "row": next_row}
+                path.append(deepcopy(current))
+            else:
+                break
+        return path

@@ -1,0 +1,160 @@
+from __future__ import annotations
+
+from dataclasses import dataclass
+from heapq import heappop, heappush
+from math import sqrt
+from typing import Optional
+
+
+@dataclass(frozen=True)
+class Constraint:
+    robot_id: int
+    t: int
+    col: Optional[int] = None
+    row: Optional[int] = None
+    from_col: Optional[int] = None
+    from_row: Optional[int] = None
+    to_col: Optional[int] = None
+    to_row: Optional[int] = None
+    is_edge: bool = False
+
+
+def cell_key(cell: dict) -> tuple[int, int]:
+    return cell["col"], cell["row"]
+
+
+def distance(a: dict, b: dict) -> float:
+    dc = abs(a["col"] - b["col"])
+    dr = abs(a["row"] - b["row"])
+    diagonal = min(dc, dr)
+    straight = max(dc, dr) - diagonal
+    return diagonal * sqrt(2) + straight
+
+
+def neighbors(cell: dict, navigability: list[list[bool]]) -> list[dict]:
+    result: list[dict] = []
+    width = len(navigability[0])
+    height = len(navigability)
+
+    for dc in (-1, 0, 1):
+        for dr in (-1, 0, 1):
+            if dc == 0 and dr == 0:
+                continue
+            col = cell["col"] + dc
+            row = cell["row"] + dr
+            if not (0 <= col < width and 0 <= row < height):
+                continue
+            if not navigability[row][col]:
+                continue
+            if dc != 0 and dr != 0:
+                if not navigability[cell["row"]][col] or not navigability[row][cell["col"]]:
+                    continue
+            result.append({"col": col, "row": row})
+
+    result.append({"col": cell["col"], "row": cell["row"]})
+    return result
+
+
+def _violates_constraint(robot_id: int, current: dict, nxt: dict, t: int, constraints: list[Constraint]) -> bool:
+    for constraint in constraints:
+        if constraint.robot_id != robot_id or constraint.t != t:
+            continue
+        if constraint.is_edge:
+            if (
+                constraint.from_col == current["col"]
+                and constraint.from_row == current["row"]
+                and constraint.to_col == nxt["col"]
+                and constraint.to_row == nxt["row"]
+            ):
+                return True
+        elif constraint.col == nxt["col"] and constraint.row == nxt["row"]:
+            return True
+    return False
+
+
+def a_star(start: dict, goal: dict, navigability: list[list[bool]], constraints: Optional[list[Constraint]] = None, robot_id: int = -1, max_horizon: int = 120) -> list[dict]:
+    constraints = constraints or []
+    start_key = (start["col"], start["row"], 0)
+    frontier: list[tuple[float, float, tuple[int, int, int], list[dict]]] = []
+    heappush(frontier, (distance(start, goal), 0.0, start_key, [start]))
+    best_cost: dict[tuple[int, int, int], float] = {start_key: 0.0}
+
+    while frontier:
+        _, cost, (col, row, time_step), path = heappop(frontier)
+        current = {"col": col, "row": row}
+        if current == goal:
+            return path
+        if time_step >= max_horizon:
+            continue
+
+        for nxt in neighbors(current, navigability):
+            next_t = time_step + 1
+            if _violates_constraint(robot_id, current, nxt, next_t, constraints):
+                continue
+            move_cost = sqrt(2) if current["col"] != nxt["col"] and current["row"] != nxt["row"] else 1.0
+            next_cost = cost + move_cost
+            key = (nxt["col"], nxt["row"], next_t)
+            if best_cost.get(key, float("inf")) <= next_cost:
+                continue
+            best_cost[key] = next_cost
+            priority = next_cost + distance(nxt, goal)
+            heappush(frontier, (priority, next_cost, key, [*path, nxt]))
+
+    return [start]
+
+
+def edge_crosses(a1: dict, a2: dict, b1: dict, b2: dict) -> bool:
+    return a1 == b2 and a2 == b1
+
+
+def prioritized_plan(active: list[dict], goals: dict[int, dict], navigability: list[list[bool]]) -> tuple[dict[int, list[dict]], int, int]:
+    reservations: dict[tuple[int, int, int], int] = {}
+    edge_reservations: dict[tuple[int, int, int, int, int], int] = {}
+    planned: dict[int, list[dict]] = {}
+    conflicts_resolved = 0
+    total_nodes = 0
+
+    ordered = sorted(
+        active,
+        key=lambda robot: (
+            {"CROSS_DOCK": 0, "RETRIEVE": 1, "STORE": 2, "REPLENISH": 3, "PARK": 4}.get(robot.get("taskType", "PARK"), 5),
+            robot["id"],
+        ),
+    )
+
+    for robot in ordered:
+        constraints: list[Constraint] = []
+        for (col, row, t), reserved_robot in reservations.items():
+            if reserved_robot != robot["id"]:
+                constraints.append(Constraint(robot["id"], t, col=col, row=row))
+        for (from_col, from_row, to_col, to_row, t), reserved_robot in edge_reservations.items():
+            if reserved_robot != robot["id"]:
+                constraints.append(
+                    Constraint(
+                        robot["id"],
+                        t,
+                        from_col=from_col,
+                        from_row=from_row,
+                        to_col=to_col,
+                        to_row=to_row,
+                        is_edge=True,
+                    )
+                )
+
+        path = a_star(robot["cell"], goals[robot["id"]], navigability, constraints, robot["id"])
+        if len(path) == 1 and robot["cell"] != goals[robot["id"]]:
+            conflicts_resolved += 1
+        planned[robot["id"]] = path
+        total_nodes += len(path)
+
+        for index, cell in enumerate(path):
+            reservations[(cell["col"], cell["row"], index)] = robot["id"]
+            if index:
+                previous = path[index - 1]
+                edge_reservations[(previous["col"], previous["row"], cell["col"], cell["row"], index)] = robot["id"]
+
+        final = path[-1]
+        for hold_time in range(len(path), len(path) + 8):
+            reservations[(final["col"], final["row"], hold_time)] = robot["id"]
+
+    return planned, conflicts_resolved, total_nodes

@@ -1,5 +1,5 @@
-import { createCppSimulationRuntime } from './cppSimulationRuntime';
+import { createPythonSimulationRuntime } from './pythonSimulationRuntime';
 
 export function createSimulationRuntime() {
-  return createCppSimulationRuntime();
+  return createPythonSimulationRuntime();
 }

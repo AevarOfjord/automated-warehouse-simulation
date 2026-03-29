@@ -1,6 +1,6 @@
-import { SIMULATION } from '../constants';
+import { SIMULATION } from '../constants.js';
 
-const DEFAULT_BASE_URL = 'http://127.0.0.1:8080';
+const DEFAULT_BASE_URL = 'http://127.0.0.1:8000';
 const TICK_RATE = 10;
 
 function createPlaceholderSnapshot() {
@@ -64,94 +64,70 @@ function createPlaceholderSnapshot() {
   };
 }
 
-function toFrameSnapshot(snapshot) {
-  return {
-    currentTick: snapshot.currentTick,
-    simulationSeconds: snapshot.simulationSeconds,
-    warehouse: snapshot.warehouse,
-    robots: snapshot.robots,
-    inboundQueue: snapshot.inboundQueue,
-    outboundQueue: snapshot.outboundQueue,
-    primaryRacks: snapshot.primaryRacks,
-    bufferRacks: snapshot.bufferRacks,
-  };
-}
-
-function toDashboardSnapshot(snapshot) {
-  return {
-    currentTick: snapshot.currentTick,
-    simulationSeconds: snapshot.simulationSeconds,
-    warehouse: snapshot.warehouse,
-    primaryRacks: snapshot.primaryRacks,
-    bufferRacks: snapshot.bufferRacks,
-    inboundQueue: snapshot.inboundQueue,
-    outboundQueue: snapshot.outboundQueue,
-    waitingInbound: snapshot.waitingInbound,
-    waitingOutbound: snapshot.waitingOutbound,
-    popularity: snapshot.popularity,
-    metrics: snapshot.metrics,
-    eventLog: snapshot.eventLog.slice(0, 20),
-  };
-}
-
 async function fetchJson(baseUrl, path) {
   const response = await fetch(`${baseUrl}${path}`);
   if (!response.ok) {
-    throw new Error(`Native runtime request failed: ${response.status} ${response.statusText}`);
+    throw new Error(`Python runtime request failed: ${response.status} ${response.statusText}`);
   }
   return response.json();
 }
 
-export function createCppSimulationRuntime() {
-  const baseUrl = ((import.meta.env?.VITE_NATIVE_SIM_URL) ?? DEFAULT_BASE_URL).replace(/\/$/, '');
+export function createPythonSimulationRuntime() {
+  const baseUrl = ((import.meta.env?.VITE_SIM_API_URL) ?? DEFAULT_BASE_URL).replace(/\/$/, '');
   let paused = false;
   let speedMultiplier = 1;
   let lastTimestamp = null;
   let accumulatedTicks = 0;
-  let inFlight = null;
-  let lastFetchTimestamp = 0;
+  let frameInFlight = null;
+  let dashboardInFlight = null;
+  let lastFrameFetchTimestamp = 0;
+  let lastDashboardFetchTimestamp = 0;
   let frameSnapshot = createPlaceholderSnapshot();
   let dashboardSnapshot = frameSnapshot;
 
-  function commitSnapshot(nextSnapshot) {
-    frameSnapshot = toFrameSnapshot(nextSnapshot);
-    dashboardSnapshot = toDashboardSnapshot(nextSnapshot);
-    return frameSnapshot;
+  function refreshDashboard(timestamp = 0) {
+    if (!dashboardInFlight && timestamp - lastDashboardFetchTimestamp >= SIMULATION.DASHBOARD_REFRESH_MS) {
+      lastDashboardFetchTimestamp = timestamp;
+      dashboardInFlight = fetchJson(baseUrl, '/dashboard')
+        .then((snapshot) => {
+          dashboardSnapshot = snapshot;
+          return snapshot;
+        })
+        .catch((error) => {
+          console.error(error);
+          return dashboardSnapshot;
+        })
+        .finally(() => {
+          dashboardInFlight = null;
+        });
+    }
+    return dashboardInFlight;
   }
 
-  function requestSnapshot(path, timestamp = 0) {
-    if (!inFlight) {
-      lastFetchTimestamp = timestamp;
-      inFlight = fetchJson(baseUrl, path)
-        .then((nextSnapshot) => commitSnapshot(nextSnapshot))
+  function requestFrame(path, timestamp = 0, { resetClock = false, updatePaused } = {}) {
+    if (!frameInFlight) {
+      lastFrameFetchTimestamp = timestamp;
+      frameInFlight = fetchJson(baseUrl, path)
+        .then((snapshot) => {
+          frameSnapshot = snapshot;
+          return Promise.resolve(refreshDashboard(timestamp)).then(() => frameSnapshot);
+        })
         .catch((error) => {
           console.error(error);
           return frameSnapshot;
         })
         .finally(() => {
-          inFlight = null;
+          if (resetClock) {
+            lastTimestamp = null;
+            accumulatedTicks = 0;
+          }
+          if (typeof updatePaused === 'boolean') {
+            paused = updatePaused;
+          }
+          frameInFlight = null;
         });
     }
-    return inFlight;
-  }
-
-  function requestControl(path, { resetClock = false, updatePaused } = {}) {
-    return fetchJson(baseUrl, path)
-      .then((nextSnapshot) => {
-        if (resetClock) {
-          lastTimestamp = null;
-          accumulatedTicks = 0;
-          lastFetchTimestamp = 0;
-        }
-        if (typeof updatePaused === 'boolean') {
-          paused = updatePaused;
-        }
-        return commitSnapshot(nextSnapshot);
-      })
-      .catch((error) => {
-        console.error(error);
-        return frameSnapshot;
-      });
+    return frameInFlight;
   }
 
   return {
@@ -162,19 +138,21 @@ export function createCppSimulationRuntime() {
       }
 
       const wholeTicks = Math.floor(accumulatedTicks);
-      const canPoll = timestamp - lastFetchTimestamp >= SIMULATION.FRAME_REFRESH_MS;
+      const canPoll = timestamp - lastFrameFetchTimestamp >= SIMULATION.FRAME_REFRESH_MS;
       if (wholeTicks > 0 && canPoll) {
-        accumulatedTicks -= wholeTicks;
-        requestSnapshot(`/step?ticks=${wholeTicks}`, timestamp);
-      } else if (frameSnapshot.currentTick === 0 && !inFlight && canPoll) {
-        requestSnapshot('/snapshot', timestamp);
+        const stepTicks = Math.max(1, Math.min(wholeTicks, SIMULATION.MAX_FRAME_STEPS_PER_POLL));
+        accumulatedTicks -= stepTicks;
+        requestFrame(`/frame?step=${stepTicks}`, timestamp);
+      } else if (frameSnapshot.currentTick === 0 && !frameInFlight && canPoll) {
+        requestFrame('/frame', timestamp);
       }
 
+      refreshDashboard(timestamp);
       lastTimestamp = timestamp;
       return frameSnapshot;
     },
     reset() {
-      requestControl('/reset', { resetClock: true, updatePaused: false });
+      requestFrame('/reset', 0, { resetClock: true, updatePaused: false });
     },
     getState() {
       return dashboardSnapshot;
@@ -187,11 +165,11 @@ export function createCppSimulationRuntime() {
     },
     pause() {
       paused = true;
-      requestControl('/pause', { updatePaused: true });
+      requestFrame('/pause', 0, { updatePaused: true });
     },
     resume() {
       paused = false;
-      requestControl('/resume', { resetClock: true, updatePaused: false });
+      requestFrame('/resume', 0, { resetClock: true, updatePaused: false });
     },
     togglePause() {
       if (paused) {
@@ -206,7 +184,7 @@ export function createCppSimulationRuntime() {
     },
     setSpeed(speed) {
       speedMultiplier = speed;
-      requestControl(`/speed?value=${speed}`);
+      requestFrame(`/speed?value=${speed}`, 0);
     },
     getSpeed() {
       return speedMultiplier;

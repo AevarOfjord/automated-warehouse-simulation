@@ -5,25 +5,22 @@ NPM ?= npm
 VENV_DIR ?= .venv
 HOST ?= 0.0.0.0
 PORT ?= 5173
-NATIVE_DIR ?= native
-NATIVE_BUILD_DIR ?= $(NATIVE_DIR)/build
+BACKEND_HOST ?= 127.0.0.1
+BACKEND_PORT ?= 8000
 
-.PHONY: help install venv run run-app front back test build build-native run-native run-native-server clean
+.PHONY: help install venv run run-app front back test build clean
 
 help:
 	@echo "Available targets:"
-	@echo "  make install  - create/update the Python venv and install/update Node dependencies only"
+	@echo "  make install  - create/update the Python venv, install backend deps, and install/update Node dependencies"
 	@echo "  make venv     - create the Python venv and open a subshell with it activated"
-	@echo "  make run      - build the native backend, then start the backend and frontend together"
-	@echo "  make run-app  - start only the Vite frontend (expects the native backend to already be running)"
+	@echo "  make run      - start the Python backend and frontend together"
+	@echo "  make run-app  - start only the Vite frontend (expects the Python backend to already be running)"
 	@echo "  make front    - alias for make run-app"
-	@echo "  make back     - alias for make run-native-server"
-	@echo "  make test     - run the Vitest suite"
+	@echo "  make back     - run the FastAPI backend on http://$(BACKEND_HOST):$(BACKEND_PORT)"
+	@echo "  make test     - run backend and adapter verification"
 	@echo "  make build    - build the production bundle"
-	@echo "  make build-native - configure and build the C++ simulation core"
-	@echo "  make run-native   - run the C++ simulation core smoke executable"
-	@echo "  make run-native-server - run the native C++ HTTP simulation server on port 8080"
-	@echo "  make clean    - remove generated build artifacts only (dist and native/build)"
+	@echo "  make clean    - remove generated build artifacts only"
 
 $(VENV_DIR)/bin/python:
 	@command -v $(PYTHON) >/dev/null || { echo "Error: $(PYTHON) is required but was not found."; exit 1; }
@@ -34,6 +31,9 @@ install: $(VENV_DIR)/bin/python
 	@command -v node >/dev/null || { echo "Error: node is required but was not found."; exit 1; }
 	@command -v $(NPM) >/dev/null || { echo "Error: $(NPM) is required but was not found."; exit 1; }
 	@echo "Python virtual environment ready: $(VENV_DIR)"
+	@echo "Installing/updating Python backend dependencies"
+	@$(VENV_DIR)/bin/python -m pip install --upgrade pip >/dev/null
+	@$(VENV_DIR)/bin/python -m pip install -r requirements.txt
 	@echo "Installing/updating Node dependencies"
 	@$(NPM) install --no-audit --no-fund
 
@@ -41,10 +41,11 @@ venv: $(VENV_DIR)/bin/python
 	@echo "Opening a shell with $(VENV_DIR) activated. Exit that shell to return."
 	@bash -ic 'source "$(VENV_DIR)/bin/activate" && exec bash -i'
 
-run: build-native
+run:
+	@test -x "$(VENV_DIR)/bin/python" || { echo "Error: $(VENV_DIR) is missing. Run 'make install' first."; exit 1; }
 	@test -d node_modules || { echo "Error: node_modules is missing. Run 'make install' first."; exit 1; }
-	@echo "Starting native C++ simulation server and Vite frontend"
-	@bash -lc 'set -euo pipefail; "$(NATIVE_BUILD_DIR)/warehouse_server" --port 8080 & server_pid=$$!; trap "kill $$server_pid" EXIT INT TERM; $(NPM) run dev -- --host $(HOST) --port $(PORT)'
+	@echo "Starting Python FastAPI backend and Vite frontend"
+	@bash -lc 'set -euo pipefail; "$(VENV_DIR)/bin/python" -m uvicorn backend.app:app --host $(BACKEND_HOST) --port $(BACKEND_PORT) & server_pid=$$!; trap "kill $$server_pid" EXIT INT TERM; $(NPM) run dev -- --host $(HOST) --port $(PORT)'
 
 run-app:
 	@test -d node_modules || { echo "Error: node_modules is missing. Run 'make install' first."; exit 1; }
@@ -53,29 +54,20 @@ run-app:
 
 front: run-app
 
-test: install build-native
+test: install
 	@$(NPM) test
 
 build: install
 	@$(NPM) run build
 
-build-native:
-	@command -v cmake >/dev/null || { echo "Error: cmake is required but was not found."; exit 1; }
-	@echo "Configuring native C++ simulation core"
-	@cmake -S $(NATIVE_DIR) -B $(NATIVE_BUILD_DIR)
-	@echo "Building native C++ simulation core"
-	@cmake --build $(NATIVE_BUILD_DIR)
-
-run-native: build-native
-	@echo "Running native C++ simulation core snapshot"
-	@$(NATIVE_BUILD_DIR)/warehouse_core --ticks 5
-
-run-native-server: build-native
-	@echo "Starting native C++ simulation server on http://127.0.0.1:8080"
-	@$(NATIVE_BUILD_DIR)/warehouse_server --port 8080
-
-back: run-native-server
+back:
+	@test -x "$(VENV_DIR)/bin/python" || { echo "Error: $(VENV_DIR) is missing. Run 'make install' first."; exit 1; }
+	@echo "Starting Python FastAPI backend on http://$(BACKEND_HOST):$(BACKEND_PORT)"
+	@$(VENV_DIR)/bin/python -m uvicorn backend.app:app --host $(BACKEND_HOST) --port $(BACKEND_PORT)
 
 clean:
 	@rm -rf dist
-	@rm -rf $(NATIVE_BUILD_DIR)
+	@rm -rf .pytest_cache
+	@find backend -type d -name __pycache__ -prune -exec rm -rf {} +
+	@find backend -type f -name '*.pyc' -delete
+	@rm -rf archive/native-cpp/build

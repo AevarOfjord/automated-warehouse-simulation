@@ -26,7 +26,7 @@ const result = await build({
   entryNames: '[name]-[hash]',
   chunkNames: '[name]-[hash]',
   assetNames: '[name]-[hash]',
-  external: ['react', 'react-dom', 'react-dom/client', 'recharts'],
+  external: ['react', 'react-dom', 'react-dom/client'],
   loader: {
     '.jsx': 'jsx',
   },
@@ -59,8 +59,7 @@ const html = `<!doctype html>
         "imports": {
           "react": "https://esm.sh/react@18.3.1",
           "react-dom": "https://esm.sh/react-dom@18.3.1",
-          "react-dom/client": "https://esm.sh/react-dom@18.3.1/client",
-          "recharts": "https://esm.sh/recharts@2.15.4?external=react,react-dom"
+          "react-dom/client": "https://esm.sh/react-dom@18.3.1/client"
         }
       }
     </script>

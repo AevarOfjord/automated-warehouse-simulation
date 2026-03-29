@@ -2,4 +2,7 @@ node_modules
 dist
 .venv
 .DS_Store
-native/build/
+archive/native-cpp/build/
+.pytest_cache/
+backend/**/__pycache__/
+backend/**/*.pyc
