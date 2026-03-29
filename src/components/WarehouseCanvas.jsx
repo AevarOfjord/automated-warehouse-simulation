@@ -218,10 +218,23 @@ export function WarehouseCanvas({ state }) {
       return;
     }
 
-    const ctx = canvasRef.current.getContext('2d');
-    ctx.clearRect(0, 0, GRID.CANVAS_WIDTH, GRID.CANVAS_HEIGHT);
+    const canvas = canvasRef.current;
+    const dpr = Math.max(1, window.devicePixelRatio || 1);
+    const logicalWidth = GRID.CANVAS_WIDTH;
+    const logicalHeight = GRID.CANVAS_HEIGHT;
+
+    if (canvas.width !== logicalWidth * dpr || canvas.height !== logicalHeight * dpr) {
+      canvas.width = logicalWidth * dpr;
+      canvas.height = logicalHeight * dpr;
+      canvas.style.width = `${logicalWidth}px`;
+      canvas.style.height = `${logicalHeight}px`;
+    }
+
+    const ctx = canvas.getContext('2d');
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, logicalWidth, logicalHeight);
     ctx.fillStyle = COLORS.floor;
-    ctx.fillRect(0, 0, GRID.CANVAS_WIDTH, GRID.CANVAS_HEIGHT);
+    ctx.fillRect(0, 0, logicalWidth, logicalHeight);
 
     drawGrid(ctx);
     drawDock(ctx, state.warehouse.dockZones.outbound, COLORS.outbound);
@@ -236,7 +249,7 @@ export function WarehouseCanvas({ state }) {
 
   return (
     <div className="canvas-wrapper">
-      <canvas ref={canvasRef} width={GRID.CANVAS_WIDTH} height={GRID.CANVAS_HEIGHT} />
+      <canvas ref={canvasRef} />
     </div>
   );
 }

@@ -403,6 +403,7 @@ class WarehouseSimulation:
             if robot.path != next_path:
                 robot.path = next_path
                 robot.planned_path = deepcopy(next_path)
+                self.needs_replan = True
 
     def _replan_all_robots(self) -> None:
         active = []
@@ -535,6 +536,8 @@ class WarehouseSimulation:
     def _goal_for_robot(self, robot: RobotRecord) -> Optional[dict]:
         task = self._get_task(robot.task_id)
         if task is None:
+            if len(robot.path) > 1:
+                return deepcopy(robot.path[-1])
             return None
         if robot.state in {"TO_PICKUP", "PICKING"}:
             return task.pickup_cell

@@ -5,6 +5,11 @@ from heapq import heappop, heappush
 from math import sqrt
 from typing import Optional
 
+WAIT_COST = 0.2
+STRAIGHT_MOVE_COST = 1.0
+DIAGONAL_MOVE_COST = sqrt(2)
+TURN_COST = 0.18
+
 
 @dataclass(frozen=True)
 class Constraint:
@@ -74,13 +79,13 @@ def _violates_constraint(robot_id: int, current: dict, nxt: dict, t: int, constr
 
 def a_star(start: dict, goal: dict, navigability: list[list[bool]], constraints: Optional[list[Constraint]] = None, robot_id: int = -1, max_horizon: int = 120) -> list[dict]:
     constraints = constraints or []
-    start_key = (start["col"], start["row"], 0)
-    frontier: list[tuple[float, float, tuple[int, int, int], list[dict]]] = []
+    start_key = (start["col"], start["row"], 0, 0, 0)
+    frontier: list[tuple[float, float, tuple[int, int, int, int, int], list[dict]]] = []
     heappush(frontier, (distance(start, goal), 0.0, start_key, [start]))
-    best_cost: dict[tuple[int, int, int], float] = {start_key: 0.0}
+    best_cost: dict[tuple[int, int, int, int, int], float] = {start_key: 0.0}
 
     while frontier:
-        _, cost, (col, row, time_step), path = heappop(frontier)
+        _, cost, (col, row, time_step, prev_dc, prev_dr), path = heappop(frontier)
         current = {"col": col, "row": row}
         if current == goal:
             return path
@@ -91,9 +96,19 @@ def a_star(start: dict, goal: dict, navigability: list[list[bool]], constraints:
             next_t = time_step + 1
             if _violates_constraint(robot_id, current, nxt, next_t, constraints):
                 continue
-            move_cost = sqrt(2) if current["col"] != nxt["col"] and current["row"] != nxt["row"] else 1.0
-            next_cost = cost + move_cost
-            key = (nxt["col"], nxt["row"], next_t)
+            dc = nxt["col"] - current["col"]
+            dr = nxt["row"] - current["row"]
+            if dc == 0 and dr == 0:
+                move_cost = WAIT_COST
+            elif dc != 0 and dr != 0:
+                move_cost = DIAGONAL_MOVE_COST
+            else:
+                move_cost = STRAIGHT_MOVE_COST
+            turn_cost = 0.0
+            if (dc != 0 or dr != 0) and (prev_dc != 0 or prev_dr != 0) and (dc, dr) != (prev_dc, prev_dr):
+                turn_cost = TURN_COST
+            next_cost = cost + move_cost + turn_cost
+            key = (nxt["col"], nxt["row"], next_t, dc, dr)
             if best_cost.get(key, float("inf")) <= next_cost:
                 continue
             best_cost[key] = next_cost

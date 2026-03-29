@@ -72,6 +72,37 @@ async function fetchJson(baseUrl, path) {
   return response.json();
 }
 
+function lerp(start, end, amount) {
+  return start + (end - start) * amount;
+}
+
+function smoothFrameSnapshot(renderSnapshot, targetSnapshot, amount) {
+  if (!renderSnapshot || renderSnapshot.currentTick === 0 || renderSnapshot.robots.length !== targetSnapshot.robots.length) {
+    return targetSnapshot;
+  }
+
+  const renderedRobots = new Map(renderSnapshot.robots.map((robot) => [robot.id, robot]));
+  const robots = targetSnapshot.robots.map((robot) => {
+    const renderedRobot = renderedRobots.get(robot.id);
+    if (!renderedRobot) {
+      return robot;
+    }
+
+    return {
+      ...robot,
+      pixelPos: {
+        x: Number(lerp(renderedRobot.pixelPos.x, robot.pixelPos.x, amount).toFixed(2)),
+        y: Number(lerp(renderedRobot.pixelPos.y, robot.pixelPos.y, amount).toFixed(2)),
+      },
+    };
+  });
+
+  return {
+    ...targetSnapshot,
+    robots,
+  };
+}
+
 export function createPythonSimulationRuntime() {
   const baseUrl = ((import.meta.env?.VITE_SIM_API_URL) ?? DEFAULT_BASE_URL).replace(/\/$/, '');
   let paused = false;
@@ -83,6 +114,7 @@ export function createPythonSimulationRuntime() {
   let lastFrameFetchTimestamp = 0;
   let lastDashboardFetchTimestamp = 0;
   let frameSnapshot = createPlaceholderSnapshot();
+  let renderSnapshot = frameSnapshot;
   let dashboardSnapshot = frameSnapshot;
 
   function refreshDashboard(timestamp = 0) {
@@ -110,6 +142,9 @@ export function createPythonSimulationRuntime() {
       frameInFlight = fetchJson(baseUrl, path)
         .then((snapshot) => {
           frameSnapshot = snapshot;
+          if (renderSnapshot.currentTick === 0) {
+            renderSnapshot = snapshot;
+          }
           return Promise.resolve(refreshDashboard(timestamp)).then(() => frameSnapshot);
         })
         .catch((error) => {
@@ -148,8 +183,11 @@ export function createPythonSimulationRuntime() {
       }
 
       refreshDashboard(timestamp);
+      const elapsedMs = lastTimestamp === null ? SIMULATION.FRAME_REFRESH_MS : Math.max(0, timestamp - lastTimestamp);
       lastTimestamp = timestamp;
-      return frameSnapshot;
+      const smoothingAmount = Math.max(0.18, Math.min(0.55, elapsedMs / 100));
+      renderSnapshot = smoothFrameSnapshot(renderSnapshot, frameSnapshot, smoothingAmount);
+      return renderSnapshot;
     },
     reset() {
       requestFrame('/reset', 0, { resetClock: true, updatePaused: false });
@@ -158,7 +196,7 @@ export function createPythonSimulationRuntime() {
       return dashboardSnapshot;
     },
     getFrameState() {
-      return frameSnapshot;
+      return renderSnapshot;
     },
     getDashboardState() {
       return dashboardSnapshot;

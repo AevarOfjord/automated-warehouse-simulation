@@ -165,14 +165,17 @@ button {
   background: rgba(255, 255, 255, 0.62);
   padding: 8px;
   border: 1px solid rgba(211, 200, 181, 0.9);
+  display: flex;
+  justify-content: flex-start;
 }
 
 canvas {
   display: block;
-  width: 100%;
-  max-width: 768px;
-  height: auto;
-  margin: 0 auto;
+  width: 528px;
+  max-width: none;
+  height: 456px;
+  margin: 0;
+  image-rendering: auto;
 }
 
 .sidebar {

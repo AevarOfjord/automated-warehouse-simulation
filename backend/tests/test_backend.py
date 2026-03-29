@@ -1,6 +1,7 @@
 from fastapi.testclient import TestClient
 
 from backend.app import app, simulation
+from backend.simulation.pathfinding import a_star
 
 
 client = TestClient(app)
@@ -48,3 +49,17 @@ def test_pause_resume_and_speed_controls() -> None:
     client.get("/resume")
     response = client.get("/frame", params={"step": 5})
     assert response.json()["currentTick"] == tick_before + 10
+
+
+def test_pathfinding_prefers_fewer_turns_when_distance_is_similar() -> None:
+    grid = [[True for _ in range(8)] for _ in range(8)]
+    path = a_star({"col": 0, "row": 0}, {"col": 5, "row": 3}, grid)
+
+    directions = []
+    for current, nxt in zip(path, path[1:]):
+        step = (nxt["col"] - current["col"], nxt["row"] - current["row"])
+        if step != (0, 0):
+            directions.append(step)
+
+    turns = sum(1 for previous, current in zip(directions, directions[1:]) if previous != current)
+    assert turns <= 1
