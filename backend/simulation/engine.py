@@ -5,7 +5,7 @@ import random
 import time
 from typing import Any, Optional
 
-from .layout import CELL_SIZE, DELIVERY_SERVICE_CELLS, PARKING_SPOTS, PICKUP_SERVICE_CELLS, GRID_HEIGHT, GRID_WIDTH, build_buffer_racks, build_navigability_grid, build_primary_racks, build_warehouse
+from .layout import CELL_SIZE, PARKING_SPOTS, GRID_HEIGHT, GRID_WIDTH, build_buffer_racks, build_navigability_grid, build_primary_racks, build_warehouse
 from .pathfinding import prioritized_plan, a_star
 
 
@@ -101,6 +101,7 @@ class WarehouseSimulation:
         self.navigability = build_navigability_grid()
         self.primary_racks = build_primary_racks()
         self.buffer_racks = build_buffer_racks()
+        self.dock_modes = {dock["id"]: "idle" for dock in self.warehouse["truckDocks"]}
         self.current_tick = 0
         self.paused = False
         self.speed_multiplier = 1.0
@@ -185,12 +186,14 @@ class WarehouseSimulation:
             self._simulation_step()
 
     def frame_snapshot(self) -> dict[str, Any]:
+        self._refresh_dock_modes()
         self.snapshot_counter += 1
         return {
             "snapshotId": self.snapshot_counter,
             "generatedAtMs": int(time.monotonic_ns() // 1_000_000),
             "currentTick": self.current_tick,
             "simulationSeconds": round(self.current_tick / TICK_RATE, 1),
+            "dockModes": self._dock_mode_snapshot(),
             "robots": [self._robot_snapshot(robot) for robot in self.robots],
             "inboundQueue": [self._package_queue_item(package_id) for package_id in self.inbound_queue],
             "outboundQueue": [self._order_queue_item(order) for order in self.outbound_queue],
@@ -200,9 +203,11 @@ class WarehouseSimulation:
 
     def dashboard_snapshot(self) -> dict[str, Any]:
         # self.warehouse is static after reset — no deepcopy needed
+        self._refresh_dock_modes()
         return {
             "currentTick": self.current_tick,
             "simulationSeconds": round(self.current_tick / TICK_RATE, 1),
+            "dockModes": self._dock_mode_snapshot(),
             "warehouse": self.warehouse,
             "primaryRacks": [self._rack_snapshot(rack) for rack in self.primary_racks],
             "bufferRacks": [self._rack_snapshot(rack) for rack in self.buffer_racks],
@@ -1045,21 +1050,63 @@ class WarehouseSimulation:
     def _distance(self, a: dict, b: dict) -> float:
         return abs(a["col"] - b["col"]) + abs(a["row"] - b["row"])
 
+    def _dock_mode_snapshot(self) -> dict[str, str]:
+        return {dock["id"]: self.dock_modes.get(dock["id"], "idle") for dock in self.warehouse["truckDocks"]}
+
+    def _refresh_dock_modes(self) -> None:
+        docks = self.warehouse["truckDocks"]
+        if not docks:
+            return
+
+        capacity = max(1, len(docks[0]["serviceCells"]))
+        delivery_needed = min(len(docks), (len(self.inbound_queue) + capacity - 1) // capacity) if self.inbound_queue else 0
+        pickup_needed = min(len(docks), (len(self.outbound_queue) + capacity - 1) // capacity) if self.outbound_queue else 0
+
+        self._trim_dock_modes("delivery", delivery_needed)
+        self._trim_dock_modes("pickup", pickup_needed)
+        self._assign_idle_docks("delivery", delivery_needed)
+        self._assign_idle_docks("pickup", pickup_needed)
+
+    def _trim_dock_modes(self, mode: str, needed: int) -> None:
+        assigned = [dock for dock in self.warehouse["truckDocks"] if self.dock_modes.get(dock["id"]) == mode]
+        while len(assigned) > needed:
+            released = assigned.pop()
+            self.dock_modes[released["id"]] = "idle"
+
+    def _assign_idle_docks(self, mode: str, needed: int) -> None:
+        assigned = [dock for dock in self.warehouse["truckDocks"] if self.dock_modes.get(dock["id"]) == mode]
+        idle = [dock for dock in self.warehouse["truckDocks"] if self.dock_modes.get(dock["id"], "idle") == "idle"]
+        while len(assigned) < needed and idle:
+            dock = idle.pop(0)
+            self.dock_modes[dock["id"]] = mode
+            assigned.append(dock)
+
+    def _dock_cells_for_mode(self, mode: str, key: str) -> list[dict]:
+        self._refresh_dock_modes()
+        cells: list[dict] = []
+        for dock in self.warehouse["truckDocks"]:
+            if self.dock_modes.get(dock["id"]) != mode:
+                continue
+            cells.extend(dict(cell) for cell in dock[key])
+        return cells
+
     def _truck_delivery_cell_for_package(self, package_id: str) -> Optional[dict]:
         if package_id not in self.inbound_queue:
             return None
         index = self.inbound_queue.index(package_id)
-        if index >= len(DELIVERY_SERVICE_CELLS):
+        delivery_cells = self._dock_cells_for_mode("delivery", "serviceCells")
+        if index >= len(delivery_cells):
             return None
-        return dict(DELIVERY_SERVICE_CELLS[index])
+        return dict(delivery_cells[index])
 
     def _truck_pickup_cell_for_order(self, order_id: str) -> Optional[dict]:
+        pickup_cells = self._dock_cells_for_mode("pickup", "serviceCells")
         for index, order in enumerate(self.outbound_queue):
             if order.id != order_id:
                 continue
-            if index >= len(PICKUP_SERVICE_CELLS):
+            if index >= len(pickup_cells):
                 return None
-            return dict(PICKUP_SERVICE_CELLS[index])
+            return dict(pickup_cells[index])
         return None
 
     def _claimed_task_cells(self) -> set[tuple[int, int]]:

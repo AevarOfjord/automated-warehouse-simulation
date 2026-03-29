@@ -49,11 +49,11 @@ def _truck_dock_template(index: int, col_start: int) -> dict:
 
 
 TRUCK_DOCKS = [
-    _truck_dock_template(1, 2),
-    _truck_dock_template(2, 10),
-    _truck_dock_template(3, 18),
-    _truck_dock_template(4, 26),
-    _truck_dock_template(5, 34),
+    _truck_dock_template(1, 3),
+    _truck_dock_template(2, 11),
+    _truck_dock_template(3, 19),
+    _truck_dock_template(4, 27),
+    _truck_dock_template(5, 35),
 ]
 
 PARKING_SPOTS = [{"col": col, "row": row} for row in range(5) for col in (42, 43)]

@@ -49,6 +49,7 @@ function createDashboard() {
   return {
     currentTick: 0,
     simulationSeconds: 0,
+    dockModes: { 'DOCK-1': 'idle' },
     warehouse: {
       width: 44,
       height: 19,
@@ -59,12 +60,12 @@ function createDashboard() {
         {
           id: 'DOCK-1',
           label: 'D1',
-          colStart: 2,
+          colStart: 3,
           rowStart: 16,
           width: 4,
           height: 3,
-          handoffCells: [{ col: 2, row: 15 }, { col: 3, row: 15 }, { col: 4, row: 15 }, { col: 5, row: 15 }],
-          serviceCells: [{ col: 2, row: 14 }, { col: 3, row: 14 }, { col: 4, row: 14 }, { col: 5, row: 14 }],
+          handoffCells: [{ col: 3, row: 15 }, { col: 4, row: 15 }, { col: 5, row: 15 }, { col: 6, row: 15 }],
+          serviceCells: [{ col: 3, row: 14 }, { col: 4, row: 14 }, { col: 5, row: 14 }, { col: 6, row: 14 }],
         },
       ],
       parkingSpots: [],
@@ -107,6 +108,7 @@ function createFrame(snapshotId, currentTick = snapshotId) {
     generatedAtMs: snapshotId * 1000,
     currentTick,
     simulationSeconds: Number((currentTick / 10).toFixed(1)),
+    dockModes: { 'DOCK-1': 'delivery' },
     robots: [],
     inboundQueue: [],
     outboundQueue: [],

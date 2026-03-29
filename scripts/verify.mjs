@@ -31,12 +31,14 @@ function flushPromises() {
 
 async function runRuntimeAdapterVerification() {
   const calls = [];
+  const idleDockModes = { 'DOCK-1': 'idle' };
   const frameResponses = [
     {
       snapshotId: 2,
       generatedAtMs: 2000,
       currentTick: 2,
       simulationSeconds: 0.2,
+      dockModes: { 'DOCK-1': 'delivery' },
       robots: [],
       inboundQueue: [],
       outboundQueue: [],
@@ -48,6 +50,7 @@ async function runRuntimeAdapterVerification() {
       generatedAtMs: 1000,
       currentTick: 1,
       simulationSeconds: 0.1,
+      dockModes: { 'DOCK-1': 'idle' },
       robots: [],
       inboundQueue: [],
       outboundQueue: [],
@@ -59,6 +62,7 @@ async function runRuntimeAdapterVerification() {
       generatedAtMs: 3000,
       currentTick: 3,
       simulationSeconds: 0.3,
+      dockModes: { 'DOCK-1': 'pickup' },
       robots: [],
       inboundQueue: [],
       outboundQueue: [],
@@ -70,6 +74,7 @@ async function runRuntimeAdapterVerification() {
       generatedAtMs: 4000,
       currentTick: 0,
       simulationSeconds: 0,
+      dockModes: idleDockModes,
       robots: [],
       inboundQueue: [],
       outboundQueue: [],
@@ -80,7 +85,8 @@ async function runRuntimeAdapterVerification() {
   const dashboardResponse = {
     currentTick: 3,
     simulationSeconds: 0.3,
-    warehouse: { width: 44, height: 19, cellSize: 24, canvasWidth: 1056, canvasHeight: 456, truckDocks: [{ id: 'DOCK-1', label: 'D1', colStart: 2, rowStart: 16, width: 4, height: 3, handoffCells: [{ col: 2, row: 15 }, { col: 3, row: 15 }, { col: 4, row: 15 }, { col: 5, row: 15 }], serviceCells: [{ col: 2, row: 14 }, { col: 3, row: 14 }, { col: 4, row: 14 }, { col: 5, row: 14 }] }], parkingSpots: [] },
+    dockModes: idleDockModes,
+    warehouse: { width: 44, height: 19, cellSize: 24, canvasWidth: 1056, canvasHeight: 456, truckDocks: [{ id: 'DOCK-1', label: 'D1', colStart: 3, rowStart: 16, width: 4, height: 3, handoffCells: [{ col: 3, row: 15 }, { col: 4, row: 15 }, { col: 5, row: 15 }, { col: 6, row: 15 }], serviceCells: [{ col: 3, row: 14 }, { col: 4, row: 14 }, { col: 5, row: 14 }, { col: 6, row: 14 }] }], parkingSpots: [] },
     primaryRacks: [],
     bufferRacks: [],
     inboundQueue: [],
@@ -123,6 +129,7 @@ async function runRuntimeAdapterVerification() {
     generatedAtMs: 99000,
     currentTick: 0,
     simulationSeconds: 0,
+    dockModes: idleDockModes,
     robots: [],
     inboundQueue: [],
     outboundQueue: [],
@@ -159,7 +166,7 @@ async function runRuntimeAdapterVerification() {
           return { ...fallbackFrameResponse, snapshotId: 7, generatedAtMs: 7000 };
         }
         if (pathWithQuery === '/reset') {
-          return { snapshotId: 8, generatedAtMs: 8000, currentTick: 0, simulationSeconds: 0, robots: [], inboundQueue: [], outboundQueue: [], primaryRacks: [{ id: 'A', stockLevel: 0, slots: [] }], bufferRacks: [{ id: 'BUF1', stockLevel: 0, slots: [] }] };
+          return { snapshotId: 8, generatedAtMs: 8000, currentTick: 0, simulationSeconds: 0, dockModes: idleDockModes, robots: [], inboundQueue: [], outboundQueue: [], primaryRacks: [{ id: 'A', stockLevel: 0, slots: [] }], bufferRacks: [{ id: 'BUF1', stockLevel: 0, slots: [] }] };
         }
         return dashboardResponse;
       },

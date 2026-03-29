@@ -31,11 +31,11 @@ const BUFFER_LAYOUT = [
 
 function createStaticWarehouse() {
   const truckDocks = [
-    { id: 'DOCK-1', label: 'D1', colStart: 2, rowStart: 16, width: 4, height: 3 },
-    { id: 'DOCK-2', label: 'D2', colStart: 10, rowStart: 16, width: 4, height: 3 },
-    { id: 'DOCK-3', label: 'D3', colStart: 18, rowStart: 16, width: 4, height: 3 },
-    { id: 'DOCK-4', label: 'D4', colStart: 26, rowStart: 16, width: 4, height: 3 },
-    { id: 'DOCK-5', label: 'D5', colStart: 34, rowStart: 16, width: 4, height: 3 },
+    { id: 'DOCK-1', label: 'D1', colStart: 3, rowStart: 16, width: 4, height: 3 },
+    { id: 'DOCK-2', label: 'D2', colStart: 11, rowStart: 16, width: 4, height: 3 },
+    { id: 'DOCK-3', label: 'D3', colStart: 19, rowStart: 16, width: 4, height: 3 },
+    { id: 'DOCK-4', label: 'D4', colStart: 27, rowStart: 16, width: 4, height: 3 },
+    { id: 'DOCK-5', label: 'D5', colStart: 35, rowStart: 16, width: 4, height: 3 },
   ].map((dock) => ({
     ...dock,
     handoffCells: Array.from({ length: 4 }, (_, offset) => ({ col: dock.colStart + offset, row: 15 })),
@@ -81,10 +81,12 @@ function createStaticRacks() {
 function createPlaceholderDashboard() {
   const warehouse = createStaticWarehouse();
   const { primaryRacks, bufferRacks } = createStaticRacks();
+  const dockModes = Object.fromEntries(warehouse.truckDocks.map((dock) => [dock.id, 'idle']));
 
   return {
     currentTick: 0,
     simulationSeconds: 0,
+    dockModes,
     warehouse,
     robots: [],
     inboundQueue: [],
@@ -125,6 +127,7 @@ function createPlaceholderFrame(staticDashboard) {
     generatedAtMs: 0,
     currentTick: 0,
     simulationSeconds: 0,
+    dockModes: { ...staticDashboard.dockModes },
     robots: [],
     inboundQueue: [],
     outboundQueue: [],
@@ -167,6 +170,7 @@ function mergeFrameSnapshot(staticDashboard, dynamicSnapshot) {
     generatedAtMs: dynamicSnapshot.generatedAtMs,
     currentTick: dynamicSnapshot.currentTick,
     simulationSeconds: dynamicSnapshot.simulationSeconds,
+    dockModes: dynamicSnapshot.dockModes ?? staticDashboard.dockModes,
     robots: dynamicSnapshot.robots,
     inboundQueue: dynamicSnapshot.inboundQueue,
     outboundQueue: dynamicSnapshot.outboundQueue,

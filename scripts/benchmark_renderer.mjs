@@ -12,11 +12,11 @@ function createWarehouse() {
     canvasWidth: 1056,
     canvasHeight: 456,
     truckDocks: [
-      { id: 'DOCK-1', label: 'D1', colStart: 2, rowStart: 16, width: 4, height: 3, handoffCells: [{ col: 2, row: 15 }, { col: 3, row: 15 }, { col: 4, row: 15 }, { col: 5, row: 15 }], serviceCells: [{ col: 2, row: 14 }, { col: 3, row: 14 }, { col: 4, row: 14 }, { col: 5, row: 14 }] },
-      { id: 'DOCK-2', label: 'D2', colStart: 10, rowStart: 16, width: 4, height: 3, handoffCells: [{ col: 10, row: 15 }, { col: 11, row: 15 }, { col: 12, row: 15 }, { col: 13, row: 15 }], serviceCells: [{ col: 10, row: 14 }, { col: 11, row: 14 }, { col: 12, row: 14 }, { col: 13, row: 14 }] },
-      { id: 'DOCK-3', label: 'D3', colStart: 18, rowStart: 16, width: 4, height: 3, handoffCells: [{ col: 18, row: 15 }, { col: 19, row: 15 }, { col: 20, row: 15 }, { col: 21, row: 15 }], serviceCells: [{ col: 18, row: 14 }, { col: 19, row: 14 }, { col: 20, row: 14 }, { col: 21, row: 14 }] },
-      { id: 'DOCK-4', label: 'D4', colStart: 26, rowStart: 16, width: 4, height: 3, handoffCells: [{ col: 26, row: 15 }, { col: 27, row: 15 }, { col: 28, row: 15 }, { col: 29, row: 15 }], serviceCells: [{ col: 26, row: 14 }, { col: 27, row: 14 }, { col: 28, row: 14 }, { col: 29, row: 14 }] },
-      { id: 'DOCK-5', label: 'D5', colStart: 34, rowStart: 16, width: 4, height: 3, handoffCells: [{ col: 34, row: 15 }, { col: 35, row: 15 }, { col: 36, row: 15 }, { col: 37, row: 15 }], serviceCells: [{ col: 34, row: 14 }, { col: 35, row: 14 }, { col: 36, row: 14 }, { col: 37, row: 14 }] },
+      { id: 'DOCK-1', label: 'D1', colStart: 3, rowStart: 16, width: 4, height: 3, handoffCells: [{ col: 3, row: 15 }, { col: 4, row: 15 }, { col: 5, row: 15 }, { col: 6, row: 15 }], serviceCells: [{ col: 3, row: 14 }, { col: 4, row: 14 }, { col: 5, row: 14 }, { col: 6, row: 14 }] },
+      { id: 'DOCK-2', label: 'D2', colStart: 11, rowStart: 16, width: 4, height: 3, handoffCells: [{ col: 11, row: 15 }, { col: 12, row: 15 }, { col: 13, row: 15 }, { col: 14, row: 15 }], serviceCells: [{ col: 11, row: 14 }, { col: 12, row: 14 }, { col: 13, row: 14 }, { col: 14, row: 14 }] },
+      { id: 'DOCK-3', label: 'D3', colStart: 19, rowStart: 16, width: 4, height: 3, handoffCells: [{ col: 19, row: 15 }, { col: 20, row: 15 }, { col: 21, row: 15 }, { col: 22, row: 15 }], serviceCells: [{ col: 19, row: 14 }, { col: 20, row: 14 }, { col: 21, row: 14 }, { col: 22, row: 14 }] },
+      { id: 'DOCK-4', label: 'D4', colStart: 27, rowStart: 16, width: 4, height: 3, handoffCells: [{ col: 27, row: 15 }, { col: 28, row: 15 }, { col: 29, row: 15 }, { col: 30, row: 15 }], serviceCells: [{ col: 27, row: 14 }, { col: 28, row: 14 }, { col: 29, row: 14 }, { col: 30, row: 14 }] },
+      { id: 'DOCK-5', label: 'D5', colStart: 35, rowStart: 16, width: 4, height: 3, handoffCells: [{ col: 35, row: 15 }, { col: 36, row: 15 }, { col: 37, row: 15 }, { col: 38, row: 15 }], serviceCells: [{ col: 35, row: 14 }, { col: 36, row: 14 }, { col: 37, row: 14 }, { col: 38, row: 14 }] },
     ],
     parkingSpots: Array.from({ length: 5 }, (_, row) => [{ col: 42, row }, { col: 43, row }]).flat(),
   };
@@ -146,21 +146,46 @@ function createRobot(robotId, phase, robotCount) {
   };
 }
 
+function createDockModes(inboundCount, outboundCount) {
+  const docks = ['DOCK-1', 'DOCK-2', 'DOCK-3', 'DOCK-4', 'DOCK-5'];
+  const dockModes = Object.fromEntries(docks.map((dockId) => [dockId, 'idle']));
+  let cursor = 0;
+  let deliveryNeeded = Math.min(docks.length, Math.ceil(inboundCount / 4));
+  let pickupNeeded = Math.min(docks.length - deliveryNeeded, Math.ceil(outboundCount / 4));
+
+  while (deliveryNeeded > 0 && cursor < docks.length) {
+    dockModes[docks[cursor]] = 'delivery';
+    cursor += 1;
+    deliveryNeeded -= 1;
+  }
+  while (pickupNeeded > 0 && cursor < docks.length) {
+    dockModes[docks[cursor]] = 'pickup';
+    cursor += 1;
+    pickupNeeded -= 1;
+  }
+
+  return dockModes;
+}
+
 function createSnapshot(snapshotId, phase, robotCount) {
+  const inboundQueue = Array.from({ length: Math.min(15, Math.ceil(robotCount / 12)) }, (_, index) => ({
+    id: `IN-${snapshotId}-${index}`,
+    itemType: String.fromCharCode(65 + ((snapshotId + index) % 10)),
+  }));
+  const outboundQueue = Array.from({ length: Math.min(15, Math.ceil(robotCount / 14)) }, (_, index) => ({
+    id: `OUT-${snapshotId}-${index}`,
+    itemType: String.fromCharCode(65 + ((snapshotId + index + 3) % 10)),
+  }));
+
   return {
     snapshotId,
     generatedAtMs: snapshotId * 100,
     currentTick: snapshotId * 5,
     simulationSeconds: Number((snapshotId * 0.5).toFixed(1)),
+    dockModes: createDockModes(inboundQueue.length, outboundQueue.length),
     robots: Array.from({ length: robotCount }, (_, index) => createRobot(index, phase, robotCount)),
-    inboundQueue: Array.from({ length: Math.min(15, Math.ceil(robotCount / 12)) }, (_, index) => ({
-      id: `IN-${snapshotId}-${index}`,
-      itemType: String.fromCharCode(65 + ((snapshotId + index) % 10)),
-    })),
-    outboundQueue: Array.from({ length: Math.min(15, Math.ceil(robotCount / 14)) }, (_, index) => ({
-      id: `OUT-${snapshotId}-${index}`,
-      itemType: String.fromCharCode(65 + ((snapshotId + index + 3) % 10)),
-    })),
+    inboundQueue,
+    outboundQueue,
   };
 }
 
@@ -170,6 +195,7 @@ function runScenario(robotCount, rendererApi) {
   const renderStateRef = {
     lastRackSig: '',
     lastWarehouse: null,
+    lastDockModeSig: '',
   };
   const backgroundCanvas = createCanvas();
   const foregroundCanvas = createCanvas();

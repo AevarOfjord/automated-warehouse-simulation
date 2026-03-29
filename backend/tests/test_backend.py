@@ -35,6 +35,7 @@ def test_frame_endpoint_advances_simulation() -> None:
     payload = response.json()
     assert payload["snapshotId"] > 0
     assert payload["generatedAtMs"] > 0
+    assert "dockModes" in payload
     assert payload["currentTick"] == 10
     assert len(payload["robots"]) == 10
     assert isinstance(payload["primaryRacks"], list)
@@ -54,6 +55,7 @@ def test_dashboard_endpoint_contains_metrics_and_events() -> None:
     response = client.get("/dashboard")
     assert response.status_code == 200
     payload = response.json()
+    assert "dockModes" in payload
     assert "metrics" in payload
     assert "eventLog" in payload
     assert len(payload["warehouse"]["truckDocks"]) == 5
@@ -218,7 +220,7 @@ def test_robot_must_reach_pickup_cell_before_picking() -> None:
         simulation._generate_store_tasks()
         task = next(task for task in simulation.tasks if task.status == "PENDING")
 
-    task.pickup_cell = {"col": 2, "row": 14}
+    task.pickup_cell = {"col": 3, "row": 14}
     task.deposit_cell = {"col": 4, "row": 8}
     task.assigned_robot_id = robot.id
     task.status = "ASSIGNED"
@@ -238,18 +240,39 @@ def test_robot_must_reach_pickup_cell_before_picking() -> None:
 def test_shared_truck_dock_queue_positions_map_across_bottom_bays() -> None:
     simulation.reset()
     package_id = simulation.inbound_queue[0]
-    assert simulation._truck_delivery_cell_for_package(package_id) == {"col": 2, "row": 14}
+    assert simulation._truck_delivery_cell_for_package(package_id) == {"col": 3, "row": 14}
 
     sixth_package = simulation._new_package("A", "TRUCK_DELIVERY")
     simulation.inbound_queue.append(sixth_package.id)
-    assert simulation._truck_delivery_cell_for_package(sixth_package.id) == {"col": 3, "row": 14}
+    assert simulation._truck_delivery_cell_for_package(sixth_package.id) == {"col": 12, "row": 14}
 
     simulation._create_outbound_order()
     simulation._create_outbound_order()
     first_order = simulation.outbound_queue[0]
     second_order = simulation.outbound_queue[1]
-    assert simulation._truck_pickup_cell_for_order(first_order.id) == {"col": 5, "row": 14}
-    assert simulation._truck_pickup_cell_for_order(second_order.id) == {"col": 13, "row": 14}
+    assert simulation._truck_pickup_cell_for_order(first_order.id) == {"col": 19, "row": 14}
+    assert simulation._truck_pickup_cell_for_order(second_order.id) == {"col": 20, "row": 14}
+    assert simulation.frame_snapshot()["dockModes"] == {
+        "DOCK-1": "delivery",
+        "DOCK-2": "delivery",
+        "DOCK-3": "pickup",
+        "DOCK-4": "idle",
+        "DOCK-5": "idle",
+    }
+
+
+def test_dock_switches_mode_only_after_its_queue_clears() -> None:
+    simulation.reset()
+    simulation.inbound_queue[:] = [simulation.inbound_queue[0]]
+
+    delivery_modes = simulation.frame_snapshot()["dockModes"]
+    assert delivery_modes["DOCK-1"] == "delivery"
+
+    simulation.inbound_queue.clear()
+    simulation.outbound_queue.append(OrderRecord(id=simulation._next_order_id(), item_type="A", created_at=simulation.current_tick))
+
+    pickup_modes = simulation.frame_snapshot()["dockModes"]
+    assert pickup_modes["DOCK-1"] == "pickup"
 
 
 def test_cross_dock_task_removes_package_from_waiting_inbound() -> None:
@@ -284,7 +307,7 @@ def test_dashboard_snapshot_ignores_stale_waiting_inbound_ids() -> None:
 
 def test_dock_interiors_are_not_navigable() -> None:
     grid = build_navigability_grid()
-    assert grid[16][2] is False
+    assert grid[16][3] is False
     assert grid[18][37] is False
     assert grid[15][3] is False
     assert grid[14][3] is True

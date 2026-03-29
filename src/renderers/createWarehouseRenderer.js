@@ -48,12 +48,24 @@ function drawAisleBands(ctx) {
   ctx.restore();
 }
 
-function drawTruckDock(ctx, dock) {
+function drawTruckDock(ctx, dock, mode = 'idle') {
+  const handoffColor = mode === 'delivery'
+    ? COLORS.inbound
+    : mode === 'pickup'
+      ? COLORS.outbound
+      : COLORS.truckLanePickup;
+  const serviceColor = mode === 'delivery'
+    ? COLORS.truckLaneDelivery
+    : mode === 'pickup'
+      ? COLORS.truckLanePickup
+      : COLORS.truckLaneDelivery;
+  const modeLabel = mode === 'delivery' ? 'DELIVER' : mode === 'pickup' ? 'PICKUP' : 'IDLE';
+
   ctx.fillStyle = COLORS.truckDock;
   ctx.fillRect(dock.colStart * GRID.CELL_SIZE, dock.rowStart * GRID.CELL_SIZE, GRID.CELL_SIZE * dock.width, GRID.CELL_SIZE * dock.height);
 
   dock.handoffCells.forEach((cell) => {
-    ctx.fillStyle = withAlpha(COLORS.truckLanePickup, 0.16);
+    ctx.fillStyle = withAlpha(handoffColor, mode === 'idle' ? 0.16 : 0.22);
     ctx.fillRect(cell.col * GRID.CELL_SIZE, cell.row * GRID.CELL_SIZE, GRID.CELL_SIZE, GRID.CELL_SIZE);
     ctx.strokeStyle = withAlpha('#ffffff', 0.35);
     ctx.lineWidth = 1.5;
@@ -61,7 +73,7 @@ function drawTruckDock(ctx, dock) {
   });
 
   dock.serviceCells.forEach((cell) => {
-    ctx.fillStyle = withAlpha(COLORS.truckLaneDelivery, 0.14);
+    ctx.fillStyle = withAlpha(serviceColor, mode === 'idle' ? 0.14 : 0.18);
     ctx.fillRect(cell.col * GRID.CELL_SIZE, cell.row * GRID.CELL_SIZE, GRID.CELL_SIZE, GRID.CELL_SIZE);
     ctx.strokeStyle = withAlpha(COLORS.textSecondary, 0.42);
     ctx.lineWidth = 1.5;
@@ -78,8 +90,8 @@ function drawTruckDock(ctx, dock) {
     (dock.rowStart + dock.height / 2) * GRID.CELL_SIZE,
   );
   ctx.font = '700 9px "Avenir Next", "Trebuchet MS", sans-serif';
+  ctx.fillText(modeLabel, (dock.colStart + dock.width / 2) * GRID.CELL_SIZE, 12.7 * GRID.CELL_SIZE);
   ctx.fillText('ROBOT', (dock.colStart + dock.width / 2) * GRID.CELL_SIZE, 13.55 * GRID.CELL_SIZE);
-  ctx.fillText('TRUCK', (dock.colStart + dock.width / 2) * GRID.CELL_SIZE, 14.55 * GRID.CELL_SIZE);
 }
 
 function drawRack(ctx, rack) {
@@ -137,18 +149,19 @@ function drawParkingSpots(ctx, parkingSpots) {
   ctx.restore();
 }
 
-function orderedDockCells(truckDocks, key, slotOrder) {
+function orderedDockCells(truckDocks, dockModes, key, mode) {
   const queueCells = [];
-  for (const depth of slotOrder) {
-    for (const dock of truckDocks) {
-      queueCells.push(dock[key][depth]);
+  for (const dock of truckDocks) {
+    if ((dockModes?.[dock.id] ?? 'idle') !== mode) {
+      continue;
     }
+    queueCells.push(...dock[key]);
   }
   return queueCells;
 }
 
-function drawDockQueue(ctx, items, truckDocks) {
-  const queueCells = orderedDockCells(truckDocks, 'handoffCells', [0, 1, 2, 3]);
+function drawDockQueue(ctx, items, truckDocks, dockModes) {
+  const queueCells = orderedDockCells(truckDocks, dockModes, 'handoffCells', 'delivery');
   items.slice(0, queueCells.length).forEach((item, index) => {
     const queueCell = queueCells[index];
     const cellX = queueCell.col * GRID.CELL_SIZE;
@@ -164,8 +177,8 @@ function drawDockQueue(ctx, items, truckDocks) {
   });
 }
 
-function drawOutboundOrders(ctx, orders, truckDocks) {
-  const queueCells = orderedDockCells(truckDocks, 'handoffCells', [3, 2, 1, 0]);
+function drawOutboundOrders(ctx, orders, truckDocks, dockModes) {
+  const queueCells = orderedDockCells(truckDocks, dockModes, 'handoffCells', 'pickup');
   orders.slice(0, queueCells.length).forEach((order, index) => {
     const queueCell = queueCells[index];
     const centerX = queueCell.col * GRID.CELL_SIZE + GRID.CELL_SIZE / 2;
@@ -300,15 +313,16 @@ export function drawStaticScene(ctx, state) {
   ctx.fillRect(0, 0, width, height);
   drawAisleBands(ctx);
   drawGrid(ctx);
-  state.warehouse.truckDocks.forEach((dock) => drawTruckDock(ctx, dock));
+  const dockModes = state.dockModes ?? {};
+  state.warehouse.truckDocks.forEach((dock) => drawTruckDock(ctx, dock, dockModes[dock.id] ?? 'idle'));
   drawParkingSpots(ctx, state.warehouse.parkingSpots);
   [...state.primaryRacks, ...state.bufferRacks].forEach((rack) => drawRack(ctx, rack));
 }
 
 export function drawDynamicScene(ctx, state) {
   ctx.clearRect(0, 0, GRID.CANVAS_WIDTH, GRID.CANVAS_HEIGHT);
-  drawDockQueue(ctx, state.inboundQueue, state.warehouse.truckDocks);
-  drawOutboundOrders(ctx, state.outboundQueue, state.warehouse.truckDocks);
+  drawDockQueue(ctx, state.inboundQueue, state.warehouse.truckDocks, state.dockModes ?? {});
+  drawOutboundOrders(ctx, state.outboundQueue, state.warehouse.truckDocks, state.dockModes ?? {});
   drawPaths(ctx, state.robots);
   drawGoalMarkers(ctx, state.robots);
   drawRobots(ctx, state.robots);
@@ -349,6 +363,7 @@ export function selectInterpolatedRenderState(frameState, dashboardState, timest
   return {
     currentTick: currentSnapshot.currentTick,
     simulationSeconds: currentSnapshot.simulationSeconds,
+    dockModes: currentSnapshot.dockModes ?? dashboardState.dockModes ?? {},
     warehouse: dashboardState.warehouse,
     primaryRacks: dashboardState.primaryRacks,
     bufferRacks: dashboardState.bufferRacks,
@@ -405,10 +420,16 @@ export function renderRendererFrame({
   const fgCtx = setupCanvas(foregroundCanvas, dpr);
   const renderState = selectInterpolatedRenderState(frameState, dashboardState, timestamp);
   const nextRackSig = rackSignature(renderState.primaryRacks, renderState.bufferRacks);
+  const nextDockModeSig = JSON.stringify(renderState.dockModes ?? {});
 
-  if (nextRackSig !== renderStateRef.lastRackSig || renderStateRef.lastWarehouse !== renderState.warehouse) {
+  if (
+    nextRackSig !== renderStateRef.lastRackSig
+    || renderStateRef.lastWarehouse !== renderState.warehouse
+    || renderStateRef.lastDockModeSig !== nextDockModeSig
+  ) {
     renderStateRef.lastRackSig = nextRackSig;
     renderStateRef.lastWarehouse = renderState.warehouse;
+    renderStateRef.lastDockModeSig = nextDockModeSig;
     drawStaticScene(bgCtx, renderState);
     stats.staticRedraws += 1;
   }
@@ -437,6 +458,7 @@ export function createWarehouseRenderer({ backgroundCanvas, foregroundCanvas, st
   const renderStateRef = {
     lastRackSig: '',
     lastWarehouse: null,
+    lastDockModeSig: '',
   };
 
   const unsubscribeFrame = store.subscribeFrame(() => {

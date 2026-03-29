@@ -157,6 +157,7 @@ class FrameResponse(BaseModel):
     generatedAtMs: int
     currentTick: int
     simulationSeconds: float
+    dockModes: dict[str, Literal["idle", "delivery", "pickup"]]
     robots: list[RobotModel]
     inboundQueue: list[QueuePackageModel]
     outboundQueue: list[QueueOrderModel]
@@ -167,6 +168,7 @@ class FrameResponse(BaseModel):
 class DashboardResponse(BaseModel):
     currentTick: int
     simulationSeconds: float
+    dockModes: dict[str, Literal["idle", "delivery", "pickup"]]
     warehouse: WarehouseModel
     primaryRacks: list[RackModel]
     bufferRacks: list[RackModel]

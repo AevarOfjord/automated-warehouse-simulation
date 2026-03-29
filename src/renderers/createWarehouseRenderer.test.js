@@ -61,16 +61,17 @@ function createDashboardState() {
         {
           id: 'DOCK-1',
           label: 'D1',
-          colStart: 2,
+          colStart: 3,
           rowStart: 16,
           width: 4,
           height: 3,
-          handoffCells: [{ col: 2, row: 15 }, { col: 3, row: 15 }, { col: 4, row: 15 }, { col: 5, row: 15 }],
-          serviceCells: [{ col: 2, row: 14 }, { col: 3, row: 14 }, { col: 4, row: 14 }, { col: 5, row: 14 }],
+          handoffCells: [{ col: 3, row: 15 }, { col: 4, row: 15 }, { col: 5, row: 15 }, { col: 6, row: 15 }],
+          serviceCells: [{ col: 3, row: 14 }, { col: 4, row: 14 }, { col: 5, row: 14 }, { col: 6, row: 14 }],
         },
       ],
       parkingSpots: [],
     },
+    dockModes: { 'DOCK-1': 'idle' },
     primaryRacks: [],
     bufferRacks: [],
   };
@@ -111,10 +112,12 @@ function withGlobals(overrides, callback) {
 test('interpolateRobots blends robot positions between snapshots', () => {
   const previousSnapshot = {
     snapshotId: 1,
+    dockModes: { 'DOCK-1': 'delivery' },
     robots: [createRobot(0, 12, 12)],
   };
   const currentSnapshot = {
     snapshotId: 2,
+    dockModes: { 'DOCK-1': 'pickup' },
     robots: [createRobot(0, 36, 24)],
   };
 
@@ -128,7 +131,7 @@ test('selectInterpolatedRenderState uses snapshot timing for interpolation', () 
   const renderState = selectInterpolatedRenderState(
     {
       previousSnapshot: { snapshotId: 1, robots: [createRobot(0, 12, 12)], currentTick: 5, simulationSeconds: 0.5, inboundQueue: [], outboundQueue: [] },
-      currentSnapshot: { snapshotId: 2, robots: [createRobot(0, 36, 12)], currentTick: 10, simulationSeconds: 1.0, inboundQueue: [], outboundQueue: [] },
+      currentSnapshot: { snapshotId: 2, dockModes: { 'DOCK-1': 'delivery' }, robots: [createRobot(0, 36, 12)], currentTick: 10, simulationSeconds: 1.0, inboundQueue: [], outboundQueue: [] },
       previousReceivedAtMs: 100,
       currentReceivedAtMs: 200,
     },
@@ -137,6 +140,7 @@ test('selectInterpolatedRenderState uses snapshot timing for interpolation', () 
   );
 
   assert.equal(renderState.currentTick, 10);
+  assert.equal(renderState.dockModes['DOCK-1'], 'delivery');
   assert.deepEqual(renderState.robots[0].pixelPos, { x: 24, y: 12 });
 });
 
@@ -147,6 +151,7 @@ test('renderer seam and factory api expose draw stats', () => {
   const renderStateRef = {
     lastRackSig: '',
     lastWarehouse: null,
+    lastDockModeSig: '',
   };
   const performanceStub = {
     now() {
@@ -167,8 +172,8 @@ test('renderer seam and factory api expose draw stats', () => {
       backgroundCanvas,
       foregroundCanvas,
       frameState: {
-        previousSnapshot: { snapshotId: 1, robots: [createRobot(0, 12, 12)], currentTick: 5, simulationSeconds: 0.5, inboundQueue: [], outboundQueue: [] },
-        currentSnapshot: { snapshotId: 2, robots: [createRobot(0, 36, 12)], currentTick: 10, simulationSeconds: 1.0, inboundQueue: [], outboundQueue: [] },
+        previousSnapshot: { snapshotId: 1, dockModes: { 'DOCK-1': 'idle' }, robots: [createRobot(0, 12, 12)], currentTick: 5, simulationSeconds: 0.5, inboundQueue: [], outboundQueue: [] },
+        currentSnapshot: { snapshotId: 2, dockModes: { 'DOCK-1': 'delivery' }, robots: [createRobot(0, 36, 12)], currentTick: 10, simulationSeconds: 1.0, inboundQueue: [], outboundQueue: [] },
         previousReceivedAtMs: 100,
         currentReceivedAtMs: 200,
       },
@@ -193,8 +198,8 @@ test('renderer seam and factory api expose draw stats', () => {
   const store = {
     getFrame() {
       return {
-        previousSnapshot: { snapshotId: 1, robots: [createRobot(0, 12, 12)], currentTick: 5, simulationSeconds: 0.5, inboundQueue: [], outboundQueue: [] },
-        currentSnapshot: { snapshotId: 2, robots: [createRobot(0, 36, 12)], currentTick: 10, simulationSeconds: 1.0, inboundQueue: [], outboundQueue: [] },
+        previousSnapshot: { snapshotId: 1, dockModes: { 'DOCK-1': 'idle' }, robots: [createRobot(0, 12, 12)], currentTick: 5, simulationSeconds: 0.5, inboundQueue: [], outboundQueue: [] },
+        currentSnapshot: { snapshotId: 2, dockModes: { 'DOCK-1': 'delivery' }, robots: [createRobot(0, 36, 12)], currentTick: 10, simulationSeconds: 1.0, inboundQueue: [], outboundQueue: [] },
         previousReceivedAtMs: 100,
         currentReceivedAtMs: 200,
         lastAppliedSnapshotId: 2,
