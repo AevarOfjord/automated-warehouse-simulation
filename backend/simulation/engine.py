@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 import random
+import time
 from typing import Any, Optional
 
 from .layout import CELL_SIZE, GRID_HEIGHT, GRID_WIDTH, INBOUND_ZONE, OUTBOUND_ZONE, PARKING_SPOTS, build_buffer_racks, build_navigability_grid, build_primary_racks, build_warehouse
@@ -93,6 +94,7 @@ class WarehouseSimulation:
         self.reset()
 
     def reset(self, seed: int = 1337) -> None:
+        snapshot_counter = getattr(self, "snapshot_counter", 0)
         self.seed = seed
         self.generator = random.Random(seed)
         self.warehouse = build_warehouse()
@@ -150,6 +152,7 @@ class WarehouseSimulation:
         self._slot_by_id: dict[str, dict] = {}
         self._rack_by_slot_id: dict[str, dict] = {}
         self._travel_cost_cache: dict[tuple[int, int, int, int], int] = {}
+        self.snapshot_counter = snapshot_counter
         self._build_slot_index()
 
         self._seed_initial_state()
@@ -182,7 +185,10 @@ class WarehouseSimulation:
             self._simulation_step()
 
     def frame_snapshot(self) -> dict[str, Any]:
+        self.snapshot_counter += 1
         return {
+            "snapshotId": self.snapshot_counter,
+            "generatedAtMs": int(time.monotonic_ns() // 1_000_000),
             "currentTick": self.current_tick,
             "simulationSeconds": round(self.current_tick / TICK_RATE, 1),
             "robots": [self._robot_snapshot(robot) for robot in self.robots],

@@ -4,7 +4,7 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const runtimeModuleUrl = pathToFileURL(path.join(repoRoot, 'src', 'adapters', 'pythonSimulationRuntime.js')).href;
+const storeModuleUrl = pathToFileURL(path.join(repoRoot, 'src', 'simulation', 'createSimulationStore.js')).href;
 
 function runPytest() {
   const python = path.join(repoRoot, '.venv', 'bin', 'python');
@@ -22,8 +22,43 @@ function flushPromises() {
 
 async function runRuntimeAdapterVerification() {
   const calls = [];
-  const responses = {
-    '/frame': {
+  const frameResponses = [
+    {
+      snapshotId: 2,
+      generatedAtMs: 2000,
+      currentTick: 2,
+      simulationSeconds: 0.2,
+      robots: [],
+      inboundQueue: [],
+      outboundQueue: [],
+      primaryRacks: [{ id: 'A', stockLevel: 0, slots: [] }],
+      bufferRacks: [{ id: 'BUF1', stockLevel: 0, slots: [] }],
+    },
+    {
+      snapshotId: 1,
+      generatedAtMs: 1000,
+      currentTick: 1,
+      simulationSeconds: 0.1,
+      robots: [],
+      inboundQueue: [],
+      outboundQueue: [],
+      primaryRacks: [{ id: 'A', stockLevel: 0, slots: [] }],
+      bufferRacks: [{ id: 'BUF1', stockLevel: 0, slots: [] }],
+    },
+    {
+      snapshotId: 3,
+      generatedAtMs: 3000,
+      currentTick: 3,
+      simulationSeconds: 0.3,
+      robots: [],
+      inboundQueue: [],
+      outboundQueue: [],
+      primaryRacks: [{ id: 'A', stockLevel: 0, slots: [] }],
+      bufferRacks: [{ id: 'BUF1', stockLevel: 0, slots: [] }],
+    },
+    {
+      snapshotId: 4,
+      generatedAtMs: 4000,
       currentTick: 0,
       simulationSeconds: 0,
       robots: [],
@@ -32,50 +67,60 @@ async function runRuntimeAdapterVerification() {
       primaryRacks: [{ id: 'A', stockLevel: 0, slots: [] }],
       bufferRacks: [{ id: 'BUF1', stockLevel: 0, slots: [] }],
     },
-    '/frame?step=3': {
-      currentTick: 3,
-      simulationSeconds: 0.3,
-      robots: [],
-      inboundQueue: [],
-      outboundQueue: [],
-      primaryRacks: [{ id: 'A', stockLevel: 0, slots: [] }],
-      bufferRacks: [{ id: 'BUF1', stockLevel: 0, slots: [] }],
+  ];
+  const dashboardResponse = {
+    currentTick: 3,
+    simulationSeconds: 0.3,
+    warehouse: { width: 22, height: 19, cellSize: 24, canvasWidth: 528, canvasHeight: 456, dockZones: { inbound: { label: 'INBOUND' }, outbound: { label: 'OUTBOUND' } }, parkingSpots: [] },
+    primaryRacks: [],
+    bufferRacks: [],
+    inboundQueue: [],
+    outboundQueue: [],
+    waitingInbound: [],
+    waitingOutbound: [],
+    popularity: {},
+    metrics: {
+      inboundReceived: 0,
+      outboundCompleted: 0,
+      replenishmentsCompleted: 0,
+      totalThroughput: 0,
+      totalRobotDistance: 0,
+      packagesInTransit: 0,
+      robotsActive: 0,
+      cbsConflictsResolved: 0,
+      totalReplans: 0,
+      avgNodesExpanded: 0,
+      longestPath: 0,
+      throughputHistory: [],
+      bufferUtilizationHistory: [],
+      robotUtilization: [],
+      queueDepth: { inbound: 0, outbound: 0, waitingInbound: 0, waitingOutbound: 0 },
+      racksAtThreshold: 0,
+      stockSummary: { primary: 0, buffer: 0 },
+      avgRobotUtilization: 0,
+      slotting: { weightedAssignedDistance: 0, randomBaselineDistance: 0, gainPercent: 0 },
     },
-    '/dashboard': {
-      currentTick: 3,
-      simulationSeconds: 0.3,
-      warehouse: { width: 22, height: 19, cellSize: 24, canvasWidth: 528, canvasHeight: 456, dockZones: { inbound: { label: 'INBOUND' }, outbound: { label: 'OUTBOUND' } }, parkingSpots: [] },
-      primaryRacks: [],
-      bufferRacks: [],
-      inboundQueue: [],
-      outboundQueue: [],
-      waitingInbound: [],
-      waitingOutbound: [],
-      popularity: {},
-      metrics: {
-        inboundReceived: 0,
-        outboundCompleted: 0,
-        replenishmentsCompleted: 0,
-        totalThroughput: 0,
-        totalRobotDistance: 0,
-        packagesInTransit: 0,
-        robotsActive: 0,
-        cbsConflictsResolved: 0,
-        totalReplans: 0,
-        avgNodesExpanded: 0,
-        longestPath: 0,
-        throughputHistory: [],
-        bufferUtilizationHistory: [],
-        robotUtilization: [],
-        queueDepth: { inbound: 0, outbound: 0, waitingInbound: 0, waitingOutbound: 0 },
-        racksAtThreshold: 0,
-        stockSummary: { primary: 0, buffer: 0 },
-        avgRobotUtilization: 0,
-        slotting: { weightedAssignedDistance: 0, randomBaselineDistance: 0, gainPercent: 0 },
-      },
-      eventLog: [],
-    },
+    eventLog: [],
   };
+  const healthResponses = [
+    { status: 'ok', paused: false, speed: 1, currentTick: 2 },
+    { status: 'ok', paused: true, speed: 1, currentTick: 2 },
+    { status: 'ok', paused: false, speed: 1, currentTick: 3 },
+    { status: 'ok', paused: false, speed: 4, currentTick: 3 },
+    { status: 'ok', paused: false, speed: 4, currentTick: 0 },
+  ];
+  const fallbackFrameResponse = {
+    snapshotId: 99,
+    generatedAtMs: 99000,
+    currentTick: 0,
+    simulationSeconds: 0,
+    robots: [],
+    inboundQueue: [],
+    outboundQueue: [],
+    primaryRacks: [{ id: 'A', stockLevel: 0, slots: [] }],
+    bufferRacks: [{ id: 'BUF1', stockLevel: 0, slots: [] }],
+  };
+  const fallbackHealthResponse = { status: 'ok', paused: false, speed: 4, currentTick: 0 };
 
   globalThis.fetch = async (url) => {
     const parsed = new URL(String(url));
@@ -86,35 +131,68 @@ async function runRuntimeAdapterVerification() {
       status: 200,
       statusText: 'OK',
       async json() {
-        return responses[pathWithQuery] ?? responses['/dashboard'];
+        if (pathWithQuery === '/frame') {
+          return frameResponses.shift() ?? fallbackFrameResponse;
+        }
+        if (pathWithQuery === '/dashboard') {
+          return dashboardResponse;
+        }
+        if (pathWithQuery === '/health') {
+          return healthResponses.shift() ?? fallbackHealthResponse;
+        }
+        if (pathWithQuery === '/pause') {
+          return { ...fallbackFrameResponse, snapshotId: 5, generatedAtMs: 5000 };
+        }
+        if (pathWithQuery === '/resume') {
+          return { ...fallbackFrameResponse, snapshotId: 6, generatedAtMs: 6000 };
+        }
+        if (pathWithQuery === '/speed?value=4') {
+          return { ...fallbackFrameResponse, snapshotId: 7, generatedAtMs: 7000 };
+        }
+        if (pathWithQuery === '/reset') {
+          return { snapshotId: 8, generatedAtMs: 8000, currentTick: 0, simulationSeconds: 0, robots: [], inboundQueue: [], outboundQueue: [], primaryRacks: [{ id: 'A', stockLevel: 0, slots: [] }], bufferRacks: [{ id: 'BUF1', stockLevel: 0, slots: [] }] };
+        }
+        return dashboardResponse;
       },
     };
   };
 
-  const { createPythonSimulationRuntime } = await import(runtimeModuleUrl);
-  const runtime = createPythonSimulationRuntime();
-  runtime.tick(0);
-  await flushPromises();
-  runtime.tick(100);
-  await flushPromises();
-  runtime.tick(1000);
-  runtime.tick(2000);
-  await flushPromises();
-  runtime.pause();
-  await flushPromises();
-  runtime.resume();
-  await flushPromises();
-  runtime.setSpeed(4);
-  await flushPromises();
-  runtime.reset();
-  await flushPromises();
+  const { createSimulationStore } = await import(storeModuleUrl);
+  const store = createSimulationStore();
+  const appliedSnapshots = [];
+  store.subscribeFrame(() => {
+    appliedSnapshots.push(store.getFrame().currentSnapshot.snapshotId);
+  });
 
-  assert(calls.filter((entry) => entry === '/frame').length >= 2, 'runtime should poll frame snapshots from the backend clock');
-  assert(calls.includes('/dashboard'), 'runtime should fetch dashboard snapshots');
-  assert(calls.includes('/pause'), 'runtime should proxy pause');
-  assert(calls.includes('/resume'), 'runtime should proxy resume');
-  assert(calls.includes('/speed?value=4'), 'runtime should proxy speed changes');
-  assert(calls.includes('/reset'), 'runtime should proxy reset');
+  store.start();
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  await flushPromises();
+  assert(calls.includes('/frame'), 'store should poll frame snapshots');
+  assert(calls.includes('/dashboard'), 'store should fetch dashboard snapshots');
+  assert(calls.includes('/health'), 'store should fetch health snapshots');
+  assert.equal(store.getFrame().currentSnapshot.snapshotId, 2, 'store should apply the first live frame');
+
+  await store.refresh();
+  await flushPromises();
+  await store.refresh();
+  await flushPromises();
+  assert.equal(store.getFrame().currentSnapshot.snapshotId, 3, 'store should discard stale frame snapshots and keep the newest');
+
+  await store.pause();
+  await flushPromises();
+  await store.resume();
+  await flushPromises();
+  await store.setSpeed(4);
+  await flushPromises();
+  await store.reset();
+  await flushPromises();
+  store.stop();
+
+  assert(appliedSnapshots.includes(2), 'frame subscribers should receive applied snapshots');
+  assert(calls.includes('/pause'), 'store should proxy pause');
+  assert(calls.includes('/resume'), 'store should proxy resume');
+  assert(calls.includes('/speed?value=4'), 'store should proxy speed changes');
+  assert(calls.includes('/reset'), 'store should proxy reset');
 }
 
 function runImportCleanupVerification() {

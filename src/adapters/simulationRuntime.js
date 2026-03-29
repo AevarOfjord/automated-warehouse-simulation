@@ -1,5 +1,5 @@
-import { createPythonSimulationRuntime } from './pythonSimulationRuntime';
+import { createSimulationStore } from '../simulation/createSimulationStore.js';
 
 export function createSimulationRuntime() {
-  return createPythonSimulationRuntime();
+  return createSimulationStore();
 }

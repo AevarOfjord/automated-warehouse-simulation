@@ -1,6 +1,5 @@
-import { memo, startTransition, useEffect, useRef, useState } from 'react';
-import { SIMULATION } from './constants';
-import { createSimulationRuntime } from './adapters/simulationRuntime';
+import { memo, useEffect, useRef, useSyncExternalStore } from 'react';
+import { createSimulationStore } from './simulation/createSimulationStore.js';
 import { SpeedControl } from './components/SpeedControl';
 import { WarehouseCanvas } from './components/WarehouseCanvas';
 import { MetricsPanel } from './components/MetricsPanel';
@@ -8,87 +7,37 @@ import { RackStatusGrid } from './components/RackStatusGrid';
 import { EventLog } from './components/EventLog';
 import { formatSimTime } from './utils/geometry';
 
-const InfoBar = memo(function InfoBar({ state, speed }) {
+const InfoBar = memo(function InfoBar({ dashboard, status }) {
   return (
     <section className="info-bar">
-      <span>Sim time: {formatSimTime(state.simulationSeconds)}</span>
-      <span>Speed: {speed}x</span>
-      <span>Packages in: {state.metrics.inboundReceived}</span>
-      <span>Packages out: {state.metrics.outboundCompleted}</span>
-      <span>Robots active: {state.metrics.robotsActive}</span>
-      <span>Inbound queue: {state.metrics.queueDepth.inbound}</span>
-      <span>Outbound queue: {state.metrics.queueDepth.outbound}</span>
-    </section>
-  );
-});
-
-const SimulationViewport = memo(function SimulationViewport({ runtime, onDashboardRefresh }) {
-  const [frameState, setFrameState] = useState(() => runtime.getFrameState());
-  const lastDashboardRefreshRef = useRef(0);
-  const onDashboardRefreshRef = useRef(onDashboardRefresh);
-
-  useEffect(() => {
-    onDashboardRefreshRef.current = onDashboardRefresh;
-  }, [onDashboardRefresh]);
-
-  useEffect(() => {
-    let animationFrameId = 0;
-
-    const frame = (timestamp) => {
-      setFrameState(runtime.tick(timestamp));
-      if (
-        lastDashboardRefreshRef.current === 0 ||
-        timestamp - lastDashboardRefreshRef.current >= SIMULATION.DASHBOARD_REFRESH_MS
-      ) {
-        lastDashboardRefreshRef.current = timestamp;
-        onDashboardRefreshRef.current();
-      }
-      animationFrameId = window.requestAnimationFrame(frame);
-    };
-
-    animationFrameId = window.requestAnimationFrame(frame);
-    return () => window.cancelAnimationFrame(animationFrameId);
-  }, [runtime]);
-
-  return (
-    <section className="canvas-section panel">
-      <WarehouseCanvas state={frameState} />
+      <span>Sim time: {formatSimTime(dashboard.simulationSeconds)}</span>
+      <span>Speed: {status.speed}x</span>
+      <span>API: {status.connection}</span>
+      <span>Packages in: {dashboard.metrics.inboundReceived}</span>
+      <span>Packages out: {dashboard.metrics.outboundCompleted}</span>
+      <span>Robots active: {dashboard.metrics.robotsActive}</span>
+      <span>Inbound queue: {dashboard.metrics.queueDepth.inbound}</span>
+      <span>Outbound queue: {dashboard.metrics.queueDepth.outbound}</span>
     </section>
   );
 });
 
 export default function App() {
-  const engineRef = useRef(null);
-  if (!engineRef.current) {
-    engineRef.current = createSimulationRuntime();
+  const storeRef = useRef(null);
+  if (!storeRef.current) {
+    storeRef.current = createSimulationStore();
   }
 
-  const [dashboardState, setDashboardState] = useState(() => engineRef.current.getDashboardState());
-  const [paused, setPaused] = useState(() => engineRef.current.isPaused());
-  const [speed, setSpeed] = useState(() => engineRef.current.getSpeed());
+  const store = storeRef.current;
+  const dashboardState = useSyncExternalStore(store.subscribeDashboard, store.getDashboard, store.getDashboard);
+  const statusState = useSyncExternalStore(store.subscribeStatus, store.getStatus, store.getStatus);
 
-  const refreshDashboard = () => {
-    startTransition(() => {
-      setDashboardState(engineRef.current.getDashboardState());
-    });
-  };
-
-  const handleSpeedChange = (nextSpeed) => {
-    engineRef.current.setSpeed(nextSpeed);
-    setSpeed(nextSpeed);
-  };
-
-  const handlePauseToggle = () => {
-    const nextPaused = engineRef.current.togglePause();
-    setPaused(nextPaused);
-  };
-
-  const handleReset = () => {
-    engineRef.current.reset();
-    engineRef.current.resume();
-    setPaused(false);
-    refreshDashboard();
-  };
+  useEffect(() => {
+    store.start();
+    return () => {
+      store.stop();
+    };
+  }, [store]);
 
   return (
     <div className="app-shell">
@@ -102,19 +51,27 @@ export default function App() {
 
       <section className="controls-row panel">
         <SpeedControl
-          speed={speed}
-          paused={paused}
-          onPauseToggle={handlePauseToggle}
-          onReset={handleReset}
-          onSpeedChange={handleSpeedChange}
+          speed={statusState.speed}
+          paused={statusState.paused}
+          onPauseToggle={() => {
+            void store.togglePause();
+          }}
+          onReset={() => {
+            void store.reset();
+          }}
+          onSpeedChange={(nextSpeed) => {
+            void store.setSpeed(nextSpeed);
+          }}
         />
       </section>
 
-      <InfoBar state={dashboardState} speed={speed} />
+      <InfoBar dashboard={dashboardState} status={statusState} />
 
       <main className="dashboard">
         <section className="simulation-column">
-          <SimulationViewport runtime={engineRef.current} onDashboardRefresh={refreshDashboard} />
+          <section className="canvas-section panel">
+            <WarehouseCanvas store={store} />
+          </section>
           <RackStatusGrid primaryRacks={dashboardState.primaryRacks} bufferRacks={dashboardState.bufferRacks} />
         </section>
 

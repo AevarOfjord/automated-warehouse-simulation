@@ -1,3 +1,5 @@
+import time
+
 from fastapi.testclient import TestClient
 
 from backend.app import app, simulation
@@ -26,10 +28,20 @@ def test_frame_endpoint_advances_simulation() -> None:
     response = client.get("/frame")
     assert response.status_code == 200
     payload = response.json()
+    assert payload["snapshotId"] > 0
+    assert payload["generatedAtMs"] > 0
     assert payload["currentTick"] == 10
     assert len(payload["robots"]) == 5
     assert isinstance(payload["primaryRacks"], list)
     assert payload["primaryRacks"][0]["id"] == "A"
+
+
+def test_frame_metadata_is_monotonic() -> None:
+    first = client.get("/frame").json()
+    second = client.get("/frame").json()
+
+    assert second["snapshotId"] > first["snapshotId"]
+    assert second["generatedAtMs"] >= first["generatedAtMs"]
 
 
 def test_dashboard_endpoint_contains_metrics_and_events() -> None:
@@ -54,6 +66,15 @@ def test_pause_resume_and_speed_controls() -> None:
     simulation.step(5)
     response = client.get("/frame")
     assert response.json()["currentTick"] == tick_before + 10
+
+
+def test_lifespan_runner_advances_ticks_when_client_context_is_open() -> None:
+    with TestClient(app) as local_client:
+        start = local_client.get("/health").json()["currentTick"]
+        time.sleep(0.25)
+        end = local_client.get("/health").json()["currentTick"]
+
+    assert end > start
 
 
 def test_pathfinding_prefers_fewer_turns_when_distance_is_similar() -> None:

@@ -152,6 +152,8 @@ class EventModel(BaseModel):
 
 
 class FrameResponse(BaseModel):
+    snapshotId: int
+    generatedAtMs: int
     currentTick: int
     simulationSeconds: float
     robots: list[RobotModel]
