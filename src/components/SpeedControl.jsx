@@ -1,6 +1,7 @@
+import { memo } from 'react';
 import { SIMULATION } from '../constants';
 
-export function SpeedControl({ speed, paused, onPauseToggle, onReset, onSpeedChange }) {
+export const SpeedControl = memo(function SpeedControl({ speed, paused, onPauseToggle, onReset, onSpeedChange }) {
   return (
     <div className="control-card">
       <div className="control-actions">
@@ -25,4 +26,4 @@ export function SpeedControl({ speed, paused, onPauseToggle, onReset, onSpeedCha
       </div>
     </div>
   );
-}
+});

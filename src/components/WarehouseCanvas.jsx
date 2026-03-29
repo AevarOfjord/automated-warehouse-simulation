@@ -37,6 +37,19 @@ function drawGrid(ctx) {
   }
 }
 
+function drawAisleBands(ctx) {
+  ctx.save();
+  ctx.fillStyle = withAlpha('#ffffff', 0.34);
+  for (const row of [5, 6, 12, 13]) {
+    ctx.fillRect(0, row * GRID.CELL_SIZE, GRID.CANVAS_WIDTH, GRID.CELL_SIZE);
+  }
+  ctx.fillStyle = withAlpha('#0c447c', 0.06);
+  ctx.fillRect(18 * GRID.CELL_SIZE, 0, GRID.CELL_SIZE, GRID.CANVAS_HEIGHT);
+  ctx.fillStyle = withAlpha('#1d9e75', 0.08);
+  ctx.fillRect(21 * GRID.CELL_SIZE, 7 * GRID.CELL_SIZE, GRID.CELL_SIZE, 5 * GRID.CELL_SIZE);
+  ctx.restore();
+}
+
 function drawDock(ctx, zone, color) {
   ctx.fillStyle = color;
   ctx.fillRect(
@@ -117,6 +130,7 @@ function drawStaticLayer(ctx, state) {
   ctx.fillStyle = COLORS.floor;
   ctx.fillRect(0, 0, W, H);
 
+  drawAisleBands(ctx);
   drawGrid(ctx);
   drawDock(ctx, state.warehouse.dockZones.outbound, COLORS.outbound);
   drawDock(ctx, state.warehouse.dockZones.inbound, COLORS.inbound);
@@ -177,6 +191,8 @@ function drawPaths(ctx, robots) {
     ctx.beginPath();
     ctx.strokeStyle = withAlpha(robot.color, 0.35);
     ctx.lineWidth = robot.task?.type === 'REPLENISH' ? 2 : 3;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
     if (robot.task?.type === 'REPLENISH') {
       ctx.setLineDash([6, 6]);
     }
@@ -194,9 +210,39 @@ function drawPaths(ctx, robots) {
   }
 }
 
+function drawGoalMarkers(ctx, robots) {
+  ctx.save();
+  for (const robot of robots) {
+    const path = robot.plannedPath;
+    if (!path || path.length < 2) {
+      continue;
+    }
+    const goal = path[path.length - 1];
+    const x = goal.col * GRID.CELL_SIZE + GRID.CELL_SIZE / 2;
+    const y = goal.row * GRID.CELL_SIZE + GRID.CELL_SIZE / 2;
+
+    ctx.beginPath();
+    ctx.arc(x, y, 6.5, 0, Math.PI * 2);
+    ctx.fillStyle = withAlpha('#ffffff', 0.88);
+    ctx.fill();
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = withAlpha(robot.color, 0.95);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
 function drawRobots(ctx, robots) {
   for (const robot of robots) {
     const { x, y } = robot.pixelPos;
+    const headingX = robot.targetPixelPos.x - x;
+    const headingY = robot.targetPixelPos.y - y;
+    const hasHeading = Math.abs(headingX) + Math.abs(headingY) > 0.5;
+    const headingAngle = Math.atan2(headingY, headingX);
+
+    ctx.save();
+    ctx.shadowColor = withAlpha(robot.color, 0.35);
+    ctx.shadowBlur = 14;
     ctx.beginPath();
     ctx.arc(x, y, GRID.CELL_SIZE * 0.38, 0, Math.PI * 2);
     ctx.fillStyle = robot.color;
@@ -204,6 +250,21 @@ function drawRobots(ctx, robots) {
     ctx.lineWidth = 2;
     ctx.strokeStyle = darken(robot.color, 0.25);
     ctx.stroke();
+    ctx.restore();
+
+    if (hasHeading) {
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.rotate(headingAngle);
+      ctx.beginPath();
+      ctx.moveTo(11, 0);
+      ctx.lineTo(2, -5);
+      ctx.lineTo(2, 5);
+      ctx.closePath();
+      ctx.fillStyle = withAlpha('#ffffff', 0.92);
+      ctx.fill();
+      ctx.restore();
+    }
 
     ctx.fillStyle = '#fff';
     ctx.font = '700 12px "Avenir Next", "Trebuchet MS", sans-serif';
@@ -235,6 +296,7 @@ function drawDynamicLayer(ctx, state) {
   drawDockQueue(ctx, state.inboundQueue, state.warehouse.dockZones.inbound);
   drawOutboundOrders(ctx, state.outboundQueue, state.warehouse.dockZones.outbound);
   drawPaths(ctx, state.robots);
+  drawGoalMarkers(ctx, state.robots);
   drawRobots(ctx, state.robots);
 }
 

@@ -138,7 +138,8 @@ button {
   padding: 10px 14px;
   margin-bottom: 12px;
   border-radius: 14px;
-  background: rgba(26, 26, 26, 0.05);
+  background: linear-gradient(90deg, rgba(255, 255, 255, 0.72), rgba(255, 251, 242, 0.42));
+  border: 1px solid rgba(211, 200, 181, 0.68);
   color: var(--color-muted);
   font-size: 0.92rem;
 }
@@ -162,9 +163,10 @@ button {
 .canvas-wrapper {
   overflow: auto;
   border-radius: 16px;
-  background: rgba(255, 255, 255, 0.62);
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.78), rgba(255, 248, 238, 0.62));
   padding: 8px;
   border: 1px solid rgba(211, 200, 181, 0.9);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.7);
   /* Grid stacking: both canvas elements share the same grid cell and overlap.
      The wrapper sizes itself from the canvases' natural dimensions. */
   display: grid;
@@ -414,7 +416,24 @@ canvas {
   padding: 10px 12px;
   border-radius: 12px;
   background: rgba(255, 255, 255, 0.7);
+  border-left: 4px solid transparent;
   font-size: 0.88rem;
+}
+
+.event-row.info {
+  border-left-color: rgba(12, 68, 124, 0.55);
+}
+
+.event-row.warning {
+  border-left-color: rgba(198, 106, 24, 0.55);
+}
+
+.event-row.error {
+  border-left-color: rgba(181, 57, 57, 0.55);
+}
+
+.event-row.success {
+  border-left-color: rgba(35, 122, 87, 0.55);
 }
 
 .event-row.info .event-message {

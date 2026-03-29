@@ -2,7 +2,8 @@ from fastapi.testclient import TestClient
 
 from backend.app import app, simulation
 from backend.simulation.layout import build_navigability_grid
-from backend.simulation.pathfinding import a_star, prioritized_plan
+from backend.simulation.engine import TICKS_PER_CELL
+from backend.simulation.pathfinding import Constraint, a_star, prioritized_plan
 
 
 client = TestClient(app)
@@ -67,6 +68,27 @@ def test_pathfinding_prefers_fewer_turns_when_distance_is_similar() -> None:
 
     turns = sum(1 for previous, current in zip(directions, directions[1:]) if previous != current)
     assert turns <= 1
+    assert all(abs(dc) + abs(dr) <= 1 for dc, dr in directions)
+
+
+def test_pathfinding_prefers_brief_wait_over_longer_detour() -> None:
+    grid = [[True for _ in range(3)] for _ in range(2)]
+    constraints = [Constraint(robot_id=0, t=1, col=1, row=0)]
+
+    path = a_star(
+        {"col": 0, "row": 0},
+        {"col": 2, "row": 0},
+        grid,
+        constraints=constraints,
+        robot_id=0,
+    )
+
+    assert path == [
+        {"col": 0, "row": 0},
+        {"col": 0, "row": 0},
+        {"col": 1, "row": 0},
+        {"col": 2, "row": 0},
+    ]
 
 
 def test_prioritized_plan_prevents_head_on_swaps() -> None:
@@ -100,6 +122,27 @@ def test_frame_progression_never_places_two_robots_on_same_cell() -> None:
         simulation.step(5)
         occupied = {(robot.cell["col"], robot.cell["row"]) for robot in simulation.robots}
         assert len(occupied) == len(simulation.robots)
+
+
+def test_ready_chain_moves_commit_together_without_false_blocking() -> None:
+    simulation.reset()
+    first, second = simulation.robots[:2]
+
+    first.cell = {"col": 16, "row": 7}
+    second.cell = {"col": 17, "row": 7}
+    first.path = [dict(first.cell), {"col": 17, "row": 7}]
+    second.path = [dict(second.cell), {"col": 18, "row": 7}]
+    first.planned_path = list(first.path)
+    second.planned_path = list(second.path)
+    first.move_timer = TICKS_PER_CELL - 1
+    second.move_timer = TICKS_PER_CELL - 1
+
+    simulation._advance_robots()
+
+    assert first.cell == {"col": 17, "row": 7}
+    assert second.cell == {"col": 18, "row": 7}
+    assert first.move_timer == 0
+    assert second.move_timer == 0
 
 
 def test_robot_must_reach_pickup_cell_before_picking() -> None:

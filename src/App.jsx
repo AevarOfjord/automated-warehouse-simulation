@@ -22,38 +22,56 @@ const InfoBar = memo(function InfoBar({ state, speed }) {
   );
 });
 
-export default function App() {
-  const engineRef = useRef(null);
+const SimulationViewport = memo(function SimulationViewport({ runtime, onDashboardRefresh }) {
+  const [frameState, setFrameState] = useState(() => runtime.getFrameState());
   const lastDashboardRefreshRef = useRef(0);
-  if (!engineRef.current) {
-    engineRef.current = createSimulationRuntime();
-  }
+  const onDashboardRefreshRef = useRef(onDashboardRefresh);
 
-  const [frameState, setFrameState] = useState(() => engineRef.current.getFrameState());
-  const [dashboardState, setDashboardState] = useState(() => engineRef.current.getDashboardState());
-  const [paused, setPaused] = useState(() => engineRef.current.isPaused());
-  const [speed, setSpeed] = useState(() => engineRef.current.getSpeed());
+  useEffect(() => {
+    onDashboardRefreshRef.current = onDashboardRefresh;
+  }, [onDashboardRefresh]);
 
   useEffect(() => {
     let animationFrameId = 0;
 
     const frame = (timestamp) => {
-      setFrameState(engineRef.current.tick(timestamp));
+      setFrameState(runtime.tick(timestamp));
       if (
         lastDashboardRefreshRef.current === 0 ||
         timestamp - lastDashboardRefreshRef.current >= SIMULATION.DASHBOARD_REFRESH_MS
       ) {
         lastDashboardRefreshRef.current = timestamp;
-        startTransition(() => {
-          setDashboardState(engineRef.current.getDashboardState());
-        });
+        onDashboardRefreshRef.current();
       }
       animationFrameId = window.requestAnimationFrame(frame);
     };
 
     animationFrameId = window.requestAnimationFrame(frame);
     return () => window.cancelAnimationFrame(animationFrameId);
-  }, []);
+  }, [runtime]);
+
+  return (
+    <section className="canvas-section panel">
+      <WarehouseCanvas state={frameState} />
+    </section>
+  );
+});
+
+export default function App() {
+  const engineRef = useRef(null);
+  if (!engineRef.current) {
+    engineRef.current = createSimulationRuntime();
+  }
+
+  const [dashboardState, setDashboardState] = useState(() => engineRef.current.getDashboardState());
+  const [paused, setPaused] = useState(() => engineRef.current.isPaused());
+  const [speed, setSpeed] = useState(() => engineRef.current.getSpeed());
+
+  const refreshDashboard = () => {
+    startTransition(() => {
+      setDashboardState(engineRef.current.getDashboardState());
+    });
+  };
 
   const handleSpeedChange = (nextSpeed) => {
     engineRef.current.setSpeed(nextSpeed);
@@ -68,10 +86,8 @@ export default function App() {
   const handleReset = () => {
     engineRef.current.reset();
     engineRef.current.resume();
-    lastDashboardRefreshRef.current = 0;
     setPaused(false);
-    setFrameState(engineRef.current.getFrameState());
-    setDashboardState(engineRef.current.getDashboardState());
+    refreshDashboard();
   };
 
   return (
@@ -98,9 +114,7 @@ export default function App() {
 
       <main className="dashboard">
         <section className="simulation-column">
-          <section className="canvas-section panel">
-            <WarehouseCanvas state={frameState} />
-          </section>
+          <SimulationViewport runtime={engineRef.current} onDashboardRefresh={refreshDashboard} />
           <RackStatusGrid primaryRacks={dashboardState.primaryRacks} bufferRacks={dashboardState.bufferRacks} />
         </section>
 

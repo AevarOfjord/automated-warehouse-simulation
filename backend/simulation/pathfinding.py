@@ -2,13 +2,14 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from heapq import heappop, heappush
-from math import sqrt
 from typing import Optional
 
-WAIT_COST = 0.2
+WAIT_COST = 0.82
+WAIT_STREAK_PENALTY = 0.32
 STRAIGHT_MOVE_COST = 1.0
-DIAGONAL_MOVE_COST = sqrt(2)
-TURN_COST = 0.18
+TURN_COST = 0.12
+ROUTE_DEVIATION_COST = 0.16
+MAX_WAIT_STREAK = 3
 
 
 @dataclass(frozen=True)
@@ -29,11 +30,7 @@ def cell_key(cell: dict) -> tuple[int, int]:
 
 
 def distance(a: dict, b: dict) -> float:
-    dc = abs(a["col"] - b["col"])
-    dr = abs(a["row"] - b["row"])
-    diagonal = min(dc, dr)
-    straight = max(dc, dr) - diagonal
-    return diagonal * sqrt(2) + straight
+    return abs(a["col"] - b["col"]) + abs(a["row"] - b["row"])
 
 
 def neighbors(cell: dict, navigability: list[list[bool]]) -> list[dict]:
@@ -41,20 +38,14 @@ def neighbors(cell: dict, navigability: list[list[bool]]) -> list[dict]:
     width = len(navigability[0])
     height = len(navigability)
 
-    for dc in (-1, 0, 1):
-        for dr in (-1, 0, 1):
-            if dc == 0 and dr == 0:
-                continue
-            col = cell["col"] + dc
-            row = cell["row"] + dr
-            if not (0 <= col < width and 0 <= row < height):
-                continue
-            if not navigability[row][col]:
-                continue
-            if dc != 0 and dr != 0:
-                if not navigability[cell["row"]][col] or not navigability[row][cell["col"]]:
-                    continue
-            result.append({"col": col, "row": row})
+    for dc, dr in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+        col = cell["col"] + dc
+        row = cell["row"] + dr
+        if not (0 <= col < width and 0 <= row < height):
+            continue
+        if not navigability[row][col]:
+            continue
+        result.append({"col": col, "row": row})
 
     # Wait-in-place is always an option
     result.append({"col": cell["col"], "row": cell["row"]})
@@ -85,6 +76,7 @@ def a_star(
     constraints: Optional[list[Constraint]] = None,
     robot_id: int = -1,
     max_horizon: int = 120,
+    preferred_path: Optional[list[dict]] = None,
 ) -> list[dict]:
     """A* with parent-pointer path reconstruction.
 
@@ -92,7 +84,8 @@ def a_star(
     Each node stores only its parent key; path is reconstructed once on goal reach.
     """
     constraints = constraints or []
-    start_key = (start["col"], start["row"], 0, 0, 0)
+    preferred_keys = [cell_key(cell) for cell in preferred_path] if preferred_path else []
+    start_key = (start["col"], start["row"], 0, 0, 0, 0)
 
     frontier: list[tuple[float, float, tuple]] = []
     heappush(frontier, (distance(start, goal), 0.0, start_key))
@@ -107,7 +100,7 @@ def a_star(
         if best_cost.get(key, float("inf")) < cost:
             continue
 
-        col, row, time_step, prev_dc, prev_dr = key
+        col, row, time_step, prev_dc, prev_dr, wait_streak = key
         current = {"col": col, "row": row}
 
         if col == goal["col"] and row == goal["row"]:
@@ -131,16 +124,19 @@ def a_star(
             dc = nxt["col"] - current["col"]
             dr = nxt["row"] - current["row"]
             if dc == 0 and dr == 0:
-                move_cost = WAIT_COST
-            elif dc != 0 and dr != 0:
-                move_cost = DIAGONAL_MOVE_COST
+                next_wait_streak = min(MAX_WAIT_STREAK, wait_streak + 1)
+                move_cost = WAIT_COST + WAIT_STREAK_PENALTY * max(next_wait_streak - 1, 0)
             else:
+                next_wait_streak = 0
                 move_cost = STRAIGHT_MOVE_COST
             turn_cost = 0.0
             if (dc != 0 or dr != 0) and (prev_dc != 0 or prev_dr != 0) and (dc, dr) != (prev_dc, prev_dr):
                 turn_cost = TURN_COST
-            next_cost = cost + move_cost + turn_cost
-            next_key = (nxt["col"], nxt["row"], next_t, dc, dr)
+            deviation_cost = 0.0
+            if next_t < len(preferred_keys) and preferred_keys[next_t] != cell_key(nxt):
+                deviation_cost = ROUTE_DEVIATION_COST
+            next_cost = cost + move_cost + turn_cost + deviation_cost
+            next_key = (nxt["col"], nxt["row"], next_t, dc, dr, next_wait_streak)
             if best_cost.get(next_key, float("inf")) <= next_cost:
                 continue
             best_cost[next_key] = next_cost
@@ -181,6 +177,7 @@ def prioritized_plan(
     goals: dict[int, dict],
     navigability: list[list[bool]],
     fixed_paths: Optional[dict[int, list[dict]]] = None,
+    preferred_paths: Optional[dict[int, list[dict]]] = None,
 ) -> tuple[dict[int, list[dict]], int, int]:
     reservations: dict[tuple[int, int, int], int] = {}
     edge_reservations: dict[tuple[int, int, int, int, int], int] = {}
@@ -195,6 +192,7 @@ def prioritized_plan(
         active,
         key=lambda robot: (
             {"CROSS_DOCK": 0, "RETRIEVE": 1, "STORE": 2, "REPLENISH": 3, "PARK": 4}.get(robot.get("taskType", "PARK"), 5),
+            distance(robot["cell"], goals[robot["id"]]),
             robot["id"],
         ),
     )
@@ -221,7 +219,14 @@ def prioritized_plan(
                     )
                 )
 
-        path = a_star(robot["cell"], goals[robot["id"]], navigability, constraints, robot["id"])
+        path = a_star(
+            robot["cell"],
+            goals[robot["id"]],
+            navigability,
+            constraints,
+            robot["id"],
+            preferred_path=(preferred_paths or {}).get(robot["id"]),
+        )
         if len(path) == 1 and robot["cell"] != goals[robot["id"]]:
             conflicts_resolved += 1
         planned[robot["id"]] = path

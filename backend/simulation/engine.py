@@ -23,6 +23,7 @@ MAX_TASKS_IN_FLIGHT = 9
 MAX_EVENT_LOG = 50
 METRICS_SNAPSHOT_INTERVAL = 50
 THROUGHPUT_WINDOW = 600
+VISIBLE_PATH_CELLS = 12
 # Prune completed tasks from the list after this many ticks to prevent unbounded growth
 TASK_PRUNE_INTERVAL = 200
 
@@ -148,6 +149,7 @@ class WarehouseSimulation:
         # Fast lookup structures — built once, maintained incrementally
         self._slot_by_id: dict[str, dict] = {}
         self._rack_by_slot_id: dict[str, dict] = {}
+        self._travel_cost_cache: dict[tuple[int, int, int, int], int] = {}
         self._build_slot_index()
 
         self._seed_initial_state()
@@ -248,9 +250,8 @@ class WarehouseSimulation:
         self._assign_pending_tasks()
         self._park_idle_robots()
 
-        # Robot movement
-        for robot in self.robots:
-            self._robot_tick(robot)
+        # Robot motion and action handling
+        self._advance_robots()
 
         # Single replanning pass after all robots have moved
         if self.needs_replan:
@@ -436,19 +437,21 @@ class WarehouseSimulation:
             available_pickups = [cell for cell in task.pickup_options if (cell["col"], cell["row"]) not in claimed_cells]
             if not available_pickups:
                 continue
-            robot = min(idle_robots, key=lambda candidate: self._distance_to_options(candidate.cell, available_pickups))
-            task.pickup_cell = self._nearest_option(robot.cell, available_pickups)
             available_dropoffs = [cell for cell in task.deposit_options if (cell["col"], cell["row"]) not in claimed_cells]
             if not available_dropoffs:
                 continue
-            task.deposit_cell = self._nearest_option(task.pickup_cell, available_dropoffs)
+            selection = self._select_assignment(idle_robots, available_pickups, available_dropoffs)
+            if selection is None:
+                continue
+            robot, pickup_cell, deposit_cell = selection
+            task.pickup_cell = pickup_cell
+            task.deposit_cell = deposit_cell
             task.assigned_robot_id = robot.id
             task.status = "ASSIGNED"
             task.assigned_at = self.current_tick
             robot.task_id = task.id
             robot.state = "TO_PICKUP"
             claimed_cells.add((task.pickup_cell["col"], task.pickup_cell["row"]))
-            claimed_cells.add((task.deposit_cell["col"], task.deposit_cell["row"]))
             self.needs_replan = True
 
     def _park_idle_robots(self) -> None:
@@ -487,6 +490,7 @@ class WarehouseSimulation:
         active = []
         goals: dict[int, dict] = {}
         fixed_paths: dict[int, list[dict]] = {}
+        preferred_paths: dict[int, list[dict]] = {}
         shared_goal_counts: dict[tuple[int, int], int] = {}
 
         for robot in self.robots:
@@ -511,13 +515,21 @@ class WarehouseSimulation:
             ):
                 fixed_paths[robot.id] = [dict(robot.cell)]
                 continue
+            if robot.path and robot.path[-1] == goal:
+                preferred_paths[robot.id] = [dict(cell) for cell in robot.path]
             active.append({"id": robot.id, "cell": dict(robot.cell), "taskType": self._robot_task_type(robot)})
 
         if not active and not fixed_paths:
             self.needs_replan = False
             return
 
-        planned, conflicts_resolved, total_nodes = prioritized_plan(active, goals, self.navigability, fixed_paths)
+        planned, conflicts_resolved, total_nodes = prioritized_plan(
+            active,
+            goals,
+            self.navigability,
+            fixed_paths,
+            preferred_paths,
+        )
         self.metrics["cbsConflictsResolved"] += conflicts_resolved
         self.metrics["totalReplans"] += 1
         self.metrics["avgNodesExpanded"] = (
@@ -528,31 +540,74 @@ class WarehouseSimulation:
 
         for robot in self.robots:
             if robot.id in planned:
+                previous_next = robot.path[1] if len(robot.path) > 1 else dict(robot.cell)
+                new_next = planned[robot.id][1] if len(planned[robot.id]) > 1 else dict(robot.cell)
+                if previous_next != new_next:
+                    robot.move_timer = 0
                 robot.path = planned[robot.id]
                 robot.planned_path = list(planned[robot.id])
         self.needs_replan = False
 
     # ── Robot tick ───────────────────────────────────────────────────────────
 
-    def _robot_tick(self, robot: RobotRecord) -> None:
-        if robot.task_id:
-            robot.busy_ticks += 1
+    def _advance_robots(self) -> None:
+        ready_moves: list[tuple[RobotRecord, dict]] = []
+        occupied_now = {(robot.cell["col"], robot.cell["row"]): robot.id for robot in self.robots}
 
-        if len(robot.path) > 1:
-            next_cell = robot.path[1]
-            if self._occupied_by_other(robot.id, next_cell):
-                robot.move_timer = 0
-                self.needs_replan = True
-                return
-            robot.move_timer += 1
-            if robot.move_timer >= TICKS_PER_CELL:
-                robot.cell = dict(next_cell)
-                robot.path = robot.path[1:]
-                robot.planned_path = list(robot.path)
-                robot.move_timer = 0
-                robot.total_distance_traveled += 1
+        for robot in self.robots:
+            if robot.task_id:
+                robot.busy_ticks += 1
+
+            if len(robot.path) > 1:
+                robot.move_timer += 1
+                if robot.move_timer >= TICKS_PER_CELL:
+                    ready_moves.append((robot, dict(robot.path[1])))
+                continue
+
+            self._robot_tick(robot)
+
+        if not ready_moves:
             return
 
+        target_counts: dict[tuple[int, int], int] = {}
+        intents = {robot.id: next_cell for robot, next_cell in ready_moves}
+        for next_cell in intents.values():
+            key = (next_cell["col"], next_cell["row"])
+            target_counts[key] = target_counts.get(key, 0) + 1
+
+        blocked: set[int] = set()
+        for robot, next_cell in ready_moves:
+            target_key = (next_cell["col"], next_cell["row"])
+            if target_counts[target_key] > 1:
+                blocked.add(robot.id)
+                continue
+
+            occupant_id = occupied_now.get(target_key)
+            if occupant_id is None or occupant_id == robot.id:
+                continue
+
+            occupant_next = intents.get(occupant_id)
+            if occupant_next is None:
+                blocked.add(robot.id)
+                continue
+
+            if occupant_next["col"] == robot.cell["col"] and occupant_next["row"] == robot.cell["row"]:
+                blocked.add(robot.id)
+
+        for robot, next_cell in ready_moves:
+            if robot.id in blocked:
+                robot.move_timer = TICKS_PER_CELL - 1
+                self.needs_replan = True
+                continue
+
+            previous = dict(robot.cell)
+            robot.cell = next_cell
+            robot.path = robot.path[1:]
+            robot.planned_path = list(robot.path)
+            robot.move_timer = 0
+            robot.total_distance_traveled += self._step_travel_cost(previous, next_cell)
+
+    def _robot_tick(self, robot: RobotRecord) -> None:
         task = self._get_task(robot.task_id)
         if task is None:
             robot.state = "IDLE"
@@ -666,6 +721,33 @@ class WarehouseSimulation:
     def _robot_task_type(self, robot: RobotRecord) -> str:
         task = self._get_task(robot.task_id)
         return task.type if task else "PARK"
+
+    def _select_assignment(
+        self,
+        idle_robots: list[RobotRecord],
+        pickup_options: list[dict],
+        dropoff_options: list[dict],
+    ) -> Optional[tuple[RobotRecord, dict, dict]]:
+        best_choice: Optional[tuple[tuple[float, float, int, int, int], RobotRecord, dict, dict]] = None
+
+        for robot in idle_robots:
+            for pickup in pickup_options:
+                pickup_cost = self._travel_cost(robot.cell, pickup)
+                for dropoff in dropoff_options:
+                    trip_cost = pickup_cost + self._travel_cost(pickup, dropoff)
+                    ranking = (
+                        trip_cost,
+                        pickup_cost,
+                        robot.id,
+                        pickup["row"],
+                        dropoff["row"],
+                    )
+                    if best_choice is None or ranking < best_choice[0]:
+                        best_choice = (ranking, robot, dict(pickup), dict(dropoff))
+
+        if best_choice is None:
+            return None
+        return best_choice[1], best_choice[2], best_choice[3]
 
     # ── Task helpers ─────────────────────────────────────────────────────────
 
@@ -903,7 +985,7 @@ class WarehouseSimulation:
             "id": robot.id,
             "color": robot.color,
             "cell": dict(robot.cell),
-            "plannedPath": list(path),
+            "plannedPath": self._visible_path(path),
             "pixelPos": position,
             "targetPixelPos": target_pixel,
             "task": {"type": task.type} if task else None,
@@ -914,10 +996,34 @@ class WarehouseSimulation:
         return {"x": cell["col"] * CELL_SIZE + CELL_SIZE / 2, "y": cell["row"] * CELL_SIZE + CELL_SIZE / 2}
 
     def _nearest_option(self, origin: dict, options: list[dict]) -> dict:
-        return min(options, key=lambda option: self._distance(origin, option))
+        return min(options, key=lambda option: self._travel_cost(origin, option))
 
     def _distance_to_options(self, origin: dict, options: list[dict]) -> float:
-        return min(self._distance(origin, option) for option in options)
+        return min(self._travel_cost(origin, option) for option in options)
+
+    def _travel_cost(self, start: dict, goal: dict) -> int:
+        key = (start["col"], start["row"], goal["col"], goal["row"])
+        cached = self._travel_cost_cache.get(key)
+        if cached is not None:
+            return cached
+
+        path = a_star(start, goal, self.navigability, max_horizon=GRID_WIDTH * GRID_HEIGHT)
+        cost = max(0, len(path) - 1)
+        reverse_key = (goal["col"], goal["row"], start["col"], start["row"])
+        self._travel_cost_cache[key] = cost
+        self._travel_cost_cache[reverse_key] = cost
+        return cost
+
+    def _step_travel_cost(self, start: dict, goal: dict) -> int:
+        return abs(start["col"] - goal["col"]) + abs(start["row"] - goal["row"])
+
+    def _visible_path(self, path: list[dict]) -> list[dict]:
+        if len(path) <= VISIBLE_PATH_CELLS:
+            return [dict(cell) for cell in path]
+        preview = [dict(cell) for cell in path[:VISIBLE_PATH_CELLS]]
+        if preview[-1] != path[-1]:
+            preview.append(dict(path[-1]))
+        return preview
 
     def _distance(self, a: dict, b: dict) -> float:
         return abs(a["col"] - b["col"]) + abs(a["row"] - b["row"])
@@ -946,9 +1052,10 @@ class WarehouseSimulation:
         for task in self.tasks:
             if task.status == "DONE" or task.assigned_robot_id < 0:
                 continue
-            if task.pickup_cell:
+            robot = self.robots[task.assigned_robot_id]
+            if robot.state in {"TO_PICKUP", "PICKING"} and task.pickup_cell:
                 claimed.add((task.pickup_cell["col"], task.pickup_cell["row"]))
-            if task.deposit_cell:
+            if robot.state in {"TO_DROPOFF", "DROPPING"} and task.deposit_cell:
                 claimed.add((task.deposit_cell["col"], task.deposit_cell["row"]))
         return claimed
 
