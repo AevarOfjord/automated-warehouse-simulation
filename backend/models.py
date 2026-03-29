@@ -47,8 +47,8 @@ class TruckDockModel(BaseModel):
     rowStart: int
     width: int
     height: int
-    deliveryCells: list[CellModel] = Field(default_factory=list)
-    pickupCells: list[CellModel] = Field(default_factory=list)
+    handoffCells: list[CellModel] = Field(default_factory=list)
+    serviceCells: list[CellModel] = Field(default_factory=list)
 
 
 class WarehouseModel(BaseModel):

@@ -40,7 +40,9 @@ function drawAisleBands(ctx) {
     ctx.fillRect(0, row * GRID.CELL_SIZE, GRID.CANVAS_WIDTH, GRID.CELL_SIZE);
   }
   ctx.fillStyle = withAlpha(COLORS.truckLaneDelivery, 0.08);
-  ctx.fillRect(0, 13 * GRID.CELL_SIZE, GRID.CANVAS_WIDTH, 3 * GRID.CELL_SIZE);
+  ctx.fillRect(0, 14 * GRID.CELL_SIZE, GRID.CANVAS_WIDTH, GRID.CELL_SIZE);
+  ctx.fillStyle = withAlpha(COLORS.truckDock, 0.08);
+  ctx.fillRect(0, 15 * GRID.CELL_SIZE, GRID.CANVAS_WIDTH, GRID.CELL_SIZE);
   ctx.fillStyle = withAlpha('#0c447c', 0.06);
   ctx.fillRect(42 * GRID.CELL_SIZE, 0, 2 * GRID.CELL_SIZE, 5 * GRID.CELL_SIZE);
   ctx.restore();
@@ -49,10 +51,23 @@ function drawAisleBands(ctx) {
 function drawTruckDock(ctx, dock) {
   ctx.fillStyle = COLORS.truckDock;
   ctx.fillRect(dock.colStart * GRID.CELL_SIZE, dock.rowStart * GRID.CELL_SIZE, GRID.CELL_SIZE * dock.width, GRID.CELL_SIZE * dock.height);
-  ctx.fillStyle = withAlpha(COLORS.truckLaneDelivery, 0.18);
-  ctx.fillRect(dock.deliveryCells[0].col * GRID.CELL_SIZE, 13 * GRID.CELL_SIZE, GRID.CELL_SIZE, 3 * GRID.CELL_SIZE);
-  ctx.fillStyle = withAlpha(COLORS.truckLanePickup, 0.16);
-  ctx.fillRect(dock.pickupCells[0].col * GRID.CELL_SIZE, 13 * GRID.CELL_SIZE, GRID.CELL_SIZE, 3 * GRID.CELL_SIZE);
+
+  dock.handoffCells.forEach((cell) => {
+    ctx.fillStyle = withAlpha(COLORS.truckLanePickup, 0.16);
+    ctx.fillRect(cell.col * GRID.CELL_SIZE, cell.row * GRID.CELL_SIZE, GRID.CELL_SIZE, GRID.CELL_SIZE);
+    ctx.strokeStyle = withAlpha('#ffffff', 0.35);
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(cell.col * GRID.CELL_SIZE + 1, cell.row * GRID.CELL_SIZE + 1, GRID.CELL_SIZE - 2, GRID.CELL_SIZE - 2);
+  });
+
+  dock.serviceCells.forEach((cell) => {
+    ctx.fillStyle = withAlpha(COLORS.truckLaneDelivery, 0.14);
+    ctx.fillRect(cell.col * GRID.CELL_SIZE, cell.row * GRID.CELL_SIZE, GRID.CELL_SIZE, GRID.CELL_SIZE);
+    ctx.strokeStyle = withAlpha(COLORS.textSecondary, 0.42);
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(cell.col * GRID.CELL_SIZE + 2, cell.row * GRID.CELL_SIZE + 2, GRID.CELL_SIZE - 4, GRID.CELL_SIZE - 4);
+  });
+
   ctx.fillStyle = withAlpha('#ffffff', 0.88);
   ctx.font = '700 12px "Avenir Next", "Trebuchet MS", sans-serif';
   ctx.textAlign = 'center';
@@ -63,8 +78,8 @@ function drawTruckDock(ctx, dock) {
     (dock.rowStart + dock.height / 2) * GRID.CELL_SIZE,
   );
   ctx.font = '700 9px "Avenir Next", "Trebuchet MS", sans-serif';
-  ctx.fillText('DEL', (dock.deliveryCells[0].col + 0.5) * GRID.CELL_SIZE, 12.55 * GRID.CELL_SIZE);
-  ctx.fillText('P/U', (dock.pickupCells[0].col + 0.5) * GRID.CELL_SIZE, 12.55 * GRID.CELL_SIZE);
+  ctx.fillText('ROBOT', (dock.colStart + dock.width / 2) * GRID.CELL_SIZE, 13.55 * GRID.CELL_SIZE);
+  ctx.fillText('TRUCK', (dock.colStart + dock.width / 2) * GRID.CELL_SIZE, 14.55 * GRID.CELL_SIZE);
 }
 
 function drawRack(ctx, rack) {
@@ -122,21 +137,18 @@ function drawParkingSpots(ctx, parkingSpots) {
   ctx.restore();
 }
 
-function orderedDockCells(truckDocks, key) {
+function orderedDockCells(truckDocks, key, slotOrder) {
   const queueCells = [];
-  const maxDepth = Math.max(...truckDocks.map((dock) => dock[key].length));
-  for (let depth = 0; depth < maxDepth; depth += 1) {
+  for (const depth of slotOrder) {
     for (const dock of truckDocks) {
-      if (depth < dock[key].length) {
-        queueCells.push(dock[key][depth]);
-      }
+      queueCells.push(dock[key][depth]);
     }
   }
   return queueCells;
 }
 
 function drawDockQueue(ctx, items, truckDocks) {
-  const queueCells = orderedDockCells(truckDocks, 'deliveryCells');
+  const queueCells = orderedDockCells(truckDocks, 'handoffCells', [0, 1, 2, 3]);
   items.slice(0, queueCells.length).forEach((item, index) => {
     const queueCell = queueCells[index];
     const cellX = queueCell.col * GRID.CELL_SIZE;
@@ -153,7 +165,7 @@ function drawDockQueue(ctx, items, truckDocks) {
 }
 
 function drawOutboundOrders(ctx, orders, truckDocks) {
-  const queueCells = orderedDockCells(truckDocks, 'pickupCells');
+  const queueCells = orderedDockCells(truckDocks, 'handoffCells', [3, 2, 1, 0]);
   orders.slice(0, queueCells.length).forEach((order, index) => {
     const queueCell = queueCells[index];
     const centerX = queueCell.col * GRID.CELL_SIZE + GRID.CELL_SIZE / 2;

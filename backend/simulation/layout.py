@@ -36,8 +36,6 @@ BUFFER_LAYOUT = [
 
 
 def _truck_dock_template(index: int, col_start: int) -> dict:
-    delivery_col = col_start + 1
-    pickup_col = col_start + 2
     return {
         "id": f"DOCK-{index}",
         "label": f"D{index}",
@@ -45,8 +43,8 @@ def _truck_dock_template(index: int, col_start: int) -> dict:
         "rowStart": 16,
         "width": 4,
         "height": 3,
-        "deliveryCells": [{"col": delivery_col, "row": row} for row in (15, 14, 13)],
-        "pickupCells": [{"col": pickup_col, "row": row} for row in (15, 14, 13)],
+        "handoffCells": [{"col": col_start + offset, "row": 15} for offset in range(4)],
+        "serviceCells": [{"col": col_start + offset, "row": 14} for offset in range(4)],
     }
 
 
@@ -61,18 +59,18 @@ TRUCK_DOCKS = [
 PARKING_SPOTS = [{"col": col, "row": row} for row in range(5) for col in (42, 43)]
 
 
-def _flatten_queue_cells(key: str) -> list[dict]:
+def _flatten_dock_cells(key: str, slot_order: list[int]) -> list[dict]:
     cells: list[dict] = []
-    depth = max(len(dock[key]) for dock in TRUCK_DOCKS)
-    for index in range(depth):
+    for index in slot_order:
         for dock in TRUCK_DOCKS:
-            if index < len(dock[key]):
-                cells.append(dict(dock[key][index]))
+            cells.append(dict(dock[key][index]))
     return cells
 
 
-DELIVERY_QUEUE_CELLS = _flatten_queue_cells("deliveryCells")
-PICKUP_QUEUE_CELLS = _flatten_queue_cells("pickupCells")
+DELIVERY_HANDOFF_CELLS = _flatten_dock_cells("handoffCells", [0, 1, 2, 3])
+PICKUP_HANDOFF_CELLS = _flatten_dock_cells("handoffCells", [3, 2, 1, 0])
+DELIVERY_SERVICE_CELLS = _flatten_dock_cells("serviceCells", [0, 1, 2, 3])
+PICKUP_SERVICE_CELLS = _flatten_dock_cells("serviceCells", [3, 2, 1, 0])
 
 
 def _slot_template(rack_id: str, rack_label: str, row_start: int, col_start: int, item_type: str, index: int) -> dict:
@@ -144,5 +142,7 @@ def build_navigability_grid() -> list[list[bool]]:
         for row in range(dock["rowStart"], dock["rowStart"] + dock["height"]):
             for col in range(dock["colStart"], dock["colStart"] + dock["width"]):
                 grid[row][col] = False
+        for cell in dock["handoffCells"]:
+            grid[cell["row"]][cell["col"]] = False
 
     return grid

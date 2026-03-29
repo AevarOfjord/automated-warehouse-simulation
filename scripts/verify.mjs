@@ -80,7 +80,7 @@ async function runRuntimeAdapterVerification() {
   const dashboardResponse = {
     currentTick: 3,
     simulationSeconds: 0.3,
-    warehouse: { width: 44, height: 19, cellSize: 24, canvasWidth: 1056, canvasHeight: 456, truckDocks: [{ id: 'DOCK-1', label: 'D1', colStart: 2, rowStart: 16, width: 4, height: 3, deliveryCells: [{ col: 3, row: 15 }], pickupCells: [{ col: 4, row: 15 }] }], parkingSpots: [] },
+    warehouse: { width: 44, height: 19, cellSize: 24, canvasWidth: 1056, canvasHeight: 456, truckDocks: [{ id: 'DOCK-1', label: 'D1', colStart: 2, rowStart: 16, width: 4, height: 3, handoffCells: [{ col: 2, row: 15 }, { col: 3, row: 15 }, { col: 4, row: 15 }, { col: 5, row: 15 }], serviceCells: [{ col: 2, row: 14 }, { col: 3, row: 14 }, { col: 4, row: 14 }, { col: 5, row: 14 }] }], parkingSpots: [] },
     primaryRacks: [],
     bufferRacks: [],
     inboundQueue: [],

@@ -12,11 +12,11 @@ function createWarehouse() {
     canvasWidth: 1056,
     canvasHeight: 456,
     truckDocks: [
-      { id: 'DOCK-1', label: 'D1', colStart: 2, rowStart: 16, width: 4, height: 3, deliveryCells: [{ col: 3, row: 15 }, { col: 3, row: 14 }, { col: 3, row: 13 }], pickupCells: [{ col: 4, row: 15 }, { col: 4, row: 14 }, { col: 4, row: 13 }] },
-      { id: 'DOCK-2', label: 'D2', colStart: 10, rowStart: 16, width: 4, height: 3, deliveryCells: [{ col: 11, row: 15 }, { col: 11, row: 14 }, { col: 11, row: 13 }], pickupCells: [{ col: 12, row: 15 }, { col: 12, row: 14 }, { col: 12, row: 13 }] },
-      { id: 'DOCK-3', label: 'D3', colStart: 18, rowStart: 16, width: 4, height: 3, deliveryCells: [{ col: 19, row: 15 }, { col: 19, row: 14 }, { col: 19, row: 13 }], pickupCells: [{ col: 20, row: 15 }, { col: 20, row: 14 }, { col: 20, row: 13 }] },
-      { id: 'DOCK-4', label: 'D4', colStart: 26, rowStart: 16, width: 4, height: 3, deliveryCells: [{ col: 27, row: 15 }, { col: 27, row: 14 }, { col: 27, row: 13 }], pickupCells: [{ col: 28, row: 15 }, { col: 28, row: 14 }, { col: 28, row: 13 }] },
-      { id: 'DOCK-5', label: 'D5', colStart: 34, rowStart: 16, width: 4, height: 3, deliveryCells: [{ col: 35, row: 15 }, { col: 35, row: 14 }, { col: 35, row: 13 }], pickupCells: [{ col: 36, row: 15 }, { col: 36, row: 14 }, { col: 36, row: 13 }] },
+      { id: 'DOCK-1', label: 'D1', colStart: 2, rowStart: 16, width: 4, height: 3, handoffCells: [{ col: 2, row: 15 }, { col: 3, row: 15 }, { col: 4, row: 15 }, { col: 5, row: 15 }], serviceCells: [{ col: 2, row: 14 }, { col: 3, row: 14 }, { col: 4, row: 14 }, { col: 5, row: 14 }] },
+      { id: 'DOCK-2', label: 'D2', colStart: 10, rowStart: 16, width: 4, height: 3, handoffCells: [{ col: 10, row: 15 }, { col: 11, row: 15 }, { col: 12, row: 15 }, { col: 13, row: 15 }], serviceCells: [{ col: 10, row: 14 }, { col: 11, row: 14 }, { col: 12, row: 14 }, { col: 13, row: 14 }] },
+      { id: 'DOCK-3', label: 'D3', colStart: 18, rowStart: 16, width: 4, height: 3, handoffCells: [{ col: 18, row: 15 }, { col: 19, row: 15 }, { col: 20, row: 15 }, { col: 21, row: 15 }], serviceCells: [{ col: 18, row: 14 }, { col: 19, row: 14 }, { col: 20, row: 14 }, { col: 21, row: 14 }] },
+      { id: 'DOCK-4', label: 'D4', colStart: 26, rowStart: 16, width: 4, height: 3, handoffCells: [{ col: 26, row: 15 }, { col: 27, row: 15 }, { col: 28, row: 15 }, { col: 29, row: 15 }], serviceCells: [{ col: 26, row: 14 }, { col: 27, row: 14 }, { col: 28, row: 14 }, { col: 29, row: 14 }] },
+      { id: 'DOCK-5', label: 'D5', colStart: 34, rowStart: 16, width: 4, height: 3, handoffCells: [{ col: 34, row: 15 }, { col: 35, row: 15 }, { col: 36, row: 15 }, { col: 37, row: 15 }], serviceCells: [{ col: 34, row: 14 }, { col: 35, row: 14 }, { col: 36, row: 14 }, { col: 37, row: 14 }] },
     ],
     parkingSpots: Array.from({ length: 5 }, (_, row) => [{ col: 42, row }, { col: 43, row }]).flat(),
   };

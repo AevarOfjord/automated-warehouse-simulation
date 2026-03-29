@@ -5,7 +5,7 @@ import random
 import time
 from typing import Any, Optional
 
-from .layout import CELL_SIZE, DELIVERY_QUEUE_CELLS, PARKING_SPOTS, PICKUP_QUEUE_CELLS, GRID_HEIGHT, GRID_WIDTH, build_buffer_racks, build_navigability_grid, build_primary_racks, build_warehouse
+from .layout import CELL_SIZE, DELIVERY_SERVICE_CELLS, PARKING_SPOTS, PICKUP_SERVICE_CELLS, GRID_HEIGHT, GRID_WIDTH, build_buffer_racks, build_navigability_grid, build_primary_racks, build_warehouse
 from .pathfinding import prioritized_plan, a_star
 
 
@@ -1049,17 +1049,17 @@ class WarehouseSimulation:
         if package_id not in self.inbound_queue:
             return None
         index = self.inbound_queue.index(package_id)
-        if index >= len(DELIVERY_QUEUE_CELLS):
+        if index >= len(DELIVERY_SERVICE_CELLS):
             return None
-        return dict(DELIVERY_QUEUE_CELLS[index])
+        return dict(DELIVERY_SERVICE_CELLS[index])
 
     def _truck_pickup_cell_for_order(self, order_id: str) -> Optional[dict]:
         for index, order in enumerate(self.outbound_queue):
             if order.id != order_id:
                 continue
-            if index >= len(PICKUP_QUEUE_CELLS):
+            if index >= len(PICKUP_SERVICE_CELLS):
                 return None
-            return dict(PICKUP_QUEUE_CELLS[index])
+            return dict(PICKUP_SERVICE_CELLS[index])
         return None
 
     def _claimed_task_cells(self) -> set[tuple[int, int]]:

@@ -38,8 +38,8 @@ function createStaticWarehouse() {
     { id: 'DOCK-5', label: 'D5', colStart: 34, rowStart: 16, width: 4, height: 3 },
   ].map((dock) => ({
     ...dock,
-    deliveryCells: [{ col: dock.colStart + 1, row: 15 }, { col: dock.colStart + 1, row: 14 }, { col: dock.colStart + 1, row: 13 }],
-    pickupCells: [{ col: dock.colStart + 2, row: 15 }, { col: dock.colStart + 2, row: 14 }, { col: dock.colStart + 2, row: 13 }],
+    handoffCells: Array.from({ length: 4 }, (_, offset) => ({ col: dock.colStart + offset, row: 15 })),
+    serviceCells: Array.from({ length: 4 }, (_, offset) => ({ col: dock.colStart + offset, row: 14 })),
   }));
 
   return {

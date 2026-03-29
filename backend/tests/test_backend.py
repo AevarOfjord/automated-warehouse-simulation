@@ -218,7 +218,7 @@ def test_robot_must_reach_pickup_cell_before_picking() -> None:
         simulation._generate_store_tasks()
         task = next(task for task in simulation.tasks if task.status == "PENDING")
 
-    task.pickup_cell = {"col": 3, "row": 15}
+    task.pickup_cell = {"col": 2, "row": 14}
     task.deposit_cell = {"col": 4, "row": 8}
     task.assigned_robot_id = robot.id
     task.status = "ASSIGNED"
@@ -238,7 +238,7 @@ def test_robot_must_reach_pickup_cell_before_picking() -> None:
 def test_shared_truck_dock_queue_positions_map_across_bottom_bays() -> None:
     simulation.reset()
     package_id = simulation.inbound_queue[0]
-    assert simulation._truck_delivery_cell_for_package(package_id) == {"col": 3, "row": 15}
+    assert simulation._truck_delivery_cell_for_package(package_id) == {"col": 2, "row": 14}
 
     sixth_package = simulation._new_package("A", "TRUCK_DELIVERY")
     simulation.inbound_queue.append(sixth_package.id)
@@ -248,8 +248,8 @@ def test_shared_truck_dock_queue_positions_map_across_bottom_bays() -> None:
     simulation._create_outbound_order()
     first_order = simulation.outbound_queue[0]
     second_order = simulation.outbound_queue[1]
-    assert simulation._truck_pickup_cell_for_order(first_order.id) == {"col": 4, "row": 15}
-    assert simulation._truck_pickup_cell_for_order(second_order.id) == {"col": 12, "row": 15}
+    assert simulation._truck_pickup_cell_for_order(first_order.id) == {"col": 5, "row": 14}
+    assert simulation._truck_pickup_cell_for_order(second_order.id) == {"col": 13, "row": 14}
 
 
 def test_cross_dock_task_removes_package_from_waiting_inbound() -> None:
@@ -286,6 +286,7 @@ def test_dock_interiors_are_not_navigable() -> None:
     grid = build_navigability_grid()
     assert grid[16][2] is False
     assert grid[18][37] is False
-    assert grid[15][3] is True
+    assert grid[15][3] is False
+    assert grid[14][3] is True
     assert grid[12][4] is True
     assert grid[0][42] is True
