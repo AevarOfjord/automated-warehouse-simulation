@@ -2,6 +2,11 @@ import { useEffect, useRef } from 'react';
 import { GRID } from '../constants';
 import { COLORS, ITEM_COLORS, darken, withAlpha } from '../utils/colors';
 
+// ── Static-layer drawing (grid, docks, racks, parking) ──────────────────────
+// These elements never change shape or color during a simulation run, only
+// rack stock levels change occasionally.  We draw them to a background canvas
+// once and only redraw when the rack signature changes.
+
 function drawGrid(ctx) {
   ctx.strokeStyle = withAlpha('#000000', 0.05);
   ctx.lineWidth = 1;
@@ -82,46 +87,6 @@ function drawRack(ctx, rack) {
   ctx.fillText(rack.label ?? rack.id, labelX, labelY);
 }
 
-function drawDockQueue(ctx, items, zone, limit = zone.width * zone.height) {
-  items.slice(0, limit).forEach((item, index) => {
-    const colOffset = index % zone.width;
-    const rowOffset = Math.floor(index / zone.width);
-    const cellX = (zone.colStart + colOffset) * GRID.CELL_SIZE;
-    const cellY = (zone.rowStart + rowOffset) * GRID.CELL_SIZE;
-    const boxSize = 12;
-    const x = cellX + (GRID.CELL_SIZE - boxSize) / 2;
-    const y = cellY + (GRID.CELL_SIZE - boxSize) / 2;
-
-    ctx.fillStyle = ITEM_COLORS[item.itemType];
-    ctx.fillRect(x, y, boxSize, boxSize);
-    ctx.strokeStyle = withAlpha('#000000', 0.25);
-    ctx.strokeRect(x, y, boxSize, boxSize);
-  });
-}
-
-function drawOutboundOrders(ctx, orders, zone, limit = zone.width * zone.height) {
-  orders.slice(0, limit).forEach((order, index) => {
-    const colOffset = index % zone.width;
-    const rowOffset = Math.floor(index / zone.width);
-    const centerX = (zone.colStart + colOffset) * GRID.CELL_SIZE + GRID.CELL_SIZE / 2;
-    const centerY = (zone.rowStart + rowOffset) * GRID.CELL_SIZE + GRID.CELL_SIZE / 2;
-
-    ctx.beginPath();
-    ctx.arc(centerX, centerY, 7, 0, Math.PI * 2);
-    ctx.fillStyle = withAlpha('#ffffff', 0.92);
-    ctx.fill();
-    ctx.lineWidth = 2;
-    ctx.strokeStyle = ITEM_COLORS[order.itemType];
-    ctx.stroke();
-
-    ctx.fillStyle = COLORS.outbound;
-    ctx.font = '700 10px "Avenir Next", "Trebuchet MS", sans-serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(order.itemType, centerX, centerY + 0.5);
-  });
-}
-
 function drawParkingSpots(ctx, parkingSpots) {
   ctx.save();
   ctx.strokeStyle = withAlpha(COLORS.textSecondary, 0.45);
@@ -144,6 +109,61 @@ function drawParkingSpots(ctx, parkingSpots) {
   });
 
   ctx.restore();
+}
+
+function drawStaticLayer(ctx, state) {
+  const { CANVAS_WIDTH: W, CANVAS_HEIGHT: H } = GRID;
+  ctx.clearRect(0, 0, W, H);
+  ctx.fillStyle = COLORS.floor;
+  ctx.fillRect(0, 0, W, H);
+
+  drawGrid(ctx);
+  drawDock(ctx, state.warehouse.dockZones.outbound, COLORS.outbound);
+  drawDock(ctx, state.warehouse.dockZones.inbound, COLORS.inbound);
+  drawParkingSpots(ctx, state.warehouse.parkingSpots);
+  [...state.primaryRacks, ...state.bufferRacks].forEach((rack) => drawRack(ctx, rack));
+}
+
+// ── Dynamic-layer drawing (robots, paths, dock items) ────────────────────────
+
+function drawDockQueue(ctx, items, zone) {
+  const queueCells = zone.accessCells?.length ? zone.accessCells : [zone.accessCell];
+  items.slice(0, queueCells.length).forEach((item, index) => {
+    const queueCell = queueCells[index];
+    const cellX = zone.colStart * GRID.CELL_SIZE;
+    const cellY = queueCell.row * GRID.CELL_SIZE;
+    const boxSize = 12;
+    const x = cellX + (GRID.CELL_SIZE - boxSize) / 2;
+    const y = cellY + (GRID.CELL_SIZE - boxSize) / 2;
+
+    ctx.fillStyle = ITEM_COLORS[item.itemType];
+    ctx.fillRect(x, y, boxSize, boxSize);
+    ctx.strokeStyle = withAlpha('#000000', 0.25);
+    ctx.strokeRect(x, y, boxSize, boxSize);
+  });
+}
+
+function drawOutboundOrders(ctx, orders, zone) {
+  const queueCells = zone.accessCells?.length ? zone.accessCells : [zone.accessCell];
+  orders.slice(0, queueCells.length).forEach((order, index) => {
+    const queueCell = queueCells[index];
+    const centerX = zone.colStart * GRID.CELL_SIZE + GRID.CELL_SIZE / 2;
+    const centerY = queueCell.row * GRID.CELL_SIZE + GRID.CELL_SIZE / 2;
+
+    ctx.beginPath();
+    ctx.arc(centerX, centerY, 7, 0, Math.PI * 2);
+    ctx.fillStyle = withAlpha('#ffffff', 0.92);
+    ctx.fill();
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = ITEM_COLORS[order.itemType];
+    ctx.stroke();
+
+    ctx.fillStyle = COLORS.outbound;
+    ctx.font = '700 10px "Avenir Next", "Trebuchet MS", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(order.itemType, centerX, centerY + 0.5);
+  });
 }
 
 function drawPaths(ctx, robots) {
@@ -210,46 +230,73 @@ function drawRobots(ctx, robots) {
   }
 }
 
+function drawDynamicLayer(ctx, state) {
+  ctx.clearRect(0, 0, GRID.CANVAS_WIDTH, GRID.CANVAS_HEIGHT);
+  drawDockQueue(ctx, state.inboundQueue, state.warehouse.dockZones.inbound);
+  drawOutboundOrders(ctx, state.outboundQueue, state.warehouse.dockZones.outbound);
+  drawPaths(ctx, state.robots);
+  drawRobots(ctx, state.robots);
+}
+
+// ── Component ────────────────────────────────────────────────────────────────
+
+/**
+ * Compute a cheap signature of rack state.
+ * Redraws the static layer only when stock levels or slot contents change —
+ * typically every few seconds, not every animation frame.
+ */
+function rackSignature(primaryRacks, bufferRacks) {
+  return [...primaryRacks, ...bufferRacks]
+    .map((rack) => rack.stockLevel + ':' + rack.slots.map((s) => (s.packageId ? s.itemType : '_')).join(''))
+    .join('|');
+}
+
+function setupCanvas(canvas, dpr) {
+  const W = GRID.CANVAS_WIDTH;
+  const H = GRID.CANVAS_HEIGHT;
+  if (canvas.width !== W * dpr || canvas.height !== H * dpr) {
+    canvas.width = W * dpr;
+    canvas.height = H * dpr;
+    canvas.style.width = `${W}px`;
+    canvas.style.height = `${H}px`;
+  }
+  const ctx = canvas.getContext('2d');
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  return ctx;
+}
+
 export function WarehouseCanvas({ state }) {
-  const canvasRef = useRef(null);
+  const bgCanvasRef = useRef(null);
+  const fgCanvasRef = useRef(null);
+  const lastRackSigRef = useRef('');
 
   useEffect(() => {
     if (!state) {
       return;
     }
 
-    const canvas = canvasRef.current;
     const dpr = Math.max(1, window.devicePixelRatio || 1);
-    const logicalWidth = GRID.CANVAS_WIDTH;
-    const logicalHeight = GRID.CANVAS_HEIGHT;
 
-    if (canvas.width !== logicalWidth * dpr || canvas.height !== logicalHeight * dpr) {
-      canvas.width = logicalWidth * dpr;
-      canvas.height = logicalHeight * dpr;
-      canvas.style.width = `${logicalWidth}px`;
-      canvas.style.height = `${logicalHeight}px`;
+    // Background (static) layer — only redraw when rack contents change
+    const sig = rackSignature(state.primaryRacks, state.bufferRacks);
+    if (sig !== lastRackSigRef.current) {
+      lastRackSigRef.current = sig;
+      const bgCtx = setupCanvas(bgCanvasRef.current, dpr);
+      drawStaticLayer(bgCtx, state);
     }
 
-    const ctx = canvas.getContext('2d');
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.clearRect(0, 0, logicalWidth, logicalHeight);
-    ctx.fillStyle = COLORS.floor;
-    ctx.fillRect(0, 0, logicalWidth, logicalHeight);
-
-    drawGrid(ctx);
-    drawDock(ctx, state.warehouse.dockZones.outbound, COLORS.outbound);
-    drawDock(ctx, state.warehouse.dockZones.inbound, COLORS.inbound);
-    drawParkingSpots(ctx, state.warehouse.parkingSpots);
-    drawDockQueue(ctx, state.inboundQueue, state.warehouse.dockZones.inbound);
-    drawOutboundOrders(ctx, state.outboundQueue, state.warehouse.dockZones.outbound);
-    [...state.primaryRacks, ...state.bufferRacks].forEach((rack) => drawRack(ctx, rack));
-    drawPaths(ctx, state.robots);
-    drawRobots(ctx, state.robots);
+    // Foreground (dynamic) layer — every frame
+    const fgCtx = setupCanvas(fgCanvasRef.current, dpr);
+    drawDynamicLayer(fgCtx, state);
   }, [state]);
 
   return (
     <div className="canvas-wrapper">
-      <canvas ref={canvasRef} />
+      {/* Both canvases share the same grid cell and overlap.
+          Background: grid, docks, racks — redrawn only when rack state changes.
+          Foreground: robots, paths, queue items — redrawn every animation frame. */}
+      <canvas ref={bgCanvasRef} style={{ gridArea: '1 / 1', display: 'block' }} />
+      <canvas ref={fgCanvasRef} style={{ gridArea: '1 / 1', display: 'block' }} />
     </div>
   );
 }

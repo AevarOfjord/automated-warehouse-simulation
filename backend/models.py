@@ -47,6 +47,7 @@ class DockZoneModel(BaseModel):
     width: int
     height: int
     accessCell: CellModel
+    accessCells: list[CellModel] = Field(default_factory=list)
 
 
 class WarehouseModel(BaseModel):
@@ -82,7 +83,7 @@ class RobotModel(BaseModel):
     id: int
     color: str
     cell: CellModel
-    homeCell: CellModel
+    homeCell: Optional[CellModel] = None   # static, omitted from frame snapshots
     plannedPath: list[CellModel]
     pixelPos: PixelPointModel
     targetPixelPos: PixelPointModel

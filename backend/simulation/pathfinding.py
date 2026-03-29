@@ -56,6 +56,7 @@ def neighbors(cell: dict, navigability: list[list[bool]]) -> list[dict]:
                     continue
             result.append({"col": col, "row": row})
 
+    # Wait-in-place is always an option
     result.append({"col": cell["col"], "row": cell["row"]})
     return result
 
@@ -77,18 +78,49 @@ def _violates_constraint(robot_id: int, current: dict, nxt: dict, t: int, constr
     return False
 
 
-def a_star(start: dict, goal: dict, navigability: list[list[bool]], constraints: Optional[list[Constraint]] = None, robot_id: int = -1, max_horizon: int = 120) -> list[dict]:
+def a_star(
+    start: dict,
+    goal: dict,
+    navigability: list[list[bool]],
+    constraints: Optional[list[Constraint]] = None,
+    robot_id: int = -1,
+    max_horizon: int = 120,
+) -> list[dict]:
+    """A* with parent-pointer path reconstruction.
+
+    Avoids copying the growing path list at every heap push (was O(n²) memory).
+    Each node stores only its parent key; path is reconstructed once on goal reach.
+    """
     constraints = constraints or []
     start_key = (start["col"], start["row"], 0, 0, 0)
-    frontier: list[tuple[float, float, tuple[int, int, int, int, int], list[dict]]] = []
-    heappush(frontier, (distance(start, goal), 0.0, start_key, [start]))
-    best_cost: dict[tuple[int, int, int, int, int], float] = {start_key: 0.0}
+
+    frontier: list[tuple[float, float, tuple]] = []
+    heappush(frontier, (distance(start, goal), 0.0, start_key))
+    best_cost: dict[tuple, float] = {start_key: 0.0}
+    # None means "this is the root node"
+    parent: dict[tuple, Optional[tuple]] = {start_key: None}
 
     while frontier:
-        _, cost, (col, row, time_step, prev_dc, prev_dr), path = heappop(frontier)
+        _, cost, key = heappop(frontier)
+
+        # Skip stale heap entries (a cheaper path to this state was found later)
+        if best_cost.get(key, float("inf")) < cost:
+            continue
+
+        col, row, time_step, prev_dc, prev_dr = key
         current = {"col": col, "row": row}
-        if current == goal:
+
+        if col == goal["col"] and row == goal["row"]:
+            # Reconstruct path from parent pointers — O(path_length)
+            path: list[dict] = []
+            k: Optional[tuple] = key
+            while k is not None:
+                c, r, *_ = k
+                path.append({"col": c, "row": r})
+                k = parent[k]
+            path.reverse()
             return path
+
         if time_step >= max_horizon:
             continue
 
@@ -108,12 +140,13 @@ def a_star(start: dict, goal: dict, navigability: list[list[bool]], constraints:
             if (dc != 0 or dr != 0) and (prev_dc != 0 or prev_dr != 0) and (dc, dr) != (prev_dc, prev_dr):
                 turn_cost = TURN_COST
             next_cost = cost + move_cost + turn_cost
-            key = (nxt["col"], nxt["row"], next_t, dc, dr)
-            if best_cost.get(key, float("inf")) <= next_cost:
+            next_key = (nxt["col"], nxt["row"], next_t, dc, dr)
+            if best_cost.get(next_key, float("inf")) <= next_cost:
                 continue
-            best_cost[key] = next_cost
+            best_cost[next_key] = next_cost
+            parent[next_key] = key
             priority = next_cost + distance(nxt, goal)
-            heappush(frontier, (priority, next_cost, key, [*path, nxt]))
+            heappush(frontier, (priority, next_cost, next_key))
 
     return [start]
 
@@ -134,8 +167,12 @@ def _reserve_path(
             previous = path[index - 1]
             edge_reservations[(previous["col"], previous["row"], cell["col"], cell["row"], index)] = robot_id
 
+    # Hold the final cell for a few extra time steps to prevent others from
+    # immediately occupying it before the arriving robot's next replan.
+    # Hold the final cell well past path end so other robots don't crowd in while
+    # this robot performs a pickup or deposit action (each takes up to 10 ticks).
     final = path[-1]
-    for hold_time in range(len(path), len(path) + 8):
+    for hold_time in range(len(path), len(path) + 22):
         reservations[(final["col"], final["row"], hold_time)] = robot_id
 
 
@@ -152,7 +189,7 @@ def prioritized_plan(
     total_nodes = sum(len(path) for path in planned.values())
 
     for robot_id, path in planned.items():
-      _reserve_path(reservations, edge_reservations, robot_id, path)
+        _reserve_path(reservations, edge_reservations, robot_id, path)
 
     ordered = sorted(
         active,
@@ -169,14 +206,17 @@ def prioritized_plan(
                 constraints.append(Constraint(robot["id"], t, col=col, row=row))
         for (from_col, from_row, to_col, to_row, t), reserved_robot in edge_reservations.items():
             if reserved_robot != robot["id"]:
+                # Block the REVERSED edge to prevent swap collisions.
+                # If robot A moves X→Y at time t, robot B must not move Y→X at time t.
+                # (Same-direction edge X→Y is already covered by vertex constraints.)
                 constraints.append(
                     Constraint(
                         robot["id"],
                         t,
-                        from_col=from_col,
-                        from_row=from_row,
-                        to_col=to_col,
-                        to_row=to_row,
+                        from_col=to_col,    # reversed: was to, now from
+                        from_row=to_row,
+                        to_col=from_col,    # reversed: was from, now to
+                        to_row=from_row,
                         is_edge=True,
                     )
                 )

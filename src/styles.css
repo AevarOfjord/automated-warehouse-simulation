@@ -165,8 +165,9 @@ button {
   background: rgba(255, 255, 255, 0.62);
   padding: 8px;
   border: 1px solid rgba(211, 200, 181, 0.9);
-  display: flex;
-  justify-content: flex-start;
+  /* Grid stacking: both canvas elements share the same grid cell and overlap.
+     The wrapper sizes itself from the canvases' natural dimensions. */
+  display: grid;
 }
 
 canvas {

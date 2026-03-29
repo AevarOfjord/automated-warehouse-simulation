@@ -1,7 +1,8 @@
 from fastapi.testclient import TestClient
 
 from backend.app import app, simulation
-from backend.simulation.pathfinding import a_star
+from backend.simulation.layout import build_navigability_grid
+from backend.simulation.pathfinding import a_star, prioritized_plan
 
 
 client = TestClient(app)
@@ -64,3 +65,84 @@ def test_pathfinding_prefers_fewer_turns_when_distance_is_similar() -> None:
 
     turns = sum(1 for previous, current in zip(directions, directions[1:]) if previous != current)
     assert turns <= 1
+
+
+def test_prioritized_plan_prevents_head_on_swaps() -> None:
+    navigability = [[True] * 10 for _ in range(5)]
+    active = [
+        {"id": 0, "cell": {"col": 0, "row": 2}, "taskType": "RETRIEVE"},
+        {"id": 1, "cell": {"col": 8, "row": 2}, "taskType": "RETRIEVE"},
+    ]
+    goals = {
+        0: {"col": 8, "row": 2},
+        1: {"col": 0, "row": 2},
+    }
+
+    planned, _, _ = prioritized_plan(active, goals, navigability)
+    path0 = planned[0]
+    path1 = planned[1]
+
+    max_t = max(len(path0), len(path1))
+    for t in range(1, max_t):
+        p0_prev = path0[min(t - 1, len(path0) - 1)]
+        p0_curr = path0[min(t, len(path0) - 1)]
+        p1_prev = path1[min(t - 1, len(path1) - 1)]
+        p1_curr = path1[min(t, len(path1) - 1)]
+
+        assert p0_curr != p1_curr
+        assert not (p0_prev == p1_curr and p1_prev == p0_curr and p0_prev != p0_curr)
+
+
+def test_frame_progression_never_places_two_robots_on_same_cell() -> None:
+    for _ in range(120):
+        simulation.step(5)
+        occupied = {(robot.cell["col"], robot.cell["row"]) for robot in simulation.robots}
+        assert len(occupied) == len(simulation.robots)
+
+
+def test_robot_must_reach_pickup_cell_before_picking() -> None:
+    simulation.reset()
+    robot = simulation.robots[0]
+    task = simulation.tasks[0] if simulation.tasks else None
+    if task is None:
+        simulation._generate_store_tasks()
+        task = next(task for task in simulation.tasks if task.status == "PENDING")
+
+    task.pickup_cell = {"col": 18, "row": 14}
+    task.deposit_cell = {"col": 4, "row": 8}
+    task.assigned_robot_id = robot.id
+    task.status = "ASSIGNED"
+    robot.task_id = task.id
+    robot.state = "TO_PICKUP"
+    robot.path = [dict(robot.cell)]
+    robot.planned_path = list(robot.path)
+
+    simulation._robot_tick(robot)
+
+    assert robot.state == "TO_PICKUP"
+    assert robot.action_timer == 0
+    assert task.package_id in simulation.inbound_queue
+    assert robot.carrying_package_id == ""
+
+
+def test_dock_queue_positions_map_to_visible_rows() -> None:
+    simulation.reset()
+    package_id = simulation.inbound_queue[0]
+    assert simulation._dock_cell_for_inbound_package(package_id) == {"col": 18, "row": 14}
+
+    simulation._create_outbound_order()
+    simulation._create_outbound_order()
+    first_order = simulation.outbound_queue[0]
+    second_order = simulation.outbound_queue[1]
+    assert simulation._dock_cell_for_outbound_order(first_order.id) == {"col": 18, "row": 0}
+    assert simulation._dock_cell_for_outbound_order(second_order.id) == {"col": 18, "row": 1}
+
+
+def test_dock_interiors_are_not_navigable() -> None:
+    grid = build_navigability_grid()
+    assert grid[14][19] is False
+    assert grid[16][20] is False
+    assert grid[0][19] is False
+    assert grid[4][21] is False
+    assert grid[14][18] is True
+    assert grid[0][18] is True

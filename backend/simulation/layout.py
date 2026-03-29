@@ -26,13 +26,18 @@ BUFFER_LAYOUT = [
     ("BUF2", "BUF-2", 14, 14),
 ]
 
+
+def _dock_access_cells(row_start: int) -> list[dict]:
+    return [{"col": 18, "row": row_start + index} for index in range(5)]
+
 OUTBOUND_ZONE = {
     "label": "OUTBOUND",
     "colStart": 19,
     "rowStart": 0,
     "width": 3,
     "height": 5,
-    "accessCell": {"col": 20, "row": 1},
+    "accessCell": {"col": 18, "row": 2},
+    "accessCells": _dock_access_cells(0),
 }
 
 INBOUND_ZONE = {
@@ -41,7 +46,8 @@ INBOUND_ZONE = {
     "rowStart": 14,
     "width": 3,
     "height": 5,
-    "accessCell": {"col": 20, "row": 16},
+    "accessCell": {"col": 18, "row": 16},
+    "accessCells": _dock_access_cells(14),
 }
 
 PARKING_SPOTS = [{"col": 21, "row": row} for row in range(7, 12)]
@@ -113,6 +119,11 @@ def build_navigability_grid() -> list[list[bool]]:
     for rack in [*build_primary_racks(), *build_buffer_racks()]:
         for row in range(rack["rowStart"], rack["rowEnd"] + 1):
             for col in range(rack["colStart"], rack["colEnd"] + 1):
+                grid[row][col] = False
+
+    for zone in (OUTBOUND_ZONE, INBOUND_ZONE):
+        for row in range(zone["rowStart"], zone["rowStart"] + zone["height"]):
+            for col in range(zone["colStart"], zone["colStart"] + zone["width"]):
                 grid[row][col] = False
 
     return grid

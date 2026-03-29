@@ -27,8 +27,24 @@ function createStaticWarehouse() {
     canvasWidth: 528,
     canvasHeight: 456,
     dockZones: {
-      outbound: { label: 'OUTBOUND', colStart: 19, rowStart: 0, width: 3, height: 5, accessCell: { col: 20, row: 1 } },
-      inbound: { label: 'INBOUND', colStart: 19, rowStart: 14, width: 3, height: 5, accessCell: { col: 20, row: 16 } },
+      outbound: {
+        label: 'OUTBOUND',
+        colStart: 19,
+        rowStart: 0,
+        width: 3,
+        height: 5,
+        accessCell: { col: 18, row: 2 },
+        accessCells: Array.from({ length: 5 }, (_, index) => ({ col: 18, row: index })),
+      },
+      inbound: {
+        label: 'INBOUND',
+        colStart: 19,
+        rowStart: 14,
+        width: 3,
+        height: 5,
+        accessCell: { col: 18, row: 16 },
+        accessCells: Array.from({ length: 5 }, (_, index) => ({ col: 18, row: 14 + index })),
+      },
     },
     parkingSpots: [
       { col: 21, row: 7 },
@@ -72,7 +88,6 @@ function mergeRackState(staticRacks, dynamicRacks) {
     if (!dynamicRack) {
       return rack;
     }
-
     const dynamicSlots = new Map(dynamicRack.slots.map((slot) => [slot.index, slot]));
     return {
       ...rack,
@@ -133,11 +148,7 @@ function createPlaceholderSnapshot() {
       racksAtThreshold: 0,
       stockSummary: { primary: 0, buffer: 0 },
       avgRobotUtilization: 0,
-      slotting: {
-        weightedAssignedDistance: 0,
-        randomBaselineDistance: 0,
-        gainPercent: 0,
-      },
+      slotting: { weightedAssignedDistance: 0, randomBaselineDistance: 0, gainPercent: 0 },
     },
     eventLog: [],
   };
@@ -151,35 +162,46 @@ async function fetchJson(baseUrl, path) {
   return response.json();
 }
 
-function lerp(start, end, amount) {
-  return start + (end - start) * amount;
+/**
+ * Build a robot-id → pixelPos map from a snapshot for interpolation purposes.
+ */
+function extractPositions(snapshot) {
+  const positions = new Map();
+  for (const robot of snapshot.robots) {
+    positions.set(robot.id, robot.pixelPos);
+  }
+  return positions;
 }
 
-function smoothFrameSnapshot(renderSnapshot, targetSnapshot, amount) {
-  if (!renderSnapshot || renderSnapshot.currentTick === 0 || renderSnapshot.robots.length !== targetSnapshot.robots.length) {
-    return targetSnapshot;
+/**
+ * Produce an interpolated snapshot between `from` and `to` snapshots.
+ *
+ * Uses proper delta-time linear interpolation: alpha=0 → `from` positions,
+ * alpha=1 → `to` positions. This is correct and lag-free regardless of frame
+ * rate, unlike the previous exponential-decay approach which fell 30% behind
+ * at 60 fps.
+ */
+function interpolateSnapshot(fromSnapshot, toSnapshot, alpha) {
+  if (!fromSnapshot || fromSnapshot.currentTick === 0 || fromSnapshot.robots.length !== toSnapshot.robots.length) {
+    return toSnapshot;
   }
 
-  const renderedRobots = new Map(renderSnapshot.robots.map((robot) => [robot.id, robot]));
-  const robots = targetSnapshot.robots.map((robot) => {
-    const renderedRobot = renderedRobots.get(robot.id);
-    if (!renderedRobot) {
-      return robot;
-    }
+  const clampedAlpha = Math.min(1.0, Math.max(0.0, alpha));
+  const fromPositions = extractPositions(fromSnapshot);
 
+  const robots = toSnapshot.robots.map((robot) => {
+    const fromPos = fromPositions.get(robot.id);
+    if (!fromPos) return robot;
     return {
       ...robot,
       pixelPos: {
-        x: Number(lerp(renderedRobot.pixelPos.x, robot.pixelPos.x, amount).toFixed(2)),
-        y: Number(lerp(renderedRobot.pixelPos.y, robot.pixelPos.y, amount).toFixed(2)),
+        x: Number((fromPos.x + (robot.pixelPos.x - fromPos.x) * clampedAlpha).toFixed(2)),
+        y: Number((fromPos.y + (robot.pixelPos.y - fromPos.y) * clampedAlpha).toFixed(2)),
       },
     };
   });
 
-  return {
-    ...targetSnapshot,
-    robots,
-  };
+  return { ...toSnapshot, robots };
 }
 
 export function createPythonSimulationRuntime() {
@@ -193,8 +215,13 @@ export function createPythonSimulationRuntime() {
   let dashboardInFlight = null;
   let lastFrameFetchTimestamp = 0;
   let lastDashboardFetchTimestamp = 0;
+
+  // Current and previous backend snapshots for linear interpolation
   let frameSnapshot = staticSnapshot;
-  let renderSnapshot = frameSnapshot;
+  let prevFrameSnapshot = staticSnapshot;
+  let snapshotArrivedAt = 0;        // timestamp when frameSnapshot was received
+  let prevSnapshotArrivedAt = 0;    // timestamp when prevFrameSnapshot was received
+
   let dashboardSnapshot = staticSnapshot;
 
   function refreshDashboard(timestamp = 0) {
@@ -224,10 +251,13 @@ export function createPythonSimulationRuntime() {
       lastFrameFetchTimestamp = timestamp;
       frameInFlight = fetchJson(baseUrl, path)
         .then((snapshot) => {
-          frameSnapshot = mergeFrameSnapshot(staticSnapshot, snapshot);
-          if (renderSnapshot.currentTick === 0) {
-            renderSnapshot = frameSnapshot;
-          }
+          const merged = mergeFrameSnapshot(staticSnapshot, snapshot);
+          // Shift current → previous; record when the new snapshot arrived
+          prevFrameSnapshot = frameSnapshot;
+          prevSnapshotArrivedAt = snapshotArrivedAt;
+          frameSnapshot = merged;
+          snapshotArrivedAt = performance.now();
+
           return Promise.resolve(refreshDashboard(timestamp)).then(() => frameSnapshot);
         })
         .catch((error) => {
@@ -266,12 +296,19 @@ export function createPythonSimulationRuntime() {
       }
 
       refreshDashboard(timestamp);
-      const elapsedMs = lastTimestamp === null ? SIMULATION.FRAME_REFRESH_MS : Math.max(0, timestamp - lastTimestamp);
       lastTimestamp = timestamp;
-      const smoothingAmount = Math.max(0.18, Math.min(0.55, elapsedMs / 100));
-      renderSnapshot = smoothFrameSnapshot(renderSnapshot, frameSnapshot, smoothingAmount);
-      return renderSnapshot;
+
+      // Compute how far we are through the current poll interval.
+      // alpha = 0 at the moment the snapshot arrived, 1 at one full interval later.
+      const pollInterval = snapshotArrivedAt > prevSnapshotArrivedAt
+        ? snapshotArrivedAt - prevSnapshotArrivedAt
+        : SIMULATION.FRAME_REFRESH_MS;
+      const elapsed = performance.now() - snapshotArrivedAt;
+      const alpha = Math.min(1.0, elapsed / pollInterval);
+
+      return interpolateSnapshot(prevFrameSnapshot, frameSnapshot, alpha);
     },
+
     reset() {
       requestFrame('/reset', 0, { resetClock: true, updatePaused: false });
     },
@@ -279,7 +316,7 @@ export function createPythonSimulationRuntime() {
       return dashboardSnapshot;
     },
     getFrameState() {
-      return renderSnapshot;
+      return frameSnapshot;
     },
     getDashboardState() {
       return dashboardSnapshot;
