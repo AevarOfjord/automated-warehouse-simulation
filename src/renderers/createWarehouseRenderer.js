@@ -59,7 +59,7 @@ function drawTruckDock(ctx, dock, mode = 'idle') {
     : mode === 'pickup'
       ? COLORS.truckLanePickup
       : COLORS.truckLaneDelivery;
-  const modeLabel = mode === 'delivery' ? 'DELIVER' : mode === 'pickup' ? 'PICKUP' : 'IDLE';
+  const modeLabel = mode === 'delivery' ? 'Delivery' : mode === 'pickup' ? 'Pickup' : 'Idle';
 
   ctx.fillStyle = COLORS.truckDock;
   ctx.fillRect(dock.colStart * GRID.CELL_SIZE, dock.rowStart * GRID.CELL_SIZE, GRID.CELL_SIZE * dock.width, GRID.CELL_SIZE * dock.height);
@@ -87,11 +87,14 @@ function drawTruckDock(ctx, dock, mode = 'idle') {
   ctx.fillText(
     dock.label,
     (dock.colStart + dock.width / 2) * GRID.CELL_SIZE,
-    (dock.rowStart + dock.height / 2) * GRID.CELL_SIZE,
+    (dock.rowStart + dock.height / 2) * GRID.CELL_SIZE - 9,
   );
-  ctx.font = '700 9px "Avenir Next", "Trebuchet MS", sans-serif';
-  ctx.fillText(modeLabel, (dock.colStart + dock.width / 2) * GRID.CELL_SIZE, 12.7 * GRID.CELL_SIZE);
-  ctx.fillText('ROBOT', (dock.colStart + dock.width / 2) * GRID.CELL_SIZE, 13.55 * GRID.CELL_SIZE);
+  ctx.font = '600 9px "Avenir Next", "Trebuchet MS", sans-serif';
+  ctx.fillText(
+    modeLabel,
+    (dock.colStart + dock.width / 2) * GRID.CELL_SIZE,
+    (dock.rowStart + dock.height / 2) * GRID.CELL_SIZE + 8,
+  );
 }
 
 function drawRack(ctx, rack) {
