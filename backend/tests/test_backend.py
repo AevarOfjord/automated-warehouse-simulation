@@ -24,8 +24,9 @@ def test_frame_endpoint_advances_simulation() -> None:
     assert response.status_code == 200
     payload = response.json()
     assert payload["currentTick"] == 10
-    assert payload["warehouse"]["dockZones"]["inbound"]["label"] == "INBOUND"
     assert len(payload["robots"]) == 5
+    assert isinstance(payload["primaryRacks"], list)
+    assert payload["primaryRacks"][0]["id"] == "A"
 
 
 def test_dashboard_endpoint_contains_metrics_and_events() -> None:

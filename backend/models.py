@@ -34,6 +34,12 @@ class RackModel(BaseModel):
     slots: list[SlotModel]
 
 
+class CompactRackModel(BaseModel):
+    id: str
+    stockLevel: int = 0
+    slots: list[SlotModel]
+
+
 class DockZoneModel(BaseModel):
     label: str
     colStart: int
@@ -147,12 +153,11 @@ class EventModel(BaseModel):
 class FrameResponse(BaseModel):
     currentTick: int
     simulationSeconds: float
-    warehouse: WarehouseModel
     robots: list[RobotModel]
     inboundQueue: list[QueuePackageModel]
     outboundQueue: list[QueueOrderModel]
-    primaryRacks: list[RackModel]
-    bufferRacks: list[RackModel]
+    primaryRacks: list[CompactRackModel]
+    bufferRacks: list[CompactRackModel]
 
 
 class DashboardResponse(BaseModel):

@@ -2,9 +2,25 @@ import { SIMULATION } from '../constants.js';
 
 const DEFAULT_BASE_URL = 'http://127.0.0.1:8000';
 const TICK_RATE = 10;
+const PRIMARY_LAYOUT = [
+  ['A', 'A', 2, 0],
+  ['B', 'B', 6, 0],
+  ['C', 'C', 10, 0],
+  ['D', 'D', 14, 0],
+  ['E', 'E', 2, 7],
+  ['F', 'F', 6, 7],
+  ['G', 'G', 10, 7],
+  ['H', 'H', 14, 7],
+  ['I', 'I', 2, 14],
+  ['J', 'J', 6, 14],
+];
+const BUFFER_LAYOUT = [
+  ['BUF1', 'BUF-1', 10, 14],
+  ['BUF2', 'BUF-2', 14, 14],
+];
 
-function createPlaceholderSnapshot() {
-  const warehouse = {
+function createStaticWarehouse() {
+  return {
     width: 22,
     height: 19,
     cellSize: 24,
@@ -22,6 +38,69 @@ function createPlaceholderSnapshot() {
       { col: 21, row: 11 },
     ],
   };
+}
+
+function createRackTemplate(id, label, itemType, colStart, rowStart) {
+  return {
+    id,
+    label,
+    itemType,
+    colStart,
+    rowStart,
+    colEnd: colStart + 1,
+    rowEnd: rowStart + 4,
+    stockLevel: 0,
+    slots: Array.from({ length: 5 }, (_, index) => ({
+      index,
+      itemType,
+      packageId: null,
+    })),
+  };
+}
+
+function createStaticRacks() {
+  return {
+    primaryRacks: PRIMARY_LAYOUT.map(([id, itemType, colStart, rowStart]) => createRackTemplate(id, id, itemType, colStart, rowStart)),
+    bufferRacks: BUFFER_LAYOUT.map(([id, label, colStart, rowStart]) => createRackTemplate(id, label, '', colStart, rowStart)),
+  };
+}
+
+function mergeRackState(staticRacks, dynamicRacks) {
+  const dynamicById = new Map(dynamicRacks.map((rack) => [rack.id, rack]));
+  return staticRacks.map((rack) => {
+    const dynamicRack = dynamicById.get(rack.id);
+    if (!dynamicRack) {
+      return rack;
+    }
+
+    const dynamicSlots = new Map(dynamicRack.slots.map((slot) => [slot.index, slot]));
+    return {
+      ...rack,
+      stockLevel: dynamicRack.stockLevel,
+      slots: rack.slots.map((slot) => ({
+        ...slot,
+        ...(dynamicSlots.get(slot.index) ?? {}),
+      })),
+    };
+  });
+}
+
+function mergeFrameSnapshot(staticSnapshot, dynamicSnapshot) {
+  return {
+    ...staticSnapshot,
+    currentTick: dynamicSnapshot.currentTick,
+    simulationSeconds: dynamicSnapshot.simulationSeconds,
+    robots: dynamicSnapshot.robots,
+    inboundQueue: dynamicSnapshot.inboundQueue,
+    outboundQueue: dynamicSnapshot.outboundQueue,
+    primaryRacks: mergeRackState(staticSnapshot.primaryRacks, dynamicSnapshot.primaryRacks),
+    bufferRacks: mergeRackState(staticSnapshot.bufferRacks, dynamicSnapshot.bufferRacks),
+  };
+}
+
+function createPlaceholderSnapshot() {
+  const warehouse = createStaticWarehouse();
+  const { primaryRacks, bufferRacks } = createStaticRacks();
 
   return {
     currentTick: 0,
@@ -32,8 +111,8 @@ function createPlaceholderSnapshot() {
     outboundQueue: [],
     waitingInbound: [],
     waitingOutbound: [],
-    primaryRacks: [],
-    bufferRacks: [],
+    primaryRacks,
+    bufferRacks,
     popularity: {},
     metrics: {
       inboundReceived: 0,
@@ -105,6 +184,7 @@ function smoothFrameSnapshot(renderSnapshot, targetSnapshot, amount) {
 
 export function createPythonSimulationRuntime() {
   const baseUrl = ((import.meta.env?.VITE_SIM_API_URL) ?? DEFAULT_BASE_URL).replace(/\/$/, '');
+  const staticSnapshot = createPlaceholderSnapshot();
   let paused = false;
   let speedMultiplier = 1;
   let lastTimestamp = null;
@@ -113,16 +193,19 @@ export function createPythonSimulationRuntime() {
   let dashboardInFlight = null;
   let lastFrameFetchTimestamp = 0;
   let lastDashboardFetchTimestamp = 0;
-  let frameSnapshot = createPlaceholderSnapshot();
+  let frameSnapshot = staticSnapshot;
   let renderSnapshot = frameSnapshot;
-  let dashboardSnapshot = frameSnapshot;
+  let dashboardSnapshot = staticSnapshot;
 
   function refreshDashboard(timestamp = 0) {
     if (!dashboardInFlight && timestamp - lastDashboardFetchTimestamp >= SIMULATION.DASHBOARD_REFRESH_MS) {
       lastDashboardFetchTimestamp = timestamp;
       dashboardInFlight = fetchJson(baseUrl, '/dashboard')
         .then((snapshot) => {
-          dashboardSnapshot = snapshot;
+          dashboardSnapshot = {
+            ...snapshot,
+            warehouse: snapshot.warehouse ?? staticSnapshot.warehouse,
+          };
           return snapshot;
         })
         .catch((error) => {
@@ -141,9 +224,9 @@ export function createPythonSimulationRuntime() {
       lastFrameFetchTimestamp = timestamp;
       frameInFlight = fetchJson(baseUrl, path)
         .then((snapshot) => {
-          frameSnapshot = snapshot;
+          frameSnapshot = mergeFrameSnapshot(staticSnapshot, snapshot);
           if (renderSnapshot.currentTick === 0) {
-            renderSnapshot = snapshot;
+            renderSnapshot = frameSnapshot;
           }
           return Promise.resolve(refreshDashboard(timestamp)).then(() => frameSnapshot);
         })

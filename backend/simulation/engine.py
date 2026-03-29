@@ -167,12 +167,11 @@ class WarehouseSimulation:
         return {
             "currentTick": self.current_tick,
             "simulationSeconds": round(self.current_tick / TICK_RATE, 1),
-            "warehouse": deepcopy(self.warehouse),
             "robots": [self._robot_snapshot(robot) for robot in self.robots],
             "inboundQueue": [self._package_queue_item(package_id) for package_id in self.inbound_queue],
             "outboundQueue": [self._order_queue_item(order) for order in self.outbound_queue],
-            "primaryRacks": [self._rack_snapshot(rack) for rack in self.primary_racks],
-            "bufferRacks": [self._rack_snapshot(rack) for rack in self.buffer_racks],
+            "primaryRacks": [self._compact_rack_snapshot(rack) for rack in self.primary_racks],
+            "bufferRacks": [self._compact_rack_snapshot(rack) for rack in self.buffer_racks],
         }
 
     def dashboard_snapshot(self) -> dict[str, Any]:
@@ -408,18 +407,22 @@ class WarehouseSimulation:
     def _replan_all_robots(self) -> None:
         active = []
         goals: dict[int, dict] = {}
+        fixed_paths: dict[int, list[dict]] = {}
         for robot in self.robots:
             goal = self._goal_for_robot(robot)
             if goal is None:
                 continue
-            active.append({"id": robot.id, "cell": deepcopy(robot.cell), "taskType": self._robot_task_type(robot)})
             goals[robot.id] = deepcopy(goal)
+            if len(robot.path) > 1 and robot.path[-1] == goal:
+                fixed_paths[robot.id] = deepcopy(robot.path)
+                continue
+            active.append({"id": robot.id, "cell": deepcopy(robot.cell), "taskType": self._robot_task_type(robot)})
 
-        if not active:
+        if not active and not fixed_paths:
             self.needs_replan = False
             return
 
-        planned, conflicts_resolved, total_nodes = prioritized_plan(active, goals, self.navigability)
+        planned, conflicts_resolved, total_nodes = prioritized_plan(active, goals, self.navigability, fixed_paths)
         self.metrics["cbsConflictsResolved"] += conflicts_resolved
         self.metrics["totalReplans"] += 1
         self.metrics["avgNodesExpanded"] = (
@@ -741,6 +744,20 @@ class WarehouseSimulation:
             "colEnd": rack["colEnd"],
             "rowEnd": rack["rowEnd"],
             "popularityRank": rack["popularityRank"],
+            "stockLevel": rack["stockLevel"],
+            "slots": [
+                {
+                    "index": slot["index"],
+                    "itemType": slot["itemType"],
+                    "packageId": slot["packageId"],
+                }
+                for slot in rack["slots"]
+            ],
+        }
+
+    def _compact_rack_snapshot(self, rack: dict) -> dict:
+        return {
+            "id": rack["id"],
             "stockLevel": rack["stockLevel"],
             "slots": [
                 {

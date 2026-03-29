@@ -122,12 +122,37 @@ def edge_crosses(a1: dict, a2: dict, b1: dict, b2: dict) -> bool:
     return a1 == b2 and a2 == b1
 
 
-def prioritized_plan(active: list[dict], goals: dict[int, dict], navigability: list[list[bool]]) -> tuple[dict[int, list[dict]], int, int]:
+def _reserve_path(
+    reservations: dict[tuple[int, int, int], int],
+    edge_reservations: dict[tuple[int, int, int, int, int], int],
+    robot_id: int,
+    path: list[dict],
+) -> None:
+    for index, cell in enumerate(path):
+        reservations[(cell["col"], cell["row"], index)] = robot_id
+        if index:
+            previous = path[index - 1]
+            edge_reservations[(previous["col"], previous["row"], cell["col"], cell["row"], index)] = robot_id
+
+    final = path[-1]
+    for hold_time in range(len(path), len(path) + 8):
+        reservations[(final["col"], final["row"], hold_time)] = robot_id
+
+
+def prioritized_plan(
+    active: list[dict],
+    goals: dict[int, dict],
+    navigability: list[list[bool]],
+    fixed_paths: Optional[dict[int, list[dict]]] = None,
+) -> tuple[dict[int, list[dict]], int, int]:
     reservations: dict[tuple[int, int, int], int] = {}
     edge_reservations: dict[tuple[int, int, int, int, int], int] = {}
-    planned: dict[int, list[dict]] = {}
+    planned: dict[int, list[dict]] = dict(fixed_paths or {})
     conflicts_resolved = 0
-    total_nodes = 0
+    total_nodes = sum(len(path) for path in planned.values())
+
+    for robot_id, path in planned.items():
+      _reserve_path(reservations, edge_reservations, robot_id, path)
 
     ordered = sorted(
         active,
@@ -161,15 +186,6 @@ def prioritized_plan(active: list[dict], goals: dict[int, dict], navigability: l
             conflicts_resolved += 1
         planned[robot["id"]] = path
         total_nodes += len(path)
-
-        for index, cell in enumerate(path):
-            reservations[(cell["col"], cell["row"], index)] = robot["id"]
-            if index:
-                previous = path[index - 1]
-                edge_reservations[(previous["col"], previous["row"], cell["col"], cell["row"], index)] = robot["id"]
-
-        final = path[-1]
-        for hold_time in range(len(path), len(path) + 8):
-            reservations[(final["col"], final["row"], hold_time)] = robot["id"]
+        _reserve_path(reservations, edge_reservations, robot["id"], path)
 
     return planned, conflicts_resolved, total_nodes
