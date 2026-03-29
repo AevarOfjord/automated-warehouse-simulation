@@ -1,8 +1,13 @@
+import json
+from pathlib import Path
+import subprocess
+import sys
 import time
 
 from fastapi.testclient import TestClient
 
 from backend.app import app, simulation
+from backend.benchmarking import benchmark_simulation
 from backend.simulation.layout import build_navigability_grid
 from backend.simulation.engine import TICKS_PER_CELL
 from backend.simulation.pathfinding import Constraint, a_star, prioritized_plan
@@ -75,6 +80,36 @@ def test_lifespan_runner_advances_ticks_when_client_context_is_open() -> None:
         end = local_client.get("/health").json()["currentTick"]
 
     assert end > start
+
+
+def test_backend_benchmark_report_is_structurally_deterministic() -> None:
+    first = benchmark_simulation(seed=7, warmup_ticks=5, measured_steps=12, ticks_per_step=2)
+    second = benchmark_simulation(seed=7, warmup_ticks=5, measured_steps=12, ticks_per_step=2)
+
+    assert first["simulation"]["finalTick"] == second["simulation"]["finalTick"] == 29
+    assert first["simulation"]["measuredTicks"] == second["simulation"]["measuredTicks"] == 24
+    assert first["planning"]["calls"] == second["planning"]["calls"]
+    assert first["frame"]["averageBytes"] == second["frame"]["averageBytes"]
+    assert first["dashboard"]["averageBytes"] == second["dashboard"]["averageBytes"]
+    assert first["frame"]["averageSnapshotMs"] >= 0
+    assert first["dashboard"]["averageSnapshotMs"] >= 0
+
+
+def test_backend_benchmark_script_emits_parseable_json() -> None:
+    repo_root = Path(__file__).resolve().parents[2]
+    result = subprocess.run(
+        [sys.executable, "scripts/benchmark_backend.py", "--steps", "8", "--warmup", "3", "--ticks-per-step", "2"],
+        cwd=repo_root,
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    payload = json.loads(result.stdout)
+
+    assert payload["simulation"]["measuredTicks"] == 16
+    assert payload["frame"]["averageBytes"] > 0
+    assert payload["dashboard"]["averageBytes"] > 0
+    assert payload["planning"]["calls"] >= 0
 
 
 def test_pathfinding_prefers_fewer_turns_when_distance_is_similar() -> None:

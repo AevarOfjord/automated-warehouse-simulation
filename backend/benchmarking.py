@@ -1,0 +1,98 @@
+from __future__ import annotations
+
+import json
+import time
+from statistics import mean
+from types import MethodType
+from typing import Any
+
+from .simulation.engine import WarehouseSimulation
+
+
+def _json_size(payload: dict[str, Any]) -> int:
+    return len(json.dumps(payload, sort_keys=True, separators=(",", ":")))
+
+
+def benchmark_simulation(
+    *,
+    seed: int = 1337,
+    warmup_ticks: int = 50,
+    measured_steps: int = 200,
+    ticks_per_step: int = 1,
+) -> dict[str, Any]:
+    simulation = WarehouseSimulation()
+    simulation.reset(seed=seed)
+
+    if warmup_ticks > 0:
+        simulation.step(warmup_ticks)
+
+    planning_durations_ms: list[float] = []
+    original_replan = simulation._replan_all_robots
+
+    def instrumented_replan(self: WarehouseSimulation) -> None:
+        started_ns = time.perf_counter_ns()
+        try:
+            original_replan()
+        finally:
+            planning_durations_ms.append((time.perf_counter_ns() - started_ns) / 1_000_000)
+
+    simulation._replan_all_robots = MethodType(instrumented_replan, simulation)
+
+    step_durations_ms: list[float] = []
+    frame_snapshot_durations_ms: list[float] = []
+    dashboard_snapshot_durations_ms: list[float] = []
+    frame_sizes: list[int] = []
+    dashboard_sizes: list[int] = []
+
+    benchmark_started_ns = time.perf_counter_ns()
+    for _ in range(measured_steps):
+        step_started_ns = time.perf_counter_ns()
+        simulation.step(ticks_per_step)
+        step_durations_ms.append((time.perf_counter_ns() - step_started_ns) / 1_000_000)
+
+        frame_started_ns = time.perf_counter_ns()
+        frame_snapshot = simulation.frame_snapshot()
+        frame_snapshot_durations_ms.append((time.perf_counter_ns() - frame_started_ns) / 1_000_000)
+        frame_sizes.append(_json_size(frame_snapshot))
+
+        dashboard_started_ns = time.perf_counter_ns()
+        dashboard_snapshot = simulation.dashboard_snapshot()
+        dashboard_snapshot_durations_ms.append((time.perf_counter_ns() - dashboard_started_ns) / 1_000_000)
+        dashboard_sizes.append(_json_size(dashboard_snapshot))
+
+    benchmark_elapsed_ms = (time.perf_counter_ns() - benchmark_started_ns) / 1_000_000
+    measured_ticks = measured_steps * ticks_per_step
+
+    return {
+        "seed": seed,
+        "warmupTicks": warmup_ticks,
+        "measuredSteps": measured_steps,
+        "ticksPerStep": ticks_per_step,
+        "simulation": {
+            "finalTick": simulation.current_tick,
+            "measuredTicks": measured_ticks,
+            "averageStepMs": mean(step_durations_ms) if step_durations_ms else 0.0,
+            "ticksPerSecond": measured_ticks / (benchmark_elapsed_ms / 1000) if benchmark_elapsed_ms > 0 else 0.0,
+            "benchmarkElapsedMs": benchmark_elapsed_ms,
+        },
+        "planning": {
+            "calls": len(planning_durations_ms),
+            "averageMs": mean(planning_durations_ms) if planning_durations_ms else 0.0,
+            "maxMs": max(planning_durations_ms, default=0.0),
+            "totalMs": sum(planning_durations_ms),
+        },
+        "frame": {
+            "averageBytes": mean(frame_sizes) if frame_sizes else 0.0,
+            "minBytes": min(frame_sizes, default=0),
+            "maxBytes": max(frame_sizes, default=0),
+            "averageSnapshotMs": mean(frame_snapshot_durations_ms) if frame_snapshot_durations_ms else 0.0,
+            "maxSnapshotMs": max(frame_snapshot_durations_ms, default=0.0),
+        },
+        "dashboard": {
+            "averageBytes": mean(dashboard_sizes) if dashboard_sizes else 0.0,
+            "minBytes": min(dashboard_sizes, default=0),
+            "maxBytes": max(dashboard_sizes, default=0),
+            "averageSnapshotMs": mean(dashboard_snapshot_durations_ms) if dashboard_snapshot_durations_ms else 0.0,
+            "maxSnapshotMs": max(dashboard_snapshot_durations_ms, default=0.0),
+        },
+    }

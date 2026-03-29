@@ -8,7 +8,7 @@ PORT ?= 5173
 BACKEND_HOST ?= 127.0.0.1
 BACKEND_PORT ?= 8000
 
-.PHONY: help install venv run run-app front back test build clean
+.PHONY: help install venv run run-app front back test build clean bench bench-backend bench-renderer
 
 help:
 	@echo "Available targets:"
@@ -18,8 +18,11 @@ help:
 	@echo "  make run-app  - start only the Vite frontend (expects the Python backend to already be running)"
 	@echo "  make front    - alias for make run-app"
 	@echo "  make back     - run the FastAPI backend on http://$(BACKEND_HOST):$(BACKEND_PORT)"
-	@echo "  make test     - run backend and adapter verification"
+	@echo "  make test     - run backend, unit, and adapter verification"
 	@echo "  make build    - build the production bundle"
+	@echo "  make bench    - run backend and renderer benchmark reports"
+	@echo "  make bench-backend  - run the Python simulation benchmark"
+	@echo "  make bench-renderer - run the synthetic renderer benchmark"
 	@echo "  make clean    - remove generated build artifacts only"
 
 $(VENV_DIR)/bin/python:
@@ -59,6 +62,14 @@ test: install
 
 build: install
 	@$(NPM) run build
+
+bench-backend: install
+	@$(NPM) run bench:backend
+
+bench-renderer: install
+	@$(NPM) run bench:renderer
+
+bench: bench-backend bench-renderer
 
 back:
 	@test -x "$(VENV_DIR)/bin/python" || { echo "Error: $(VENV_DIR) is missing. Run 'make install' first."; exit 1; }

@@ -16,6 +16,15 @@ function runPytest() {
   assert.equal(result.status, 0, `pytest failed:\n${result.stdout}\n${result.stderr}`);
 }
 
+function runVitest() {
+  const result = spawnSync('node', ['--test', '--test-concurrency=1', 'src/app/createDashboardShellStore.test.js', 'src/simulation/createSimulationStore.test.js', 'src/renderers/createWarehouseRenderer.test.js'], {
+    cwd: repoRoot,
+    encoding: 'utf8',
+  });
+
+  assert.equal(result.status, 0, `frontend unit tests failed:\n${result.stdout}\n${result.stderr}`);
+}
+
 function flushPromises() {
   return new Promise((resolve) => setTimeout(resolve, 0));
 }
@@ -205,7 +214,8 @@ function runImportCleanupVerification() {
 }
 
 runPytest();
+runVitest();
 await runRuntimeAdapterVerification();
 runImportCleanupVerification();
 
-console.log('Python backend verification passed.');
+console.log('Backend, frontend unit, and runtime verification passed.');

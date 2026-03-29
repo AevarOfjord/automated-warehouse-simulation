@@ -234,6 +234,7 @@ export function createSimulationStore() {
   let dashboardInFlight = null;
   let healthInFlight = null;
   let pollingToken = 0;
+  let controlVersion = 0;
 
   const frameListeners = createSubscriptionSet();
   const dashboardListeners = createSubscriptionSet();
@@ -377,9 +378,10 @@ export function createSimulationStore() {
     if (healthInFlight) {
       return healthInFlight;
     }
+    const controlVersionAtRequest = controlVersion;
     healthInFlight = fetchJson(baseUrl, '/health')
       .then((snapshot) => {
-        if (token !== pollingToken) {
+        if (token !== pollingToken || controlVersionAtRequest < controlVersion) {
           return health;
         }
         applyHealthSnapshot(snapshot);
@@ -410,6 +412,7 @@ export function createSimulationStore() {
   }
 
   async function sendControl(path, { paused, speed, refreshDashboardAfter = false } = {}) {
+    controlVersion += 1;
     if (typeof paused === 'boolean') {
       setStatus({ paused });
     }

@@ -8,14 +8,16 @@
     "build": "node scripts/build.mjs",
     "preview": "vite preview",
     "test": "node scripts/verify.mjs",
-    "test:watch": "node scripts/verify.mjs"
+    "test:watch": "node scripts/verify.mjs",
+    "test:unit": "node --test --test-concurrency=1 src/app/createDashboardShellStore.test.js src/simulation/createSimulationStore.test.js src/renderers/createWarehouseRenderer.test.js",
+    "bench:backend": ".venv/bin/python scripts/benchmark_backend.py",
+    "bench:renderer": "node scripts/benchmark_renderer.mjs"
   },
   "dependencies": {
     "react": "^18.3.1",
     "react-dom": "^18.3.1"
   },
   "devDependencies": {
-    "vite": "^5.4.12",
-    "vitest": "^2.1.8"
+    "vite": "^5.4.12"
   }
 }

@@ -1,6 +1,8 @@
 import { GRID, SIMULATION } from '../constants.js';
 import { COLORS, ITEM_COLORS, darken, withAlpha } from '../utils/colors.js';
 
+const FRAME_BUDGET_MS = 1000 / 60;
+
 function drawGrid(ctx) {
   ctx.strokeStyle = withAlpha('#000000', 0.05);
   ctx.lineWidth = 1;
@@ -116,19 +118,6 @@ function drawParkingSpots(ctx, parkingSpots) {
   });
 
   ctx.restore();
-}
-
-function drawStaticLayer(ctx, state) {
-  const { CANVAS_WIDTH: width, CANVAS_HEIGHT: height } = GRID;
-  ctx.clearRect(0, 0, width, height);
-  ctx.fillStyle = COLORS.floor;
-  ctx.fillRect(0, 0, width, height);
-  drawAisleBands(ctx);
-  drawGrid(ctx);
-  drawDock(ctx, state.warehouse.dockZones.outbound, COLORS.outbound);
-  drawDock(ctx, state.warehouse.dockZones.inbound, COLORS.inbound);
-  drawParkingSpots(ctx, state.warehouse.parkingSpots);
-  [...state.primaryRacks, ...state.bufferRacks].forEach((rack) => drawRack(ctx, rack));
 }
 
 function drawDockQueue(ctx, items, zone) {
@@ -281,33 +270,10 @@ function drawRobots(ctx, robots) {
   }
 }
 
-function drawDynamicLayer(ctx, state) {
-  ctx.clearRect(0, 0, GRID.CANVAS_WIDTH, GRID.CANVAS_HEIGHT);
-  drawDockQueue(ctx, state.inboundQueue, state.warehouse.dockZones.inbound);
-  drawOutboundOrders(ctx, state.outboundQueue, state.warehouse.dockZones.outbound);
-  drawPaths(ctx, state.robots);
-  drawGoalMarkers(ctx, state.robots);
-  drawRobots(ctx, state.robots);
-}
-
 function rackSignature(primaryRacks, bufferRacks) {
   return [...primaryRacks, ...bufferRacks]
-    .map((rack) => rack.stockLevel + ':' + rack.slots.map((slot) => (slot.packageId ? slot.itemType : '_')).join(''))
+    .map((rack) => `${rack.stockLevel}:${rack.slots.map((slot) => (slot.packageId ? slot.itemType : '_')).join('')}`)
     .join('|');
-}
-
-function setupCanvas(canvas, dpr) {
-  const width = GRID.CANVAS_WIDTH;
-  const height = GRID.CANVAS_HEIGHT;
-  if (canvas.width !== width * dpr || canvas.height !== height * dpr) {
-    canvas.width = width * dpr;
-    canvas.height = height * dpr;
-    canvas.style.width = `${width}px`;
-    canvas.style.height = `${height}px`;
-  }
-  const ctx = canvas.getContext('2d');
-  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  return ctx;
 }
 
 function extractPositions(snapshot) {
@@ -318,7 +284,29 @@ function extractPositions(snapshot) {
   return positions;
 }
 
-function interpolateRobots(previousSnapshot, currentSnapshot, alpha) {
+export function drawStaticScene(ctx, state) {
+  const { CANVAS_WIDTH: width, CANVAS_HEIGHT: height } = GRID;
+  ctx.clearRect(0, 0, width, height);
+  ctx.fillStyle = COLORS.floor;
+  ctx.fillRect(0, 0, width, height);
+  drawAisleBands(ctx);
+  drawGrid(ctx);
+  drawDock(ctx, state.warehouse.dockZones.outbound, COLORS.outbound);
+  drawDock(ctx, state.warehouse.dockZones.inbound, COLORS.inbound);
+  drawParkingSpots(ctx, state.warehouse.parkingSpots);
+  [...state.primaryRacks, ...state.bufferRacks].forEach((rack) => drawRack(ctx, rack));
+}
+
+export function drawDynamicScene(ctx, state) {
+  ctx.clearRect(0, 0, GRID.CANVAS_WIDTH, GRID.CANVAS_HEIGHT);
+  drawDockQueue(ctx, state.inboundQueue, state.warehouse.dockZones.inbound);
+  drawOutboundOrders(ctx, state.outboundQueue, state.warehouse.dockZones.outbound);
+  drawPaths(ctx, state.robots);
+  drawGoalMarkers(ctx, state.robots);
+  drawRobots(ctx, state.robots);
+}
+
+export function interpolateRobots(previousSnapshot, currentSnapshot, alpha) {
   if (!previousSnapshot || previousSnapshot.snapshotId === 0 || previousSnapshot.robots.length !== currentSnapshot.robots.length) {
     return currentSnapshot.robots;
   }
@@ -339,7 +327,7 @@ function interpolateRobots(previousSnapshot, currentSnapshot, alpha) {
   });
 }
 
-function buildRenderState(frameState, dashboardState, timestamp) {
+export function selectInterpolatedRenderState(frameState, dashboardState, timestamp) {
   const currentSnapshot = frameState.currentSnapshot;
   const previousSnapshot = frameState.previousSnapshot;
   const currentReceivedAtMs = frameState.currentReceivedAtMs;
@@ -362,13 +350,88 @@ function buildRenderState(frameState, dashboardState, timestamp) {
   };
 }
 
+export function setupCanvas(canvas, dpr) {
+  const width = GRID.CANVAS_WIDTH;
+  const height = GRID.CANVAS_HEIGHT;
+  if (canvas.width !== width * dpr || canvas.height !== height * dpr) {
+    canvas.width = width * dpr;
+    canvas.height = height * dpr;
+    canvas.style.width = `${width}px`;
+    canvas.style.height = `${height}px`;
+  }
+  const ctx = canvas.getContext('2d');
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  return ctx;
+}
+
+export function createRendererStats() {
+  return {
+    framesRendered: 0,
+    staticRedraws: 0,
+    droppedFrames: 0,
+    totalDrawMs: 0,
+    lastDrawMs: 0,
+  };
+}
+
+export function readRendererStats(stats) {
+  return {
+    framesRendered: stats.framesRendered,
+    staticRedraws: stats.staticRedraws,
+    droppedFrames: stats.droppedFrames,
+    droppedFrameRatio: stats.framesRendered ? stats.droppedFrames / stats.framesRendered : 0,
+    averageDrawMs: stats.framesRendered ? stats.totalDrawMs / stats.framesRendered : 0,
+    lastDrawMs: stats.lastDrawMs,
+  };
+}
+
+export function renderRendererFrame({
+  backgroundCanvas,
+  foregroundCanvas,
+  frameState,
+  dashboardState,
+  timestamp,
+  stats,
+  renderStateRef,
+  dpr = Math.max(1, globalThis.window?.devicePixelRatio || 1),
+}) {
+  const bgCtx = setupCanvas(backgroundCanvas, dpr);
+  const fgCtx = setupCanvas(foregroundCanvas, dpr);
+  const renderState = selectInterpolatedRenderState(frameState, dashboardState, timestamp);
+  const nextRackSig = rackSignature(renderState.primaryRacks, renderState.bufferRacks);
+
+  if (nextRackSig !== renderStateRef.lastRackSig || renderStateRef.lastWarehouse !== renderState.warehouse) {
+    renderStateRef.lastRackSig = nextRackSig;
+    renderStateRef.lastWarehouse = renderState.warehouse;
+    drawStaticScene(bgCtx, renderState);
+    stats.staticRedraws += 1;
+  }
+
+  const drawStart = globalThis.performance?.now?.() ?? Date.now();
+  drawDynamicScene(fgCtx, renderState);
+  const drawEnd = globalThis.performance?.now?.() ?? Date.now();
+  const drawMs = Math.max(0, drawEnd - drawStart);
+
+  stats.framesRendered += 1;
+  stats.totalDrawMs += drawMs;
+  stats.lastDrawMs = drawMs;
+  if (drawMs > FRAME_BUDGET_MS) {
+    stats.droppedFrames += 1;
+  }
+
+  return renderState;
+}
+
 export function createWarehouseRenderer({ backgroundCanvas, foregroundCanvas, store }) {
   let animationFrameId = 0;
   let disposed = false;
-  let lastRackSig = '';
-  let lastWarehouse = null;
   let frameState = store.getFrame();
   let dashboardState = store.getDashboard();
+  const stats = createRendererStats();
+  const renderStateRef = {
+    lastRackSig: '',
+    lastWarehouse: null,
+  };
 
   const unsubscribeFrame = store.subscribeFrame(() => {
     frameState = store.getFrame();
@@ -382,19 +445,15 @@ export function createWarehouseRenderer({ backgroundCanvas, foregroundCanvas, st
       return;
     }
 
-    const dpr = Math.max(1, window.devicePixelRatio || 1);
-    const bgCtx = setupCanvas(backgroundCanvas, dpr);
-    const fgCtx = setupCanvas(foregroundCanvas, dpr);
-    const renderState = buildRenderState(frameState, dashboardState, timestamp);
-
-    const nextRackSig = rackSignature(renderState.primaryRacks, renderState.bufferRacks);
-    if (nextRackSig !== lastRackSig || lastWarehouse !== renderState.warehouse) {
-      lastRackSig = nextRackSig;
-      lastWarehouse = renderState.warehouse;
-      drawStaticLayer(bgCtx, renderState);
-    }
-
-    drawDynamicLayer(fgCtx, renderState);
+    renderRendererFrame({
+      backgroundCanvas,
+      foregroundCanvas,
+      frameState,
+      dashboardState,
+      timestamp,
+      stats,
+      renderStateRef,
+    });
     animationFrameId = window.requestAnimationFrame(render);
   }
 
@@ -406,6 +465,10 @@ export function createWarehouseRenderer({ backgroundCanvas, foregroundCanvas, st
       window.cancelAnimationFrame(animationFrameId);
       unsubscribeFrame();
       unsubscribeDashboard();
+    },
+
+    readStats() {
+      return readRendererStats(stats);
     },
   };
 }

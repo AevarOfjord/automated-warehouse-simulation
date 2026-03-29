@@ -1,4 +1,5 @@
-import { memo, useEffect, useRef, useSyncExternalStore } from 'react';
+import { memo, useEffect, useMemo, useRef, useSyncExternalStore } from 'react';
+import { createDashboardShellStore } from './app/createDashboardShellStore.js';
 import { createSimulationStore } from './simulation/createSimulationStore.js';
 import { SpeedControl } from './components/SpeedControl';
 import { WarehouseCanvas } from './components/WarehouseCanvas';
@@ -29,8 +30,10 @@ export default function App() {
   }
 
   const store = storeRef.current;
-  const dashboardState = useSyncExternalStore(store.subscribeDashboard, store.getDashboard, store.getDashboard);
-  const statusState = useSyncExternalStore(store.subscribeStatus, store.getStatus, store.getStatus);
+  const shellStore = useMemo(() => createDashboardShellStore(store), [store]);
+  const shellSnapshot = useSyncExternalStore(shellStore.subscribe, shellStore.getSnapshot, shellStore.getSnapshot);
+  const dashboardState = shellSnapshot.dashboard;
+  const statusState = shellSnapshot.status;
 
   useEffect(() => {
     store.start();
