@@ -1,7 +1,6 @@
 import { SIMULATION } from '../constants.js';
 
 const DEFAULT_BASE_URL = 'http://127.0.0.1:8000';
-const TICK_RATE = 10;
 const PRIMARY_LAYOUT = [
   ['A', 'A', 2, 0],
   ['B', 'B', 6, 0],
@@ -209,8 +208,6 @@ export function createPythonSimulationRuntime() {
   const staticSnapshot = createPlaceholderSnapshot();
   let paused = false;
   let speedMultiplier = 1;
-  let lastTimestamp = null;
-  let accumulatedTicks = 0;
   let frameInFlight = null;
   let dashboardInFlight = null;
   let lastFrameFetchTimestamp = 0;
@@ -265,10 +262,6 @@ export function createPythonSimulationRuntime() {
           return frameSnapshot;
         })
         .finally(() => {
-          if (resetClock) {
-            lastTimestamp = null;
-            accumulatedTicks = 0;
-          }
           if (typeof updatePaused === 'boolean') {
             paused = updatePaused;
           }
@@ -280,23 +273,14 @@ export function createPythonSimulationRuntime() {
 
   return {
     tick(timestamp) {
-      if (!paused && lastTimestamp !== null) {
-        const elapsedMs = timestamp - lastTimestamp;
-        accumulatedTicks += (elapsedMs / 1000) * TICK_RATE;
-      }
-
-      const wholeTicks = Math.floor(accumulatedTicks);
       const canPoll = timestamp - lastFrameFetchTimestamp >= SIMULATION.FRAME_REFRESH_MS;
-      if (wholeTicks > 0 && canPoll) {
-        const stepTicks = Math.max(1, Math.min(wholeTicks, SIMULATION.MAX_FRAME_STEPS_PER_POLL));
-        accumulatedTicks -= stepTicks;
-        requestFrame(`/frame?step=${stepTicks}`, timestamp);
-      } else if (frameSnapshot.currentTick === 0 && !frameInFlight && canPoll) {
+      if (frameSnapshot.currentTick === 0 && !frameInFlight && canPoll) {
+        requestFrame('/frame', timestamp);
+      } else if (canPoll) {
         requestFrame('/frame', timestamp);
       }
 
       refreshDashboard(timestamp);
-      lastTimestamp = timestamp;
 
       // Compute how far we are through the current poll interval.
       // alpha = 0 at the moment the snapshot arrived, 1 at one full interval later.
@@ -310,7 +294,7 @@ export function createPythonSimulationRuntime() {
     },
 
     reset() {
-      requestFrame('/reset', 0, { resetClock: true, updatePaused: false });
+      requestFrame('/reset', 0, { updatePaused: false });
     },
     getState() {
       return dashboardSnapshot;
@@ -327,7 +311,7 @@ export function createPythonSimulationRuntime() {
     },
     resume() {
       paused = false;
-      requestFrame('/resume', 0, { resetClock: true, updatePaused: false });
+      requestFrame('/resume', 0, { updatePaused: false });
     },
     togglePause() {
       if (paused) {

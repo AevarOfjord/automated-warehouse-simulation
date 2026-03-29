@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import asyncio
+from contextlib import suppress
 from fastapi import FastAPI, Query
 from fastapi.middleware.cors import CORSMiddleware
 
@@ -23,6 +25,31 @@ app.add_middleware(
     allow_headers=["*"],
 )
 simulation = WarehouseSimulation()
+_runner_task: asyncio.Task | None = None
+
+
+async def _simulation_runner() -> None:
+    base_tick_interval = 1 / 10
+    while True:
+        await asyncio.sleep(base_tick_interval)
+        simulation.step(1)
+
+
+@app.on_event("startup")
+async def startup() -> None:
+    global _runner_task
+    if _runner_task is None or _runner_task.done():
+        _runner_task = asyncio.create_task(_simulation_runner())
+
+
+@app.on_event("shutdown")
+async def shutdown() -> None:
+    global _runner_task
+    if _runner_task is not None:
+        _runner_task.cancel()
+        with suppress(asyncio.CancelledError):
+            await _runner_task
+        _runner_task = None
 
 
 @app.get("/health", response_model=HealthResponse)
@@ -32,8 +59,6 @@ def health() -> dict:
 
 @app.get("/frame", response_model=FrameResponse)
 def frame(step: int = Query(default=0, ge=0, le=100)) -> dict:
-    if step:
-        simulation.step(step)
     return simulation.frame_snapshot()
 
 

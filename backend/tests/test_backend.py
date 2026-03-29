@@ -21,7 +21,8 @@ def test_health_endpoint() -> None:
 
 
 def test_frame_endpoint_advances_simulation() -> None:
-    response = client.get("/frame", params={"step": 10})
+    simulation.step(10)
+    response = client.get("/frame")
     assert response.status_code == 200
     payload = response.json()
     assert payload["currentTick"] == 10
@@ -31,7 +32,7 @@ def test_frame_endpoint_advances_simulation() -> None:
 
 
 def test_dashboard_endpoint_contains_metrics_and_events() -> None:
-    client.get("/frame", params={"step": 40})
+    simulation.step(40)
     response = client.get("/dashboard")
     assert response.status_code == 200
     payload = response.json()
@@ -44,12 +45,13 @@ def test_dashboard_endpoint_contains_metrics_and_events() -> None:
 def test_pause_resume_and_speed_controls() -> None:
     paused = client.get("/pause").json()
     tick_before = paused["currentTick"]
-    client.get("/frame", params={"step": 10})
     assert client.get("/frame").json()["currentTick"] == tick_before
 
     client.get("/speed", params={"value": 2})
-    client.get("/resume")
-    response = client.get("/frame", params={"step": 5})
+    resumed = client.get("/resume").json()
+    assert resumed["currentTick"] == tick_before
+    simulation.step(5)
+    response = client.get("/frame")
     assert response.json()["currentTick"] == tick_before + 10
 
 

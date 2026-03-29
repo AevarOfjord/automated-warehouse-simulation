@@ -95,6 +95,8 @@ async function runRuntimeAdapterVerification() {
   const runtime = createPythonSimulationRuntime();
   runtime.tick(0);
   await flushPromises();
+  runtime.tick(100);
+  await flushPromises();
   runtime.tick(1000);
   runtime.tick(2000);
   await flushPromises();
@@ -107,7 +109,7 @@ async function runRuntimeAdapterVerification() {
   runtime.reset();
   await flushPromises();
 
-  assert(calls.includes('/frame?step=3'), 'runtime should advance the simulation through capped frame steps');
+  assert(calls.filter((entry) => entry === '/frame').length >= 2, 'runtime should poll frame snapshots from the backend clock');
   assert(calls.includes('/dashboard'), 'runtime should fetch dashboard snapshots');
   assert(calls.includes('/pause'), 'runtime should proxy pause');
   assert(calls.includes('/resume'), 'runtime should proxy resume');
