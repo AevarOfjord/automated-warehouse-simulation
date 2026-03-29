@@ -52,15 +52,23 @@ function createCanvas() {
 function createDashboardState() {
   return {
     warehouse: {
-      width: 22,
+      width: 44,
       height: 19,
       cellSize: 24,
-      canvasWidth: 528,
+      canvasWidth: 1056,
       canvasHeight: 456,
-      dockZones: {
-        inbound: { label: 'INBOUND', colStart: 19, rowStart: 14, width: 3, height: 5, accessCell: { col: 18, row: 16 }, accessCells: [{ col: 18, row: 14 }] },
-        outbound: { label: 'OUTBOUND', colStart: 19, rowStart: 0, width: 3, height: 5, accessCell: { col: 18, row: 2 }, accessCells: [{ col: 18, row: 0 }] },
-      },
+      truckDocks: [
+        {
+          id: 'DOCK-1',
+          label: 'D1',
+          colStart: 2,
+          rowStart: 16,
+          width: 4,
+          height: 3,
+          deliveryCells: [{ col: 3, row: 15 }],
+          pickupCells: [{ col: 4, row: 15 }],
+        },
+      ],
       parkingSpots: [],
     },
     primaryRacks: [],

@@ -4,57 +4,52 @@ const DEFAULT_BASE_URL = 'http://127.0.0.1:8000';
 const HEALTH_REFRESH_MS = 2000;
 
 const PRIMARY_LAYOUT = [
-  ['A', 'A', 2, 0],
-  ['B', 'B', 6, 0],
-  ['C', 'C', 10, 0],
-  ['D', 'D', 14, 0],
-  ['E', 'E', 2, 7],
-  ['F', 'F', 6, 7],
-  ['G', 'G', 10, 7],
-  ['H', 'H', 14, 7],
-  ['I', 'I', 2, 14],
-  ['J', 'J', 6, 14],
+  ['A1', 'A-1', 'A', 2, 0],
+  ['B1', 'B-1', 'B', 6, 0],
+  ['C1', 'C-1', 'C', 10, 0],
+  ['D1', 'D-1', 'D', 14, 0],
+  ['E1', 'E-1', 'E', 18, 0],
+  ['F1', 'F-1', 'F', 22, 0],
+  ['G1', 'G-1', 'G', 26, 0],
+  ['H1', 'H-1', 'H', 30, 0],
+  ['I1', 'I-1', 'I', 2, 7],
+  ['J1', 'J-1', 'J', 6, 7],
+  ['A2', 'A-2', 'A', 10, 7],
+  ['B2', 'B-2', 'B', 14, 7],
+  ['D2', 'D-2', 'D', 18, 7],
+  ['E2', 'E-2', 'E', 22, 7],
+  ['F2', 'F-2', 'F', 26, 7],
+  ['G2', 'G-2', 'G', 30, 7],
 ];
 
 const BUFFER_LAYOUT = [
-  ['BUF1', 'BUF-1', 10, 14],
-  ['BUF2', 'BUF-2', 14, 14],
+  ['BUF1', 'BUF-1', 34, 0],
+  ['BUF2', 'BUF-2', 38, 0],
+  ['BUF3', 'BUF-3', 34, 7],
+  ['BUF4', 'BUF-4', 38, 7],
 ];
 
 function createStaticWarehouse() {
+  const truckDocks = [
+    { id: 'DOCK-1', label: 'D1', colStart: 2, rowStart: 16, width: 4, height: 3 },
+    { id: 'DOCK-2', label: 'D2', colStart: 10, rowStart: 16, width: 4, height: 3 },
+    { id: 'DOCK-3', label: 'D3', colStart: 18, rowStart: 16, width: 4, height: 3 },
+    { id: 'DOCK-4', label: 'D4', colStart: 26, rowStart: 16, width: 4, height: 3 },
+    { id: 'DOCK-5', label: 'D5', colStart: 34, rowStart: 16, width: 4, height: 3 },
+  ].map((dock) => ({
+    ...dock,
+    deliveryCells: [{ col: dock.colStart + 1, row: 15 }, { col: dock.colStart + 1, row: 14 }, { col: dock.colStart + 1, row: 13 }],
+    pickupCells: [{ col: dock.colStart + 2, row: 15 }, { col: dock.colStart + 2, row: 14 }, { col: dock.colStart + 2, row: 13 }],
+  }));
+
   return {
-    width: 22,
+    width: 44,
     height: 19,
     cellSize: 24,
-    canvasWidth: 528,
+    canvasWidth: 1056,
     canvasHeight: 456,
-    dockZones: {
-      outbound: {
-        label: 'OUTBOUND',
-        colStart: 19,
-        rowStart: 0,
-        width: 3,
-        height: 5,
-        accessCell: { col: 18, row: 2 },
-        accessCells: Array.from({ length: 5 }, (_, index) => ({ col: 18, row: index })),
-      },
-      inbound: {
-        label: 'INBOUND',
-        colStart: 19,
-        rowStart: 14,
-        width: 3,
-        height: 5,
-        accessCell: { col: 18, row: 16 },
-        accessCells: Array.from({ length: 5 }, (_, index) => ({ col: 18, row: 14 + index })),
-      },
-    },
-    parkingSpots: [
-      { col: 21, row: 7 },
-      { col: 21, row: 8 },
-      { col: 21, row: 9 },
-      { col: 21, row: 10 },
-      { col: 21, row: 11 },
-    ],
+    truckDocks,
+    parkingSpots: Array.from({ length: 5 }, (_, row) => [{ col: 42, row }, { col: 43, row }]).flat(),
   };
 }
 
@@ -78,7 +73,7 @@ function createRackTemplate(id, label, itemType, colStart, rowStart) {
 
 function createStaticRacks() {
   return {
-    primaryRacks: PRIMARY_LAYOUT.map(([id, itemType, colStart, rowStart]) => createRackTemplate(id, id, itemType, colStart, rowStart)),
+    primaryRacks: PRIMARY_LAYOUT.map(([id, label, itemType, colStart, rowStart]) => createRackTemplate(id, label, itemType, colStart, rowStart)),
     bufferRacks: BUFFER_LAYOUT.map(([id, label, colStart, rowStart]) => createRackTemplate(id, label, '', colStart, rowStart)),
   };
 }
@@ -113,7 +108,7 @@ function createPlaceholderDashboard() {
       longestPath: 0,
       throughputHistory: [],
       bufferUtilizationHistory: [],
-      robotUtilization: [],
+      robotUtilization: Array.from({ length: 10 }, (_, id) => ({ id, utilization: 0 })),
       queueDepth: { inbound: 0, outbound: 0, waitingInbound: 0, waitingOutbound: 0 },
       racksAtThreshold: 0,
       stockSummary: { primary: 0, buffer: 0 },

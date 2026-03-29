@@ -9,7 +9,7 @@ Local-first warehouse simulation with a React/Vite frontend and a Python FastAPI
 - `backend/benchmarking.py`
   Headless simulation benchmark harness for fixed-seed snapshot, planning, and tick-throughput measurements.
 - `backend/simulation/engine.py`
-  Python simulation engine: warehouse layout, stock seeding, inbound/outbound event flow, task generation, robot state progression, replenishment logic, routing, metrics, and snapshot generation.
+  Python simulation engine: 10-robot warehouse layout, shared truck-dock task flow, stock seeding, pickup/delivery generation, replenishment logic, routing, metrics, and snapshot generation.
 - `backend/simulation/pathfinding.py`
   Time-aware A* and prioritized multi-robot planning helpers.
 - `backend/models.py`
@@ -139,5 +139,6 @@ The frontend polls `frame` frequently for canvas motion and `dashboard` more slo
 
 - GitHub Pages deployment is no longer the primary target. The intended deployment model is local frontend + local Python backend.
 - `src/simulation/` is the active browser runtime boundary. React should subscribe only to coarse shell state; frame-by-frame motion belongs in the imperative renderer.
+- The active warehouse layout is a double-width, same-height facility with 5 shared truck docks on the bottom edge and 10 robot parking/home cells.
 - The next architecture decision gate is benchmark-driven: stay on 2D canvas while average renderer draw time remains comfortably below the frame budget and dropped-frame ratio stays low; move to WebGL only if the synthetic renderer benchmark shows the renderer is the real bottleneck.
 - The archived C++ backend is kept under `archive/native-cpp/` as reference only and is not part of `make run`, `make back`, or the active frontend adapter.

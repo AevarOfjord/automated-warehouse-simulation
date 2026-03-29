@@ -36,33 +36,35 @@ function drawGrid(ctx) {
 function drawAisleBands(ctx) {
   ctx.save();
   ctx.fillStyle = withAlpha('#ffffff', 0.34);
-  for (const row of [5, 6, 12, 13]) {
+  for (const row of [5, 6, 12]) {
     ctx.fillRect(0, row * GRID.CELL_SIZE, GRID.CANVAS_WIDTH, GRID.CELL_SIZE);
   }
+  ctx.fillStyle = withAlpha(COLORS.truckLaneDelivery, 0.08);
+  ctx.fillRect(0, 13 * GRID.CELL_SIZE, GRID.CANVAS_WIDTH, 3 * GRID.CELL_SIZE);
   ctx.fillStyle = withAlpha('#0c447c', 0.06);
-  ctx.fillRect(18 * GRID.CELL_SIZE, 0, GRID.CELL_SIZE, GRID.CANVAS_HEIGHT);
-  ctx.fillStyle = withAlpha('#1d9e75', 0.08);
-  ctx.fillRect(21 * GRID.CELL_SIZE, 7 * GRID.CELL_SIZE, GRID.CELL_SIZE, 5 * GRID.CELL_SIZE);
+  ctx.fillRect(42 * GRID.CELL_SIZE, 0, 2 * GRID.CELL_SIZE, 5 * GRID.CELL_SIZE);
   ctx.restore();
 }
 
-function drawDock(ctx, zone, color) {
-  ctx.fillStyle = color;
-  ctx.fillRect(
-    zone.colStart * GRID.CELL_SIZE,
-    zone.rowStart * GRID.CELL_SIZE,
-    GRID.CELL_SIZE * zone.width,
-    GRID.CELL_SIZE * zone.height,
-  );
+function drawTruckDock(ctx, dock) {
+  ctx.fillStyle = COLORS.truckDock;
+  ctx.fillRect(dock.colStart * GRID.CELL_SIZE, dock.rowStart * GRID.CELL_SIZE, GRID.CELL_SIZE * dock.width, GRID.CELL_SIZE * dock.height);
+  ctx.fillStyle = withAlpha(COLORS.truckLaneDelivery, 0.18);
+  ctx.fillRect(dock.deliveryCells[0].col * GRID.CELL_SIZE, 13 * GRID.CELL_SIZE, GRID.CELL_SIZE, 3 * GRID.CELL_SIZE);
+  ctx.fillStyle = withAlpha(COLORS.truckLanePickup, 0.16);
+  ctx.fillRect(dock.pickupCells[0].col * GRID.CELL_SIZE, 13 * GRID.CELL_SIZE, GRID.CELL_SIZE, 3 * GRID.CELL_SIZE);
   ctx.fillStyle = withAlpha('#ffffff', 0.88);
   ctx.font = '700 12px "Avenir Next", "Trebuchet MS", sans-serif';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.fillText(
-    zone.label,
-    (zone.colStart + zone.width / 2) * GRID.CELL_SIZE,
-    (zone.rowStart + zone.height / 2) * GRID.CELL_SIZE,
+    dock.label,
+    (dock.colStart + dock.width / 2) * GRID.CELL_SIZE,
+    (dock.rowStart + dock.height / 2) * GRID.CELL_SIZE,
   );
+  ctx.font = '700 9px "Avenir Next", "Trebuchet MS", sans-serif';
+  ctx.fillText('DEL', (dock.deliveryCells[0].col + 0.5) * GRID.CELL_SIZE, 12.55 * GRID.CELL_SIZE);
+  ctx.fillText('P/U', (dock.pickupCells[0].col + 0.5) * GRID.CELL_SIZE, 12.55 * GRID.CELL_SIZE);
 }
 
 function drawRack(ctx, rack) {
@@ -120,11 +122,24 @@ function drawParkingSpots(ctx, parkingSpots) {
   ctx.restore();
 }
 
-function drawDockQueue(ctx, items, zone) {
-  const queueCells = zone.accessCells?.length ? zone.accessCells : [zone.accessCell];
+function orderedDockCells(truckDocks, key) {
+  const queueCells = [];
+  const maxDepth = Math.max(...truckDocks.map((dock) => dock[key].length));
+  for (let depth = 0; depth < maxDepth; depth += 1) {
+    for (const dock of truckDocks) {
+      if (depth < dock[key].length) {
+        queueCells.push(dock[key][depth]);
+      }
+    }
+  }
+  return queueCells;
+}
+
+function drawDockQueue(ctx, items, truckDocks) {
+  const queueCells = orderedDockCells(truckDocks, 'deliveryCells');
   items.slice(0, queueCells.length).forEach((item, index) => {
     const queueCell = queueCells[index];
-    const cellX = zone.colStart * GRID.CELL_SIZE;
+    const cellX = queueCell.col * GRID.CELL_SIZE;
     const cellY = queueCell.row * GRID.CELL_SIZE;
     const boxSize = 12;
     const x = cellX + (GRID.CELL_SIZE - boxSize) / 2;
@@ -137,11 +152,11 @@ function drawDockQueue(ctx, items, zone) {
   });
 }
 
-function drawOutboundOrders(ctx, orders, zone) {
-  const queueCells = zone.accessCells?.length ? zone.accessCells : [zone.accessCell];
+function drawOutboundOrders(ctx, orders, truckDocks) {
+  const queueCells = orderedDockCells(truckDocks, 'pickupCells');
   orders.slice(0, queueCells.length).forEach((order, index) => {
     const queueCell = queueCells[index];
-    const centerX = zone.colStart * GRID.CELL_SIZE + GRID.CELL_SIZE / 2;
+    const centerX = queueCell.col * GRID.CELL_SIZE + GRID.CELL_SIZE / 2;
     const centerY = queueCell.row * GRID.CELL_SIZE + GRID.CELL_SIZE / 2;
 
     ctx.beginPath();
@@ -291,16 +306,15 @@ export function drawStaticScene(ctx, state) {
   ctx.fillRect(0, 0, width, height);
   drawAisleBands(ctx);
   drawGrid(ctx);
-  drawDock(ctx, state.warehouse.dockZones.outbound, COLORS.outbound);
-  drawDock(ctx, state.warehouse.dockZones.inbound, COLORS.inbound);
+  state.warehouse.truckDocks.forEach((dock) => drawTruckDock(ctx, dock));
   drawParkingSpots(ctx, state.warehouse.parkingSpots);
   [...state.primaryRacks, ...state.bufferRacks].forEach((rack) => drawRack(ctx, rack));
 }
 
 export function drawDynamicScene(ctx, state) {
   ctx.clearRect(0, 0, GRID.CANVAS_WIDTH, GRID.CANVAS_HEIGHT);
-  drawDockQueue(ctx, state.inboundQueue, state.warehouse.dockZones.inbound);
-  drawOutboundOrders(ctx, state.outboundQueue, state.warehouse.dockZones.outbound);
+  drawDockQueue(ctx, state.inboundQueue, state.warehouse.truckDocks);
+  drawOutboundOrders(ctx, state.outboundQueue, state.warehouse.truckDocks);
   drawPaths(ctx, state.robots);
   drawGoalMarkers(ctx, state.robots);
   drawRobots(ctx, state.robots);
@@ -356,8 +370,6 @@ export function setupCanvas(canvas, dpr) {
   if (canvas.width !== width * dpr || canvas.height !== height * dpr) {
     canvas.width = width * dpr;
     canvas.height = height * dpr;
-    canvas.style.width = `${width}px`;
-    canvas.style.height = `${height}px`;
   }
   const ctx = canvas.getContext('2d');
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);

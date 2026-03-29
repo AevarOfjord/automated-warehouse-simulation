@@ -2,55 +2,77 @@ from __future__ import annotations
 
 from copy import deepcopy
 
-GRID_WIDTH = 22
+GRID_WIDTH = 44
 GRID_HEIGHT = 19
 CELL_SIZE = 24
-CANVAS_WIDTH = 528
-CANVAS_HEIGHT = 456
+CANVAS_WIDTH = GRID_WIDTH * CELL_SIZE
+CANVAS_HEIGHT = GRID_HEIGHT * CELL_SIZE
 
 PRIMARY_LAYOUT = [
-    ("A", "A", 2, 0, 8),
-    ("B", "B", 6, 0, 2),
-    ("C", "C", 10, 0, 7),
-    ("D", "D", 14, 0, 1),
-    ("E", "E", 2, 7, 4),
-    ("F", "F", 6, 7, 3),
-    ("G", "G", 10, 7, 5),
-    ("H", "H", 14, 7, 9),
-    ("I", "I", 2, 14, 10),
-    ("J", "J", 6, 14, 6),
+    ("A1", "A-1", "A", 2, 0, 1),
+    ("B1", "B-1", "B", 6, 0, 2),
+    ("C1", "C-1", "C", 10, 0, 3),
+    ("D1", "D-1", "D", 14, 0, 4),
+    ("E1", "E-1", "E", 18, 0, 5),
+    ("F1", "F-1", "F", 22, 0, 6),
+    ("G1", "G-1", "G", 26, 0, 7),
+    ("H1", "H-1", "H", 30, 0, 8),
+    ("I1", "I-1", "I", 2, 7, 9),
+    ("J1", "J-1", "J", 6, 7, 10),
+    ("A2", "A-2", "A", 10, 7, 11),
+    ("B2", "B-2", "B", 14, 7, 12),
+    ("D2", "D-2", "D", 18, 7, 13),
+    ("E2", "E-2", "E", 22, 7, 14),
+    ("F2", "F-2", "F", 26, 7, 15),
+    ("G2", "G-2", "G", 30, 7, 16),
 ]
 
 BUFFER_LAYOUT = [
-    ("BUF1", "BUF-1", 10, 14),
-    ("BUF2", "BUF-2", 14, 14),
+    ("BUF1", "BUF-1", 34, 0),
+    ("BUF2", "BUF-2", 38, 0),
+    ("BUF3", "BUF-3", 34, 7),
+    ("BUF4", "BUF-4", 38, 7),
 ]
 
 
-def _dock_access_cells(row_start: int) -> list[dict]:
-    return [{"col": 18, "row": row_start + index} for index in range(5)]
+def _truck_dock_template(index: int, col_start: int) -> dict:
+    delivery_col = col_start + 1
+    pickup_col = col_start + 2
+    return {
+        "id": f"DOCK-{index}",
+        "label": f"D{index}",
+        "colStart": col_start,
+        "rowStart": 16,
+        "width": 4,
+        "height": 3,
+        "deliveryCells": [{"col": delivery_col, "row": row} for row in (15, 14, 13)],
+        "pickupCells": [{"col": pickup_col, "row": row} for row in (15, 14, 13)],
+    }
 
-OUTBOUND_ZONE = {
-    "label": "OUTBOUND",
-    "colStart": 19,
-    "rowStart": 0,
-    "width": 3,
-    "height": 5,
-    "accessCell": {"col": 18, "row": 2},
-    "accessCells": _dock_access_cells(0),
-}
 
-INBOUND_ZONE = {
-    "label": "INBOUND",
-    "colStart": 19,
-    "rowStart": 14,
-    "width": 3,
-    "height": 5,
-    "accessCell": {"col": 18, "row": 16},
-    "accessCells": _dock_access_cells(14),
-}
+TRUCK_DOCKS = [
+    _truck_dock_template(1, 2),
+    _truck_dock_template(2, 10),
+    _truck_dock_template(3, 18),
+    _truck_dock_template(4, 26),
+    _truck_dock_template(5, 34),
+]
 
-PARKING_SPOTS = [{"col": 21, "row": row} for row in range(7, 12)]
+PARKING_SPOTS = [{"col": col, "row": row} for row in range(5) for col in (42, 43)]
+
+
+def _flatten_queue_cells(key: str) -> list[dict]:
+    cells: list[dict] = []
+    depth = max(len(dock[key]) for dock in TRUCK_DOCKS)
+    for index in range(depth):
+        for dock in TRUCK_DOCKS:
+            if index < len(dock[key]):
+                cells.append(dict(dock[key][index]))
+    return cells
+
+
+DELIVERY_QUEUE_CELLS = _flatten_queue_cells("deliveryCells")
+PICKUP_QUEUE_CELLS = _flatten_queue_cells("pickupCells")
 
 
 def _slot_template(rack_id: str, rack_label: str, row_start: int, col_start: int, item_type: str, index: int) -> dict:
@@ -83,7 +105,7 @@ def _rack_template(rack_id: str, label: str, item_type: str, col_start: int, row
         "rowStart": row_start,
         "colEnd": col_start + 1,
         "rowEnd": row_start + 4,
-        "distanceToOutbound": 0,
+        "distanceToTruckDock": 0,
         "isBuffer": is_buffer,
         "stockLevel": 0,
         "slots": slots,
@@ -91,7 +113,7 @@ def _rack_template(rack_id: str, label: str, item_type: str, col_start: int, row
 
 
 def build_primary_racks() -> list[dict]:
-    return [_rack_template(rack_id, label, item_type, col, row, popularity_rank) for rack_id, item_type, col, row, popularity_rank in PRIMARY_LAYOUT for label in [rack_id]]
+    return [_rack_template(rack_id, label, item_type, col, row, popularity_rank) for rack_id, label, item_type, col, row, popularity_rank in PRIMARY_LAYOUT]
 
 
 def build_buffer_racks() -> list[dict]:
@@ -105,10 +127,7 @@ def build_warehouse() -> dict:
         "cellSize": CELL_SIZE,
         "canvasWidth": CANVAS_WIDTH,
         "canvasHeight": CANVAS_HEIGHT,
-        "dockZones": {
-            "outbound": deepcopy(OUTBOUND_ZONE),
-            "inbound": deepcopy(INBOUND_ZONE),
-        },
+        "truckDocks": deepcopy(TRUCK_DOCKS),
         "parkingSpots": deepcopy(PARKING_SPOTS),
     }
 
@@ -121,9 +140,9 @@ def build_navigability_grid() -> list[list[bool]]:
             for col in range(rack["colStart"], rack["colEnd"] + 1):
                 grid[row][col] = False
 
-    for zone in (OUTBOUND_ZONE, INBOUND_ZONE):
-        for row in range(zone["rowStart"], zone["rowStart"] + zone["height"]):
-            for col in range(zone["colStart"], zone["colStart"] + zone["width"]):
+    for dock in TRUCK_DOCKS:
+        for row in range(dock["rowStart"], dock["rowStart"] + dock["height"]):
+            for col in range(dock["colStart"], dock["colStart"] + dock["width"]):
                 grid[row][col] = False
 
     return grid

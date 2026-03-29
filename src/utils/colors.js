@@ -15,11 +15,19 @@ export const COLORS = {
   danger: '#B53939',
   success: '#237A57',
   highlight: '#D8A32C',
+  truckDock: '#4b5a67',
+  truckLaneDelivery: '#2e7043',
+  truckLanePickup: '#0c447c',
   robot0: '#D85A30',
   robot1: '#1D9E75',
   robot2: '#534AB7',
   robot3: '#B74A6C',
   robot4: '#247C99',
+  robot5: '#CC7A22',
+  robot6: '#2277A3',
+  robot7: '#7B4DB3',
+  robot8: '#2F8C4F',
+  robot9: '#A34258',
 };
 
 export const ITEM_COLORS = {
@@ -35,7 +43,18 @@ export const ITEM_COLORS = {
   J: '#BA7517',
 };
 
-export const ROBOT_COLORS = [COLORS.robot0, COLORS.robot1, COLORS.robot2, COLORS.robot3, COLORS.robot4];
+export const ROBOT_COLORS = [
+  COLORS.robot0,
+  COLORS.robot1,
+  COLORS.robot2,
+  COLORS.robot3,
+  COLORS.robot4,
+  COLORS.robot5,
+  COLORS.robot6,
+  COLORS.robot7,
+  COLORS.robot8,
+  COLORS.robot9,
+];
 
 export function darken(hexColor, amount = 0.2) {
   const value = hexColor.replace('#', '');

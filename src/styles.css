@@ -161,22 +161,21 @@ button {
 }
 
 .canvas-wrapper {
-  overflow: auto;
+  overflow: hidden;
   border-radius: 16px;
   background: linear-gradient(180deg, rgba(255, 255, 255, 0.78), rgba(255, 248, 238, 0.62));
   padding: 8px;
   border: 1px solid rgba(211, 200, 181, 0.9);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.7);
-  /* Grid stacking: both canvas elements share the same grid cell and overlap.
-     The wrapper sizes itself from the canvases' natural dimensions. */
   display: grid;
+  width: 100%;
+  aspect-ratio: 1056 / 456;
 }
 
 canvas {
   display: block;
-  width: 528px;
-  max-width: none;
-  height: 456px;
+  width: 100% !important;
+  height: 100% !important;
   margin: 0;
   image-rendering: auto;
 }
@@ -249,7 +248,7 @@ canvas {
 
 .mini-bars {
   display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(26px, 1fr));
   gap: 12px;
   align-items: end;
   min-height: 150px;

@@ -17,8 +17,8 @@ const InfoBar = memo(function InfoBar({ dashboard, status }) {
       <span>Packages in: {dashboard.metrics.inboundReceived}</span>
       <span>Packages out: {dashboard.metrics.outboundCompleted}</span>
       <span>Robots active: {dashboard.metrics.robotsActive}</span>
-      <span>Inbound queue: {dashboard.metrics.queueDepth.inbound}</span>
-      <span>Outbound queue: {dashboard.metrics.queueDepth.outbound}</span>
+      <span>Deliveries queued: {dashboard.metrics.queueDepth.inbound}</span>
+      <span>Pickups queued: {dashboard.metrics.queueDepth.outbound}</span>
     </section>
   );
 });
@@ -47,8 +47,8 @@ export default function App() {
       <header className="topbar">
         <h1>Automated Warehouse</h1>
         <p className="hero-copy">
-          Five robots coordinate inbound storage, outbound retrieval, demand-weighted inventory flow, and replenishment with
-          conflict-free path planning.
+          Ten robots coordinate shared bottom-side truck docks, wider storage aisles, direct pickups, deliveries, and
+          replenishment with conflict-free path planning.
         </p>
       </header>
 
@@ -79,7 +79,12 @@ export default function App() {
         </section>
 
         <aside className="sidebar">
-          <MetricsPanel metrics={dashboardState.metrics} popularity={dashboardState.popularity} />
+          <MetricsPanel
+            metrics={dashboardState.metrics}
+            popularity={dashboardState.popularity}
+            primaryRacks={dashboardState.primaryRacks}
+            bufferRacks={dashboardState.bufferRacks}
+          />
           <EventLog events={dashboardState.eventLog} />
         </aside>
       </main>

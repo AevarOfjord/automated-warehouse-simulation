@@ -6,38 +6,19 @@ const rendererModuleUrl = pathToFileURL(path.join(repoRoot, 'src', 'renderers', 
 
 function createWarehouse() {
   return {
-    width: 22,
+    width: 44,
     height: 19,
     cellSize: 24,
-    canvasWidth: 528,
+    canvasWidth: 1056,
     canvasHeight: 456,
-    dockZones: {
-      outbound: {
-        label: 'OUTBOUND',
-        colStart: 19,
-        rowStart: 0,
-        width: 3,
-        height: 5,
-        accessCell: { col: 18, row: 2 },
-        accessCells: Array.from({ length: 5 }, (_, index) => ({ col: 18, row: index })),
-      },
-      inbound: {
-        label: 'INBOUND',
-        colStart: 19,
-        rowStart: 14,
-        width: 3,
-        height: 5,
-        accessCell: { col: 18, row: 16 },
-        accessCells: Array.from({ length: 5 }, (_, index) => ({ col: 18, row: 14 + index })),
-      },
-    },
-    parkingSpots: [
-      { col: 21, row: 7 },
-      { col: 21, row: 8 },
-      { col: 21, row: 9 },
-      { col: 21, row: 10 },
-      { col: 21, row: 11 },
+    truckDocks: [
+      { id: 'DOCK-1', label: 'D1', colStart: 2, rowStart: 16, width: 4, height: 3, deliveryCells: [{ col: 3, row: 15 }, { col: 3, row: 14 }, { col: 3, row: 13 }], pickupCells: [{ col: 4, row: 15 }, { col: 4, row: 14 }, { col: 4, row: 13 }] },
+      { id: 'DOCK-2', label: 'D2', colStart: 10, rowStart: 16, width: 4, height: 3, deliveryCells: [{ col: 11, row: 15 }, { col: 11, row: 14 }, { col: 11, row: 13 }], pickupCells: [{ col: 12, row: 15 }, { col: 12, row: 14 }, { col: 12, row: 13 }] },
+      { id: 'DOCK-3', label: 'D3', colStart: 18, rowStart: 16, width: 4, height: 3, deliveryCells: [{ col: 19, row: 15 }, { col: 19, row: 14 }, { col: 19, row: 13 }], pickupCells: [{ col: 20, row: 15 }, { col: 20, row: 14 }, { col: 20, row: 13 }] },
+      { id: 'DOCK-4', label: 'D4', colStart: 26, rowStart: 16, width: 4, height: 3, deliveryCells: [{ col: 27, row: 15 }, { col: 27, row: 14 }, { col: 27, row: 13 }], pickupCells: [{ col: 28, row: 15 }, { col: 28, row: 14 }, { col: 28, row: 13 }] },
+      { id: 'DOCK-5', label: 'D5', colStart: 34, rowStart: 16, width: 4, height: 3, deliveryCells: [{ col: 35, row: 15 }, { col: 35, row: 14 }, { col: 35, row: 13 }], pickupCells: [{ col: 36, row: 15 }, { col: 36, row: 14 }, { col: 36, row: 13 }] },
     ],
+    parkingSpots: Array.from({ length: 5 }, (_, row) => [{ col: 42, row }, { col: 43, row }]).flat(),
   };
 }
 
@@ -63,20 +44,28 @@ function createDashboardState() {
   return {
     warehouse: createWarehouse(),
     primaryRacks: [
-      createRack('A', 'A', 'A', 2, 0),
-      createRack('B', 'B', 'B', 6, 0),
-      createRack('C', 'C', 'C', 10, 0),
-      createRack('D', 'D', 'D', 14, 0),
-      createRack('E', 'E', 'E', 2, 7),
-      createRack('F', 'F', 'F', 6, 7),
-      createRack('G', 'G', 'G', 10, 7),
-      createRack('H', 'H', 'H', 14, 7),
-      createRack('I', 'I', 'I', 2, 14),
-      createRack('J', 'J', 'J', 6, 14),
+      createRack('A1', 'A-1', 'A', 2, 0),
+      createRack('B1', 'B-1', 'B', 6, 0),
+      createRack('C1', 'C-1', 'C', 10, 0),
+      createRack('D1', 'D-1', 'D', 14, 0),
+      createRack('E1', 'E-1', 'E', 18, 0),
+      createRack('F1', 'F-1', 'F', 22, 0),
+      createRack('G1', 'G-1', 'G', 26, 0),
+      createRack('H1', 'H-1', 'H', 30, 0),
+      createRack('I1', 'I-1', 'I', 2, 7),
+      createRack('J1', 'J-1', 'J', 6, 7),
+      createRack('A2', 'A-2', 'A', 10, 7),
+      createRack('B2', 'B-2', 'B', 14, 7),
+      createRack('D2', 'D-2', 'D', 18, 7),
+      createRack('E2', 'E-2', 'E', 22, 7),
+      createRack('F2', 'F-2', 'F', 26, 7),
+      createRack('G2', 'G-2', 'G', 30, 7),
     ],
     bufferRacks: [
-      createRack('BUF1', 'BUF-1', '', 10, 14),
-      createRack('BUF2', 'BUF-2', '', 14, 14),
+      createRack('BUF1', 'BUF-1', '', 34, 0),
+      createRack('BUF2', 'BUF-2', '', 38, 0),
+      createRack('BUF3', 'BUF-3', '', 34, 7),
+      createRack('BUF4', 'BUF-4', '', 38, 7),
     ],
   };
 }
@@ -124,19 +113,19 @@ function createCanvas() {
 }
 
 function robotColor(index) {
-  const colors = ['#d85a30', '#1d9e75', '#4c49c9', '#b5397b', '#0f6f8f'];
+  const colors = ['#d85a30', '#1d9e75', '#4c49c9', '#b5397b', '#0f6f8f', '#cc7a22', '#2277a3', '#7b4db3', '#2f8c4f', '#a34258'];
   return colors[index % colors.length];
 }
 
 function createRobot(robotId, phase, robotCount) {
   const lane = robotId % 10;
   const band = Math.floor(robotId / 10);
-  const travelWidth = 18;
+  const travelWidth = 40;
   const travelHeight = 16;
   const offset = (phase + robotId * 3) % (travelWidth * 2);
   const col = offset < travelWidth ? offset : travelWidth * 2 - offset;
   const row = (2 + lane + band * 3) % travelHeight;
-  const nextCol = Math.min(18, col + 1);
+  const nextCol = Math.min(43, col + 1);
   const x = col * 24 + 12;
   const y = row * 24 + 12;
   const nextX = nextCol * 24 + 12;
@@ -148,7 +137,7 @@ function createRobot(robotId, phase, robotCount) {
     plannedPath: [
       { col, row },
       { col: nextCol, row },
-      { col: Math.min(18, nextCol + 1), row },
+      { col: Math.min(43, nextCol + 1), row },
     ],
     pixelPos: { x, y },
     targetPixelPos: { x: nextX, y },
@@ -164,11 +153,11 @@ function createSnapshot(snapshotId, phase, robotCount) {
     currentTick: snapshotId * 5,
     simulationSeconds: Number((snapshotId * 0.5).toFixed(1)),
     robots: Array.from({ length: robotCount }, (_, index) => createRobot(index, phase, robotCount)),
-    inboundQueue: Array.from({ length: Math.min(5, Math.ceil(robotCount / 20)) }, (_, index) => ({
+    inboundQueue: Array.from({ length: Math.min(15, Math.ceil(robotCount / 12)) }, (_, index) => ({
       id: `IN-${snapshotId}-${index}`,
       itemType: String.fromCharCode(65 + ((snapshotId + index) % 10)),
     })),
-    outboundQueue: Array.from({ length: Math.min(5, Math.ceil(robotCount / 25)) }, (_, index) => ({
+    outboundQueue: Array.from({ length: Math.min(15, Math.ceil(robotCount / 14)) }, (_, index) => ({
       id: `OUT-${snapshotId}-${index}`,
       itemType: String.fromCharCode(65 + ((snapshotId + index + 3) % 10)),
     })),

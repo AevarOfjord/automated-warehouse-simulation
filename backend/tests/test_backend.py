@@ -9,7 +9,7 @@ from fastapi.testclient import TestClient
 from backend.app import app, simulation
 from backend.benchmarking import benchmark_simulation
 from backend.simulation.layout import build_navigability_grid
-from backend.simulation.engine import TICKS_PER_CELL
+from backend.simulation.engine import OrderRecord, TICKS_PER_CELL
 from backend.simulation.pathfinding import Constraint, a_star, prioritized_plan
 
 
@@ -36,9 +36,9 @@ def test_frame_endpoint_advances_simulation() -> None:
     assert payload["snapshotId"] > 0
     assert payload["generatedAtMs"] > 0
     assert payload["currentTick"] == 10
-    assert len(payload["robots"]) == 5
+    assert len(payload["robots"]) == 10
     assert isinstance(payload["primaryRacks"], list)
-    assert payload["primaryRacks"][0]["id"] == "A"
+    assert payload["primaryRacks"][0]["id"] == "A1"
 
 
 def test_frame_metadata_is_monotonic() -> None:
@@ -56,6 +56,7 @@ def test_dashboard_endpoint_contains_metrics_and_events() -> None:
     payload = response.json()
     assert "metrics" in payload
     assert "eventLog" in payload
+    assert len(payload["warehouse"]["truckDocks"]) == 5
     assert isinstance(payload["primaryRacks"], list)
     assert isinstance(payload["bufferRacks"], list)
 
@@ -180,6 +181,14 @@ def test_frame_progression_never_places_two_robots_on_same_cell() -> None:
         assert len(occupied) == len(simulation.robots)
 
 
+def test_expanded_layout_initializes_ten_unique_robot_home_cells() -> None:
+    home_cells = {(robot.home_cell["col"], robot.home_cell["row"]) for robot in simulation.robots}
+
+    assert len(simulation.robots) == 10
+    assert len(home_cells) == 10
+    assert home_cells == {(42, row) for row in range(5)} | {(43, row) for row in range(5)}
+
+
 def test_ready_chain_moves_commit_together_without_false_blocking() -> None:
     simulation.reset()
     first, second = simulation.robots[:2]
@@ -209,7 +218,7 @@ def test_robot_must_reach_pickup_cell_before_picking() -> None:
         simulation._generate_store_tasks()
         task = next(task for task in simulation.tasks if task.status == "PENDING")
 
-    task.pickup_cell = {"col": 18, "row": 14}
+    task.pickup_cell = {"col": 3, "row": 15}
     task.deposit_cell = {"col": 4, "row": 8}
     task.assigned_robot_id = robot.id
     task.status = "ASSIGNED"
@@ -226,24 +235,57 @@ def test_robot_must_reach_pickup_cell_before_picking() -> None:
     assert robot.carrying_package_id == ""
 
 
-def test_dock_queue_positions_map_to_visible_rows() -> None:
+def test_shared_truck_dock_queue_positions_map_across_bottom_bays() -> None:
     simulation.reset()
     package_id = simulation.inbound_queue[0]
-    assert simulation._dock_cell_for_inbound_package(package_id) == {"col": 18, "row": 14}
+    assert simulation._truck_delivery_cell_for_package(package_id) == {"col": 3, "row": 15}
+
+    sixth_package = simulation._new_package("A", "TRUCK_DELIVERY")
+    simulation.inbound_queue.append(sixth_package.id)
+    assert simulation._truck_delivery_cell_for_package(sixth_package.id) == {"col": 3, "row": 14}
 
     simulation._create_outbound_order()
     simulation._create_outbound_order()
     first_order = simulation.outbound_queue[0]
     second_order = simulation.outbound_queue[1]
-    assert simulation._dock_cell_for_outbound_order(first_order.id) == {"col": 18, "row": 0}
-    assert simulation._dock_cell_for_outbound_order(second_order.id) == {"col": 18, "row": 1}
+    assert simulation._truck_pickup_cell_for_order(first_order.id) == {"col": 4, "row": 15}
+    assert simulation._truck_pickup_cell_for_order(second_order.id) == {"col": 12, "row": 15}
+
+
+def test_cross_dock_task_removes_package_from_waiting_inbound() -> None:
+    simulation.reset()
+    simulation.tasks.clear()
+    simulation.inbound_queue.clear()
+    simulation.outbound_queue.clear()
+    simulation.waiting_inbound.clear()
+
+    package = simulation._new_package("A", "TRUCK_DELIVERY")
+    simulation.inbound_queue.append(package.id)
+    simulation._ensure_waiting_inbound(package.id)
+    simulation.outbound_queue.append(OrderRecord(id=simulation._next_order_id(), item_type="A", created_at=simulation.current_tick))
+
+    simulation._generate_cross_dock_tasks()
+
+    cross_dock_task = next(task for task in simulation.tasks if task.type == "CROSS_DOCK")
+    assert cross_dock_task.package_id == package.id
+    assert package.id not in simulation.waiting_inbound
+
+
+def test_dashboard_snapshot_ignores_stale_waiting_inbound_ids() -> None:
+    simulation.reset()
+    stale_package_id = simulation.inbound_queue[0]
+    simulation.waiting_inbound.append(stale_package_id)
+    simulation.packages.pop(stale_package_id, None)
+
+    payload = simulation.dashboard_snapshot()
+
+    assert all(entry["id"] != stale_package_id for entry in payload["waitingInbound"])
 
 
 def test_dock_interiors_are_not_navigable() -> None:
     grid = build_navigability_grid()
-    assert grid[14][19] is False
-    assert grid[16][20] is False
-    assert grid[0][19] is False
-    assert grid[4][21] is False
-    assert grid[14][18] is True
-    assert grid[0][18] is True
+    assert grid[16][2] is False
+    assert grid[18][37] is False
+    assert grid[15][3] is True
+    assert grid[12][4] is True
+    assert grid[0][42] is True

@@ -56,11 +56,13 @@ function MiniBarChart({ bars = [] }) {
   );
 }
 
-export const MetricsPanel = memo(function MetricsPanel({ metrics, popularity }) {
+export const MetricsPanel = memo(function MetricsPanel({ metrics, popularity, primaryRacks, bufferRacks }) {
   const robotUtilizationData = metrics.robotUtilization.map((robot) => ({
     name: `R${robot.id}`,
     utilization: Number(robot.utilization.toFixed(1)),
   }));
+  const primaryCapacity = primaryRacks.length * 5;
+  const bufferCapacity = bufferRacks.length * 5;
 
   const popularityEntries = Object.entries(popularity)
     .sort(([, a], [, b]) => b - a)
@@ -94,10 +96,10 @@ export const MetricsPanel = memo(function MetricsPanel({ metrics, popularity }) 
       </div>
 
       <div className="metric-grid">
-        <QueueMetric label="Inbound Queue" value={metrics.queueDepth.inbound} />
-        <QueueMetric label="Outbound Queue" value={metrics.queueDepth.outbound} />
-        <QueueMetric label="Waiting Inbound" value={metrics.queueDepth.waitingInbound} />
-        <QueueMetric label="Waiting Outbound" value={metrics.queueDepth.waitingOutbound} />
+        <QueueMetric label="Truck Deliveries" value={metrics.queueDepth.inbound} />
+        <QueueMetric label="Truck Pickups" value={metrics.queueDepth.outbound} />
+        <QueueMetric label="Awaiting Storage" value={metrics.queueDepth.waitingInbound} />
+        <QueueMetric label="Awaiting Stock" value={metrics.queueDepth.waitingOutbound} />
       </div>
 
       <div className="metrics-copy">
@@ -110,8 +112,8 @@ export const MetricsPanel = memo(function MetricsPanel({ metrics, popularity }) 
         </div>
         <div>
           <h3>Storage</h3>
-          <p>Primary occupancy: {metrics.stockSummary.primary}/50</p>
-          <p>Buffer occupancy: {metrics.stockSummary.buffer}/10</p>
+          <p>Primary occupancy: {metrics.stockSummary.primary}/{primaryCapacity}</p>
+          <p>Buffer occupancy: {metrics.stockSummary.buffer}/{bufferCapacity}</p>
           <p>Packages in transit: {metrics.packagesInTransit}</p>
           <p>Racks at threshold: {metrics.racksAtThreshold}</p>
         </div>

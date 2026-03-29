@@ -62,7 +62,7 @@ async function runRuntimeAdapterVerification() {
       robots: [],
       inboundQueue: [],
       outboundQueue: [],
-      primaryRacks: [{ id: 'A', stockLevel: 0, slots: [] }],
+      primaryRacks: [{ id: 'A1', stockLevel: 0, slots: [] }],
       bufferRacks: [{ id: 'BUF1', stockLevel: 0, slots: [] }],
     },
     {
@@ -73,14 +73,14 @@ async function runRuntimeAdapterVerification() {
       robots: [],
       inboundQueue: [],
       outboundQueue: [],
-      primaryRacks: [{ id: 'A', stockLevel: 0, slots: [] }],
+      primaryRacks: [{ id: 'A1', stockLevel: 0, slots: [] }],
       bufferRacks: [{ id: 'BUF1', stockLevel: 0, slots: [] }],
     },
   ];
   const dashboardResponse = {
     currentTick: 3,
     simulationSeconds: 0.3,
-    warehouse: { width: 22, height: 19, cellSize: 24, canvasWidth: 528, canvasHeight: 456, dockZones: { inbound: { label: 'INBOUND' }, outbound: { label: 'OUTBOUND' } }, parkingSpots: [] },
+    warehouse: { width: 44, height: 19, cellSize: 24, canvasWidth: 1056, canvasHeight: 456, truckDocks: [{ id: 'DOCK-1', label: 'D1', colStart: 2, rowStart: 16, width: 4, height: 3, deliveryCells: [{ col: 3, row: 15 }], pickupCells: [{ col: 4, row: 15 }] }], parkingSpots: [] },
     primaryRacks: [],
     bufferRacks: [],
     inboundQueue: [],
@@ -126,7 +126,7 @@ async function runRuntimeAdapterVerification() {
     robots: [],
     inboundQueue: [],
     outboundQueue: [],
-    primaryRacks: [{ id: 'A', stockLevel: 0, slots: [] }],
+    primaryRacks: [{ id: 'A1', stockLevel: 0, slots: [] }],
     bufferRacks: [{ id: 'BUF1', stockLevel: 0, slots: [] }],
   };
   const fallbackHealthResponse = { status: 'ok', paused: false, speed: 4, currentTick: 0 };

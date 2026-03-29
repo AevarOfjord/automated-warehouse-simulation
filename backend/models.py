@@ -40,14 +40,15 @@ class CompactRackModel(BaseModel):
     slots: list[SlotModel]
 
 
-class DockZoneModel(BaseModel):
+class TruckDockModel(BaseModel):
+    id: str
     label: str
     colStart: int
     rowStart: int
     width: int
     height: int
-    accessCell: CellModel
-    accessCells: list[CellModel] = Field(default_factory=list)
+    deliveryCells: list[CellModel] = Field(default_factory=list)
+    pickupCells: list[CellModel] = Field(default_factory=list)
 
 
 class WarehouseModel(BaseModel):
@@ -56,7 +57,7 @@ class WarehouseModel(BaseModel):
     cellSize: int
     canvasWidth: int
     canvasHeight: int
-    dockZones: dict[str, DockZoneModel]
+    truckDocks: list[TruckDockModel]
     parkingSpots: list[CellModel]
 
 

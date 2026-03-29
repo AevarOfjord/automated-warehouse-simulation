@@ -50,18 +50,26 @@ function createDashboard() {
     currentTick: 0,
     simulationSeconds: 0,
     warehouse: {
-      width: 22,
+      width: 44,
       height: 19,
       cellSize: 24,
-      canvasWidth: 528,
+      canvasWidth: 1056,
       canvasHeight: 456,
-      dockZones: {
-        inbound: { label: 'INBOUND' },
-        outbound: { label: 'OUTBOUND' },
-      },
+      truckDocks: [
+        {
+          id: 'DOCK-1',
+          label: 'D1',
+          colStart: 2,
+          rowStart: 16,
+          width: 4,
+          height: 3,
+          deliveryCells: [{ col: 3, row: 15 }],
+          pickupCells: [{ col: 4, row: 15 }],
+        },
+      ],
       parkingSpots: [],
     },
-    primaryRacks: [{ id: 'A', stockLevel: 1, slots: [{ index: 0, itemType: 'A', packageId: 'A-0' }] }],
+    primaryRacks: [{ id: 'A1', stockLevel: 1, slots: [{ index: 0, itemType: 'A', packageId: 'A-0' }] }],
     bufferRacks: [{ id: 'BUF1', stockLevel: 0, slots: [{ index: 0, itemType: '', packageId: null }] }],
     inboundQueue: [],
     outboundQueue: [],
@@ -102,7 +110,7 @@ function createFrame(snapshotId, currentTick = snapshotId) {
     robots: [],
     inboundQueue: [],
     outboundQueue: [],
-    primaryRacks: [{ id: 'A', stockLevel: snapshotId, slots: [{ index: 0, itemType: 'A', packageId: `A-${snapshotId}` }] }],
+    primaryRacks: [{ id: 'A1', stockLevel: snapshotId, slots: [{ index: 0, itemType: 'A', packageId: `A-${snapshotId}` }] }],
     bufferRacks: [{ id: 'BUF1', stockLevel: 0, slots: [{ index: 0, itemType: '', packageId: null }] }],
   };
 }

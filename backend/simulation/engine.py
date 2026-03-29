@@ -5,22 +5,22 @@ import random
 import time
 from typing import Any, Optional
 
-from .layout import CELL_SIZE, GRID_HEIGHT, GRID_WIDTH, INBOUND_ZONE, OUTBOUND_ZONE, PARKING_SPOTS, build_buffer_racks, build_navigability_grid, build_primary_racks, build_warehouse
+from .layout import CELL_SIZE, DELIVERY_QUEUE_CELLS, PARKING_SPOTS, PICKUP_QUEUE_CELLS, GRID_HEIGHT, GRID_WIDTH, build_buffer_racks, build_navigability_grid, build_primary_racks, build_warehouse
 from .pathfinding import prioritized_plan, a_star
 
 
 ITEM_TYPES = ["A", "B", "C", "D", "E", "F", "G", "H", "I", "J"]
-ROBOT_COLORS = ["#d85a30", "#1d9e75", "#4c49c9", "#b5397b", "#0f6f8f"]
+ROBOT_COLORS = ["#d85a30", "#1d9e75", "#4c49c9", "#b5397b", "#0f6f8f", "#cc7a22", "#2277a3", "#7b4db3", "#2f8c4f", "#a34258"]
 POPULARITY = {"A": 40, "B": 90, "C": 40, "D": 91, "E": 83, "F": 85, "G": 73, "H": 10, "I": 7, "J": 55}
 TICK_RATE = 10
 TICKS_PER_CELL = 5
 PICKUP_DURATION = 10
 DEPOSIT_DURATION = 10
 INITIAL_STOCK_PER_RACK = 2
-INITIAL_INBOUND_QUEUE = 3
+INITIAL_INBOUND_QUEUE = 5
 REPLENISHMENT_THRESHOLD = 2
-MAX_SIMULTANEOUS_REPLENISH = 2
-MAX_TASKS_IN_FLIGHT = 9
+MAX_SIMULTANEOUS_REPLENISH = 4
+MAX_TASKS_IN_FLIGHT = 18
 MAX_EVENT_LOG = 50
 METRICS_SNAPSHOT_INTERVAL = 50
 THROUGHPUT_WINDOW = 600
@@ -107,8 +107,8 @@ class WarehouseSimulation:
         self.package_counter = 0
         self.order_counter = 0
         self.task_counter = 0
-        self.next_inbound_tick = 20
-        self.next_outbound_tick = 16
+        self.next_inbound_tick = 16
+        self.next_outbound_tick = 12
         self.packages: dict[str, PackageRecord] = {}
         self.inbound_queue: list[str] = []
         self.outbound_queue: list[OrderRecord] = []
@@ -117,7 +117,7 @@ class WarehouseSimulation:
         self.tasks: list[TaskRecord] = []
         self.robots = [
             RobotRecord(index, ROBOT_COLORS[index], dict(PARKING_SPOTS[index]), dict(PARKING_SPOTS[index]))
-            for index in range(5)
+            for index in range(len(PARKING_SPOTS))
         ]
         self.event_log: list[dict[str, Any]] = []
         self.metrics = {
@@ -206,9 +206,9 @@ class WarehouseSimulation:
             "warehouse": self.warehouse,
             "primaryRacks": [self._rack_snapshot(rack) for rack in self.primary_racks],
             "bufferRacks": [self._rack_snapshot(rack) for rack in self.buffer_racks],
-            "inboundQueue": [self._package_queue_item(package_id) for package_id in self.inbound_queue],
+            "inboundQueue": [self._package_queue_item(package_id) for package_id in self.inbound_queue if package_id in self.packages],
             "outboundQueue": [self._order_queue_item(order) for order in self.outbound_queue],
-            "waitingInbound": [self._package_queue_item(package_id) for package_id in self.waiting_inbound],
+            "waitingInbound": [self._package_queue_item(package_id) for package_id in self.waiting_inbound if package_id in self.packages],
             "waitingOutbound": [self._order_queue_item(order) for order in self.waiting_outbound],
             "popularity": POPULARITY,
             "metrics": dict(self.metrics),
@@ -241,11 +241,11 @@ class WarehouseSimulation:
 
         if self.current_tick >= self.next_inbound_tick:
             self._create_inbound_package()
-            self.next_inbound_tick = self.current_tick + self._next_interval_ticks(8.0)
+            self.next_inbound_tick = self.current_tick + self._next_interval_ticks(5.5)
 
         if self.current_tick >= self.next_outbound_tick:
             self._create_outbound_order()
-            self.next_outbound_tick = self.current_tick + self._next_interval_ticks(6.0)
+            self.next_outbound_tick = self.current_tick + self._next_interval_ticks(4.5)
 
         # Task generation and assignment — once, before robot movement
         self._generate_cross_dock_tasks()
@@ -273,23 +273,23 @@ class WarehouseSimulation:
 
     def _create_inbound_package(self) -> None:
         item_type = self._weighted_random_item()
-        package = self._new_package(item_type, "INBOUND")
+        package = self._new_package(item_type, "TRUCK_DELIVERY")
         self.inbound_queue.append(package.id)
         self.metrics["inboundReceived"] += 1
-        self._push_event("info", "inbound", f"Inbound arrival: Item {item_type} ({package.id})")
+        self._push_event("info", "truck", f"Truck delivery arrived: Item {item_type} ({package.id})")
 
     def _create_outbound_order(self) -> None:
         item_type = self._weighted_random_item()
         order = OrderRecord(id=self._next_order_id(), item_type=item_type, created_at=self.current_tick)
         self.outbound_queue.append(order)
-        self._push_event("info", "outbound", f"Outbound order: Item {item_type} ({order.id})")
+        self._push_event("info", "truck", f"Truck pickup requested: Item {item_type} ({order.id})")
 
     def _generate_store_tasks(self) -> None:
         for package_id in list(self.inbound_queue):
             if self._task_exists_for_package(package_id):
                 continue
             package = self.packages[package_id]
-            pickup_cell = self._dock_cell_for_inbound_package(package.id)
+            pickup_cell = self._truck_delivery_cell_for_package(package.id)
             if pickup_cell is None:
                 continue
             slot = self._find_storage_slot(package.item_type)
@@ -318,7 +318,7 @@ class WarehouseSimulation:
         for order in list(self.outbound_queue):
             if self._task_exists_for_order(order.id):
                 continue
-            deposit_cell = self._dock_cell_for_outbound_order(order.id)
+            deposit_cell = self._truck_pickup_cell_for_order(order.id)
             if deposit_cell is None:
                 continue
             package = next(
@@ -331,7 +331,7 @@ class WarehouseSimulation:
             )
             if not package:
                 continue
-            pickup_cell = self._dock_cell_for_inbound_package(package.id)
+            pickup_cell = self._truck_delivery_cell_for_package(package.id)
             if pickup_cell is None:
                 continue
             self.tasks.append(
@@ -346,13 +346,14 @@ class WarehouseSimulation:
                     created_at=self.current_tick,
                 )
             )
+            self._remove_waiting_inbound(package.id)
             self.needs_replan = True
 
     def _generate_retrieve_tasks(self) -> None:
         for order in list(self.outbound_queue):
             if self._task_exists_for_order(order.id):
                 continue
-            deposit_cell = self._dock_cell_for_outbound_order(order.id)
+            deposit_cell = self._truck_pickup_cell_for_order(order.id)
             if deposit_cell is None:
                 continue
             slot = self._find_item_slot(order.item_type)
@@ -381,14 +382,14 @@ class WarehouseSimulation:
                 continue
 
             if task.type in {"STORE", "CROSS_DOCK"}:
-                pickup_cell = self._dock_cell_for_inbound_package(task.package_id)
+                pickup_cell = self._truck_delivery_cell_for_package(task.package_id)
                 if pickup_cell and task.pickup_cell != pickup_cell:
                     task.pickup_options = [dict(pickup_cell)]
                     task.pickup_cell = dict(pickup_cell)
                     self.needs_replan = True
 
             if task.type in {"RETRIEVE", "CROSS_DOCK"}:
-                deposit_cell = self._dock_cell_for_outbound_order(task.order_id)
+                deposit_cell = self._truck_pickup_cell_for_order(task.order_id)
                 if deposit_cell and task.deposit_cell != deposit_cell:
                     task.deposit_options = [dict(deposit_cell)]
                     task.deposit_cell = dict(deposit_cell)
@@ -462,7 +463,7 @@ class WarehouseSimulation:
 
     def _park_idle_robots(self) -> None:
         idle_robots = [robot for robot in self.robots if not robot.task_id and robot.state == "IDLE"]
-        available_by_row = {spot["row"]: dict(spot) for spot in PARKING_SPOTS}
+        available_spots = [dict(spot) for spot in PARKING_SPOTS]
 
         for robot in sorted(idle_robots, key=lambda entry: entry.id):
             current_target = None
@@ -471,19 +472,19 @@ class WarehouseSimulation:
             elif robot.path and robot.path[-1] in PARKING_SPOTS:
                 current_target = dict(robot.path[-1])
 
-            if current_target and current_target["row"] in available_by_row:
+            if current_target and current_target in available_spots:
                 # This robot keeps ownership of its unique current/claimed spot.
-                available_by_row.pop(current_target["row"])
+                available_spots.remove(current_target)
                 if robot.cell == current_target and robot.path != [dict(robot.cell)]:
                     robot.path = [dict(robot.cell)]
                     robot.planned_path = [dict(robot.cell)]
                 continue
 
-            if not available_by_row:
+            if not available_spots:
                 continue
 
-            target = self._nearest_option(robot.cell, list(available_by_row.values()))
-            available_by_row.pop(target["row"])
+            target = self._nearest_option(robot.cell, available_spots)
+            available_spots.remove(target)
             next_path = a_star(robot.cell, target, self.navigability)
             if robot.path != next_path:
                 robot.path = next_path
@@ -685,6 +686,7 @@ class WarehouseSimulation:
             if order:
                 self.outbound_queue.remove(order)
             self._remove_waiting_outbound(task.order_id)
+            self._remove_waiting_inbound(task.package_id)
             if package is not None:
                 self.packages.pop(package.id, None)
             self.metrics["outboundCompleted"] += 1
@@ -692,7 +694,7 @@ class WarehouseSimulation:
             self._push_event(
                 "success",
                 task.type.lower(),
-                f"R{robot.id} retrieved Item {task.item_type} ({task.package_id}) to outbound dock",
+                f"R{robot.id} delivered Item {task.item_type} ({task.package_id}) to truck pickup lane",
             )
 
         task.status = "DONE"
@@ -742,12 +744,14 @@ class WarehouseSimulation:
                 for dropoff in dropoff_options:
                     trip_cost = pickup_cost + self._travel_cost(pickup, dropoff)
                     ranking = (
-                        trip_cost,
-                        pickup_cost,
-                        robot.id,
-                        pickup["row"],
-                        dropoff["row"],
-                    )
+                    trip_cost,
+                    pickup_cost,
+                    robot.id,
+                    pickup["row"],
+                    pickup["col"],
+                    dropoff["row"],
+                    dropoff["col"],
+                )
                     if best_choice is None or ranking < best_choice[0]:
                         best_choice = (ranking, robot, dict(pickup), dict(dropoff))
 
@@ -776,10 +780,16 @@ class WarehouseSimulation:
     # ── Slot / rack helpers ───────────────────────────────────────────────────
 
     def _find_storage_slot(self, item_type: str) -> Optional[dict]:
-        primary = next(rack for rack in self.primary_racks if rack["itemType"] == item_type)
-        for slot in primary["slots"]:
-            if not slot["packageId"] and not slot["reserved"]:
-                return slot
+        candidates = [
+            rack
+            for rack in self.primary_racks
+            if rack["itemType"] == item_type and any(not slot["packageId"] and not slot["reserved"] for slot in rack["slots"])
+        ]
+        candidates.sort(key=lambda rack: (rack["stockLevel"], rack["popularityRank"], rack["id"]))
+        for rack in candidates:
+            for slot in rack["slots"]:
+                if not slot["packageId"] and not slot["reserved"]:
+                    return slot
         for rack in self.buffer_racks:
             for slot in rack["slots"]:
                 if not slot["packageId"] and not slot["reserved"]:
@@ -787,9 +797,9 @@ class WarehouseSimulation:
         return None
 
     def _find_item_slot(self, item_type: str) -> Optional[dict]:
-        for rack in self.primary_racks:
-            if rack["itemType"] != item_type:
-                continue
+        primary_racks = [rack for rack in self.primary_racks if rack["itemType"] == item_type and rack["stockLevel"] > 0]
+        primary_racks.sort(key=lambda rack: (rack["popularityRank"], -rack["stockLevel"], rack["id"]))
+        for rack in primary_racks:
             for slot in rack["slots"]:
                 if slot["packageId"]:
                     return slot
@@ -873,7 +883,8 @@ class WarehouseSimulation:
         throughput = len(recent)
         self.metrics["throughputHistory"].append({"time": time_seconds, "throughput": float(throughput)})
         self.metrics["throughputHistory"] = self.metrics["throughputHistory"][-20:]
-        buffer_fill = self.metrics["stockSummary"]["buffer"] / 10 if 10 else 0
+        buffer_capacity = max(1, len(self.buffer_racks) * 5)
+        buffer_fill = self.metrics["stockSummary"]["buffer"] / buffer_capacity
         self.metrics["bufferUtilizationHistory"].append({"time": time_seconds, "value": round(buffer_fill * 100, 1)})
         self.metrics["bufferUtilizationHistory"] = self.metrics["bufferUtilizationHistory"][-20:]
 
@@ -1034,23 +1045,21 @@ class WarehouseSimulation:
     def _distance(self, a: dict, b: dict) -> float:
         return abs(a["col"] - b["col"]) + abs(a["row"] - b["row"])
 
-    def _dock_cell_for_inbound_package(self, package_id: str) -> Optional[dict]:
+    def _truck_delivery_cell_for_package(self, package_id: str) -> Optional[dict]:
         if package_id not in self.inbound_queue:
             return None
         index = self.inbound_queue.index(package_id)
-        access_cells = INBOUND_ZONE["accessCells"]
-        if index >= len(access_cells):
+        if index >= len(DELIVERY_QUEUE_CELLS):
             return None
-        return dict(access_cells[index])
+        return dict(DELIVERY_QUEUE_CELLS[index])
 
-    def _dock_cell_for_outbound_order(self, order_id: str) -> Optional[dict]:
+    def _truck_pickup_cell_for_order(self, order_id: str) -> Optional[dict]:
         for index, order in enumerate(self.outbound_queue):
             if order.id != order_id:
                 continue
-            access_cells = OUTBOUND_ZONE["accessCells"]
-            if index >= len(access_cells):
+            if index >= len(PICKUP_QUEUE_CELLS):
                 return None
-            return dict(access_cells[index])
+            return dict(PICKUP_QUEUE_CELLS[index])
         return None
 
     def _claimed_task_cells(self) -> set[tuple[int, int]]:

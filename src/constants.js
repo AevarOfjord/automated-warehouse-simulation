@@ -1,35 +1,35 @@
 export const GRID = {
-  WIDTH: 22,
+  WIDTH: 44,
   HEIGHT: 19,
   CELL_SIZE: 24,
-  CANVAS_WIDTH: 528,
+  CANVAS_WIDTH: 1056,
   CANVAS_HEIGHT: 456,
 };
 
 export const STORAGE = {
   SLOTS_PER_PRIMARY_RACK: 5,
   SLOTS_PER_BUFFER_RACK: 5,
-  PRIMARY_RACK_COUNT: 10,
-  BUFFER_RACK_COUNT: 2,
+  PRIMARY_RACK_COUNT: 16,
+  BUFFER_RACK_COUNT: 4,
   REPLENISHMENT_THRESHOLD: 2,
   ITEM_TYPES: ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J'],
 };
 
 export const EVENTS = {
   TICK_RATE: 10,
-  INBOUND_MEAN_INTERVAL_SEC: 8,
-  OUTBOUND_MEAN_INTERVAL_SEC: 6,
+  INBOUND_MEAN_INTERVAL_SEC: 5.5,
+  OUTBOUND_MEAN_INTERVAL_SEC: 4.5,
   INITIAL_STOCK_PER_RACK: 2,
-  INITIAL_INBOUND_QUEUE: 3,
-  MAX_INBOUND_QUEUE_DISPLAY: 5,
+  INITIAL_INBOUND_QUEUE: 5,
+  MAX_INBOUND_QUEUE_DISPLAY: 15,
   PICKUP_DURATION_TICKS: 10,
   DEPOSIT_DURATION_TICKS: 10,
 };
 
 export const FLEET = {
-  ROBOT_COUNT: 5,
+  ROBOT_COUNT: 10,
   REPLAN_ON_CONFLICT: true,
-  MAX_TASKS_IN_FLIGHT: 9,
+  MAX_TASKS_IN_FLIGHT: 18,
   ASSIGNMENT_INTERVAL_TICKS: 5,
 };
 
@@ -39,18 +39,23 @@ export const ROBOT = {
   DEPOSIT_DURATION_TICKS: EVENTS.DEPOSIT_DURATION_TICKS,
   PIXEL_LERP_SPEED: 0.25,
   HOME_CELLS: [
-    { col: 21, row: 7 },
-    { col: 21, row: 8 },
-    { col: 21, row: 9 },
-    { col: 21, row: 10 },
-    { col: 21, row: 11 },
+    { col: 42, row: 0 },
+    { col: 43, row: 0 },
+    { col: 42, row: 1 },
+    { col: 43, row: 1 },
+    { col: 42, row: 2 },
+    { col: 43, row: 2 },
+    { col: 42, row: 3 },
+    { col: 43, row: 3 },
+    { col: 42, row: 4 },
+    { col: 43, row: 4 },
   ],
 };
 
 export const REPLENISHMENT = {
   THRESHOLD: STORAGE.REPLENISHMENT_THRESHOLD,
   CHECK_INTERVAL_TICKS: 10,
-  MAX_SIMULTANEOUS_REPLENISH: 2,
+  MAX_SIMULTANEOUS_REPLENISH: 4,
 };
 
 export const SIMULATION = {
