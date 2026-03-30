@@ -14,7 +14,7 @@ from backend.benchmarking import benchmark_simulation
 from backend.experiments import generate_run_artifact
 from backend.simulation.control import TaskGenerationService, WarehouseControlSystem
 from backend.simulation.layout import build_navigability_grid
-from backend.simulation.engine import TICKS_PER_CELL, WarehouseSimulation
+from backend.simulation.engine import LEGAL_INVENTORY_TRANSITIONS, TICKS_PER_CELL, WarehouseSimulation
 from backend.simulation.pathfinding import Constraint, a_star, prioritized_plan
 from backend.simulation.planner import PlanPathsRequest, PlannerConfig, PlannerEnvironment, PlannerTrafficState, RollingHorizonPlanner
 
@@ -522,7 +522,7 @@ def test_expanded_layout_initializes_ten_unique_robot_home_cells() -> None:
 
     assert len(simulation.robots) == 10
     assert len(home_cells) == 10
-    assert home_cells == {(1, row) for row in range(5)} | {(44, row) for row in range(14, 19)}
+    assert home_cells == {(1, row) for row in range(5)} | {(44, row) for row in range(1, 6)}
 
 
 def test_ready_chain_moves_commit_together_without_false_blocking() -> None:
@@ -989,3 +989,80 @@ def test_dock_interiors_are_not_navigable() -> None:
     assert grid[14][3] is True
     assert grid[12][4] is True
     assert grid[0][42] is True
+
+
+def test_illegal_inventory_transition_raises() -> None:
+    import pytest
+    from backend.simulation.engine import PackageRecord
+
+    sim = WarehouseSimulation()
+    package = PackageRecord(id="pkg_test", item_type="A", location="INBOUND_QUEUE", created_at=0)
+    assert package.inventory_state == "received"
+
+    # Legal transition: received → staged
+    sim._set_package_inventory_state(package, "staged")
+    assert package.inventory_state == "staged"
+
+    # Illegal transition: staged → shipped (must go through stored/reserved/picked/packed first)
+    with pytest.raises(AssertionError, match="Illegal inventory transition"):
+        sim._set_package_inventory_state(package, "shipped")
+
+    # Confirm state was not changed by the failed transition
+    assert package.inventory_state == "staged"
+
+
+def test_legal_inventory_transitions_cover_all_states() -> None:
+    from backend.simulation.engine import INVENTORY_STATES
+
+    for state in INVENTORY_STATES:
+        assert state in LEGAL_INVENTORY_TRANSITIONS, f"State {state!r} missing from LEGAL_INVENTORY_TRANSITIONS"
+
+
+def _assert_no_package_in_multiple_queues(sim: WarehouseSimulation) -> None:
+    all_queues = {
+        "inbound_queue": set(sim.inbound_queue),
+        "staged_inbound": set(sim.staged_inbound),
+        "stow_queue": set(sim.stow_queue),
+        "stow_ready_queue": set(sim.stow_ready_queue),
+        "pick_queue": set(sim.pick_queue),
+        "pack_queue": set(sim.pack_queue),
+        "shipping_queue": set(sim.shipping_queue),
+        "shipping_ready_queue": set(sim.shipping_ready_queue),
+        "exception_queue": set(sim.exception_queue),
+    }
+    seen: dict[str, str] = {}
+    for queue_name, pkg_ids in all_queues.items():
+        for pkg_id in pkg_ids:
+            assert pkg_id not in seen, (
+                f"Package {pkg_id} appears in both {seen[pkg_id]} and {queue_name} at tick {sim.current_tick}"
+            )
+            seen[pkg_id] = queue_name
+
+
+def test_full_order_lifecycle_over_sustained_run() -> None:
+    sim = WarehouseSimulation()
+    sim.reset(seed=42, scenario_id="normal_day", policy_id="balanced")
+
+    for _ in range(500):
+        sim.step()
+
+    metrics = sim.metrics
+    assert metrics["outboundCompleted"] >= 3, (
+        f"Expected at least 3 shipped orders after 500 ticks, got {metrics['outboundCompleted']}"
+    )
+    assert metrics["onTimeCompletionRate"] >= 0.0
+    for pkg in sim.packages.values():
+        assert pkg.inventory_state in (
+            "received", "staged", "stored", "reserved", "picked", "packed", "shipped", "awaiting_inspection"
+        ), f"Package {pkg.id} has unknown state {pkg.inventory_state!r}"
+    _assert_no_package_in_multiple_queues(sim)
+
+
+def test_no_package_in_multiple_queues() -> None:
+    sim = WarehouseSimulation()
+    sim.reset(seed=99)
+    for tick in range(200):
+        sim.step()
+        if tick % 20 == 0:
+            _assert_no_package_in_multiple_queues(sim)
+    _assert_no_package_in_multiple_queues(sim)

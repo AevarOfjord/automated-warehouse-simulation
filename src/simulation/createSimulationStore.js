@@ -101,7 +101,7 @@ function createStaticWarehouse() {
     ],
     parkingSpots: [
       ...Array.from({ length: 5 }, (_, index) => ({ col: 1, row: index })),
-      ...Array.from({ length: 5 }, (_, index) => ({ col: 44, row: index + 14 })),
+      ...Array.from({ length: 5 }, (_, index) => ({ col: 44, row: index + 1 })),
     ],
     storageLocationClasses: [
       { id: 'fast_pick', label: 'Fast pick' },
@@ -114,12 +114,38 @@ function createStaticWarehouse() {
       {
         id: 'CROSS-1',
         label: 'West crossing',
-        cells: [{ col: 10, row: 11 }, { col: 10, row: 12 }],
-        bufferCells: [{ col: 9, row: 11 }, { col: 11, row: 11 }],
+        cells: [11, 12, 13, 14].map((row) => ({ col: 10, row })),
+        bufferCells: [11, 12, 13, 14].flatMap((row) => [{ col: 9, row }, { col: 11, row }]),
+      },
+      {
+        id: 'CROSS-2',
+        label: 'Central-west crossing',
+        cells: [11, 12, 13, 14].map((row) => ({ col: 18, row })),
+        bufferCells: [11, 12, 13, 14].flatMap((row) => [{ col: 17, row }, { col: 19, row }]),
+      },
+      {
+        id: 'CROSS-3',
+        label: 'Central-east crossing',
+        cells: [11, 12, 13, 14].map((row) => ({ col: 26, row })),
+        bufferCells: [11, 12, 13, 14].flatMap((row) => [{ col: 25, row }, { col: 27, row }]),
+      },
+      {
+        id: 'CROSS-4',
+        label: 'East crossing',
+        cells: [11, 12, 13, 14].map((row) => ({ col: 34, row })),
+        bufferCells: [11, 12, 13, 14].flatMap((row) => [{ col: 33, row }, { col: 35, row }]),
       },
     ],
-    slowZones: [{ id: 'ZONE-STATION', label: 'Station apron', cells: [{ col: 5, row: 12 }, { col: 6, row: 12 }] }],
-    sharedAreas: [{ id: 'AREA-STATIONS', label: 'Worker handoff corridor', cells: [{ col: 5, row: 12 }, { col: 6, row: 12 }] }],
+    slowZones: [{
+      id: 'ZONE-STATION',
+      label: 'Station apron',
+      cells: [11, 12, 13, 14].flatMap((row) => Array.from({ length: 37 }, (_, i) => ({ col: i + 4, row }))),
+    }],
+    sharedAreas: [{
+      id: 'AREA-STATIONS',
+      label: 'Worker handoff corridor',
+      cells: [11, 12, 13, 14].flatMap((row) => Array.from({ length: 37 }, (_, i) => ({ col: i + 4, row }))),
+    }],
   };
 }
 

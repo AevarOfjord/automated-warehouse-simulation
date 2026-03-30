@@ -28,7 +28,7 @@ It is not yet a fulfillment-operations simulator in the Amazon-style sense. It s
 | Area | Current Behavior | Primary Files |
 |------|------------------|---------------|
 | API boundary | Backend exposes `/health`, `/frame`, `/dashboard`, `/reset`, `/pause`, `/resume`, `/speed` | `backend/app.py`, `backend/models.py` |
-| Physical layout | Warehouse is `44x19` with 5 shared truck docks, 16 primary racks, 4 buffer racks, and 10 parking spots | `backend/simulation/layout.py` |
+| Physical layout | Warehouse is `46x19` with 5 shared truck docks, 16 primary racks, 4 buffer racks, and 10 parking spots | `backend/simulation/layout.py` |
 | Simulation core | One engine owns task generation, robot state, routing decisions, metrics, and snapshots | `backend/simulation/engine.py` |
 | Routing | Prioritized planning with time-aware A* and multi-robot coordination | `backend/simulation/pathfinding.py` |
 | Frontend runtime | Browser polls backend state through a dedicated store instead of React frame state | `src/simulation/createSimulationStore.js` |

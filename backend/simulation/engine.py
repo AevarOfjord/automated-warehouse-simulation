@@ -6,7 +6,11 @@ import time
 from typing import Any, Optional
 
 from .control import WarehouseControlSystem
-from .layout import CELL_SIZE, PARKING_SPOTS, GRID_HEIGHT, GRID_WIDTH, build_buffer_racks, build_navigability_grid, build_primary_racks, build_warehouse
+from .layout import (
+    CELL_SIZE, PARKING_SPOTS, GRID_HEIGHT, GRID_WIDTH,
+    RECEIVING_STATION, STOW_STATION, PICK_STATION, PACK_STATION, SHIPPING_STATION,
+    build_buffer_racks, build_navigability_grid, build_primary_racks, build_warehouse,
+)
 from .planner import PlanPathsRequest, PlannerConfig, PlannerEnvironment, PlannerTrafficState, RollingHorizonPlanner
 from .policies import policy_bundle
 from .scenarios import scenario_profile
@@ -16,6 +20,16 @@ ITEM_TYPES = ["A", "B", "C", "D", "E", "F", "G", "H", "I", "J"]
 ROBOT_COLORS = ["#d85a30", "#1d9e75", "#4c49c9", "#b5397b", "#0f6f8f", "#cc7a22", "#2277a3", "#7b4db3", "#2f8c4f", "#a34258"]
 POPULARITY = {"A": 40, "B": 90, "C": 40, "D": 91, "E": 83, "F": 85, "G": 73, "H": 10, "I": 7, "J": 55}
 INVENTORY_STATES = ("received", "staged", "stored", "reserved", "picked", "packed", "shipped", "awaiting_inspection")
+LEGAL_INVENTORY_TRANSITIONS: dict[str, frozenset[str]] = {
+    "received": frozenset({"staged", "reserved", "awaiting_inspection"}),
+    "staged": frozenset({"stored", "reserved", "awaiting_inspection"}),
+    "stored": frozenset({"reserved", "awaiting_inspection"}),
+    "reserved": frozenset({"picked", "awaiting_inspection"}),
+    "picked": frozenset({"packed", "awaiting_inspection"}),
+    "packed": frozenset({"shipped", "awaiting_inspection"}),
+    "shipped": frozenset(),
+    "awaiting_inspection": frozenset({"received", "staged", "stored", "picked", "packed", "shipped"}),
+}
 ORDER_STATUSES = ("queued", "allocated", "picking", "packing", "ready_to_ship", "shipped", "exception")
 NORMAL_STORAGE_CLASSES = ("fast_pick", "reserve", "overflow")
 SPECIAL_STORAGE_CLASSES = ("quarantine", "exception_inventory")
@@ -368,6 +382,8 @@ class WarehouseSimulation:
         self._choke_point_set: set[tuple[int, int]] = set()
         self._dock_buffer_cell_set: set[tuple[int, int]] = set()
         self._dock_cell_to_id: dict[tuple[int, int], str] = {}
+        self._active_tasks_by_package_id: dict[str, str] = {}
+        self._active_tasks_by_order_id: dict[str, set[str]] = {}
         if not hasattr(self, "planner"):
             self.planner = RollingHorizonPlanner(PlannerConfig(planning_window=120, commit_horizon=12))
         self.snapshot_counter = snapshot_counter
@@ -458,17 +474,12 @@ class WarehouseSimulation:
                 self._set_robot_health(robot, "degraded", "scenario_degraded", DEGRADED_RECOVERY_TICKS)
 
     def _build_stations(self) -> list[StationRecord]:
-        staging_cells = self.warehouse["receivingStaging"]["cells"]
-        staging_service = self.warehouse["receivingStaging"]["serviceCells"]
-        blocks = [staging_cells[index:index + 4] for index in range(0, len(staging_cells), 4)]
-        service_blocks = [staging_service[index:index + 4] for index in range(0, len(staging_service), 4)]
-
         station_specs = [
-            ("station-receiving", "Receiving", "receiving", blocks[0], service_blocks[0], RECEIVING_SERVICE_DURATION),
-            ("station-stow", "Stow", "stow", blocks[1], service_blocks[1], STOW_SERVICE_DURATION),
-            ("station-pick", "Pick", "pick", blocks[2], service_blocks[2], PICK_SERVICE_DURATION),
-            ("station-pack", "Pack", "pack", blocks[3], service_blocks[3], PACK_SERVICE_DURATION),
-            ("station-shipping", "Shipping", "shipping", blocks[4], service_blocks[4], SHIPPING_SERVICE_DURATION),
+            ("station-receiving", "Receiving", "receiving", RECEIVING_STATION["queueCells"], RECEIVING_STATION["serviceCells"], RECEIVING_SERVICE_DURATION),
+            ("station-stow", "Stow", "stow", STOW_STATION["queueCells"], STOW_STATION["serviceCells"], STOW_SERVICE_DURATION),
+            ("station-pick", "Pick", "pick", PICK_STATION["queueCells"], PICK_STATION["serviceCells"], PICK_SERVICE_DURATION),
+            ("station-pack", "Pack", "pack", PACK_STATION["queueCells"], PACK_STATION["serviceCells"], PACK_SERVICE_DURATION),
+            ("station-shipping", "Shipping", "shipping", SHIPPING_STATION["queueCells"], SHIPPING_STATION["serviceCells"], SHIPPING_SERVICE_DURATION),
             (
                 "station-exception",
                 "Exception",
@@ -922,11 +933,34 @@ class WarehouseSimulation:
         self._push_event("info", "truck", f"Truck delivery arrived: Item {item_type} ({package.id})")
 
     def _create_outbound_order(self) -> None:
+        if self.generator.random() < 0.20:
+            self._create_multi_line_order()
+            return
         item_type = self._weighted_random_item()
         self._record_demand_signal(item_type)
         order = self._new_order(item_type)
         self.outbound_queue.append(order)
         self._push_event("info", "order", f"Outbound order queued: Item {item_type} ({order.id})")
+
+    def _create_multi_line_order(self) -> None:
+        n_lines = self.generator.randint(2, 3)
+        item_types = self.generator.sample(ITEM_TYPES, n_lines)
+        priority = "rush" if self.generator.random() < 0.15 else "normal"
+        sla_seconds = 18 if priority == "rush" else 32
+        order = OrderRecord(
+            id=self._next_order_id(),
+            priority=priority,
+            created_at=self.current_tick,
+            status="queued",
+            line_items=[OrderLineRecord(item_type=t, quantity=1) for t in item_types],
+            sla_tick=self.current_tick + max(TICK_RATE * 4, int(round(sla_seconds * TICK_RATE))),
+            queue_entered_at=self.current_tick,
+        )
+        self.orders[order.id] = order
+        for item_type in item_types:
+            self._record_demand_signal(item_type)
+        self.outbound_queue.append(order)
+        self._push_event("info", "order", f"Multi-line outbound order queued: {n_lines} items ({order.id})")
 
     def _generate_store_tasks(self) -> None:
         stow_station = self._station("stow")
@@ -940,7 +974,7 @@ class WarehouseSimulation:
                 continue
             self._reserve_slot(slot, package_id)
             rack = self._rack_by_slot_id[slot["id"]]
-            self.tasks.append(
+            self._register_task(
                 TaskRecord(
                     id=self._next_task_id(),
                     type="STORE",
@@ -970,7 +1004,7 @@ class WarehouseSimulation:
             if pickup_cell is None:
                 continue
             deposit_cell = dict(service_cells[next_stage_slot])
-            self.tasks.append(
+            self._register_task(
                 TaskRecord(
                     id=self._next_task_id(),
                     type="STAGE",
@@ -1006,7 +1040,7 @@ class WarehouseSimulation:
                 continue
             self._mark_order_allocated(order)
             self._set_package_inventory_state(package, "reserved")
-            self.tasks.append(
+            self._register_task(
                 TaskRecord(
                     id=self._next_task_id(),
                     type="CROSS_DOCK",
@@ -1026,32 +1060,38 @@ class WarehouseSimulation:
         for order in list(self.outbound_queue):
             if order.status not in {"queued", "allocated"}:
                 continue
-            if self._task_exists_for_order(order.id):
-                continue
-            slot = self._find_item_slot(order.item_type)
-            if not slot:
-                self._ensure_waiting_outbound(order)
-                continue
-            package = self.packages.get(slot["packageId"] or "")
-            if package is not None:
-                self._set_package_inventory_state(package, "reserved")
-                package.order_id = order.id
-            self._mark_order_allocated(order)
-            self.tasks.append(
-                TaskRecord(
-                    id=self._next_task_id(),
-                    type="RETRIEVE",
-                    item_type=order.item_type,
-                    package_id=slot["packageId"] or "",
-                    order_id=order.id,
-                    source_slot_id=slot["id"],
-                    pickup_options=[dict(c) for c in slot["accessCells"]],
-                    deposit_options=[dict(cell) for cell in pick_station.service_cells],
-                    created_at=self.current_tick,
+            for line in order.line_items:
+                if line.allocated_quantity >= line.quantity:
+                    continue
+                slot = self._find_item_slot(line.item_type)
+                if not slot:
+                    self._ensure_waiting_outbound(order)
+                    continue
+                if self._task_exists_for_package(slot["packageId"] or ""):
+                    continue
+                package = self.packages.get(slot["packageId"] or "")
+                if package is not None:
+                    self._set_package_inventory_state(package, "reserved")
+                    package.order_id = order.id
+                line.allocated_quantity += 1
+                if order.status == "queued":
+                    order.allocated_at = self.current_tick
+                self._mark_order_status(order.id, "allocated")
+                self._register_task(
+                    TaskRecord(
+                        id=self._next_task_id(),
+                        type="RETRIEVE",
+                        item_type=line.item_type,
+                        package_id=slot["packageId"] or "",
+                        order_id=order.id,
+                        source_slot_id=slot["id"],
+                        pickup_options=[dict(c) for c in slot["accessCells"]],
+                        deposit_options=[dict(cell) for cell in pick_station.service_cells],
+                        created_at=self.current_tick,
+                    )
                 )
-            )
-            self._remove_waiting_outbound(order.id)
-            self._request_replan()
+                self._remove_waiting_outbound(order.id)
+                self._request_replan()
 
     def _generate_ship_tasks(self) -> None:
         shipping_station = self._station("shipping")
@@ -1064,7 +1104,7 @@ class WarehouseSimulation:
             deposit_cell = self._truck_pickup_cell_for_package(package_id)
             if deposit_cell is None:
                 continue
-            self.tasks.append(
+            self._register_task(
                 TaskRecord(
                     id=self._next_task_id(),
                     type="SHIP",
@@ -1134,7 +1174,7 @@ class WarehouseSimulation:
                 continue
             self._reserve_slot(target_slot, source_slot["packageId"] or "")
             target_rack = self._rack_by_slot_id[target_slot["id"]]
-            self.tasks.append(
+            self._register_task(
                 TaskRecord(
                     id=self._next_task_id(),
                     type="REPLENISH",
@@ -1495,7 +1535,7 @@ class WarehouseSimulation:
             self._clear_slot(task.source_slot_id)
         package.location = "ROBOT"
         package.robot_id = robot.id
-        next_state = "picked" if task.order_id else package.inventory_state
+        next_state = "picked" if task.type in {"RETRIEVE", "CROSS_DOCK"} else package.inventory_state
         self._set_package_inventory_state(package, next_state)
         robot.carrying_package_id = package.id
 
@@ -1561,6 +1601,7 @@ class WarehouseSimulation:
                 f"R{robot.id} moved Item {task.item_type} ({task.package_id}) from shipping staging to truck pickup lane",
             )
 
+        self._deregister_task(task)
         task.status = "DONE"
         task.completed_at = self.current_tick
         robot.task_id = ""
@@ -1785,11 +1826,28 @@ class WarehouseSimulation:
     def _active_task_count(self) -> int:
         return sum(1 for task in self.tasks if task.status not in {"DONE", "CANCELLED"})
 
+    def _register_task(self, task: "TaskRecord") -> None:
+        self.tasks.append(task)
+        if task.package_id:
+            self._active_tasks_by_package_id[task.package_id] = task.id
+        if task.order_id:
+            self._active_tasks_by_order_id.setdefault(task.order_id, set()).add(task.id)
+
+    def _deregister_task(self, task: "TaskRecord") -> None:
+        if task.package_id:
+            self._active_tasks_by_package_id.pop(task.package_id, None)
+        if task.order_id:
+            active = self._active_tasks_by_order_id.get(task.order_id)
+            if active is not None:
+                active.discard(task.id)
+                if not active:
+                    del self._active_tasks_by_order_id[task.order_id]
+
     def _task_exists_for_package(self, package_id: str) -> bool:
-        return any(task.package_id == package_id and task.status != "DONE" for task in self.tasks if package_id)
+        return bool(package_id and package_id in self._active_tasks_by_package_id)
 
     def _task_exists_for_order(self, order_id: str) -> bool:
-        return any(task.order_id == order_id and task.status != "DONE" for task in self.tasks if order_id)
+        return bool(order_id and self._active_tasks_by_order_id.get(order_id))
 
     def _get_task(self, task_id: str) -> Optional[TaskRecord]:
         return next((task for task in self.tasks if task.id == task_id and task.status != "DONE"), None)
@@ -2337,12 +2395,23 @@ class WarehouseSimulation:
         return next((worker for worker in self.workers if worker.station_id == station.id), None)
 
     def _station_handoff_blocked(self, station: StationRecord) -> bool:
-        occupied = {(robot.cell["col"], robot.cell["row"]) for robot in self.robots}
         station_cells = {
             *((cell["col"], cell["row"]) for cell in station.service_cells),
             *((cell["col"], cell["row"]) for cell in station.queue_cells),
         }
-        return bool(occupied & station_cells)
+        for robot in self.robots:
+            pos = (robot.cell["col"], robot.cell["row"])
+            if pos not in station_cells:
+                continue
+            # Transit robots (still moving through the cell) do not block station service.
+            if robot.move_timer > 0:
+                continue
+            # Robots that are settled on a station cell but not performing work here
+            # (e.g. IDLE, TO_PICKUP heading elsewhere) do not block the station.
+            if robot.state not in {"PICKING", "DROPPING"}:
+                continue
+            return True
+        return False
 
     def _service_ticks_for_station_work(self, station: StationRecord, worker: WorkerRecord, work_id: str) -> int:
         ticks = max(1, int(round(station.service_time_ticks / max(worker.efficiency, 0.65))))
@@ -2484,7 +2553,16 @@ class WarehouseSimulation:
             self._enqueue_package(self.shipping_queue, package.id)
             self.metrics["workflowCounts"]["packed"] += 1
             if package.order_id:
-                self._mark_order_status(package.order_id, "ready_to_ship")
+                order = self.orders.get(package.order_id)
+                all_lines_packed = order is not None and all(
+                    pkg.inventory_state in {"packed", "shipped"}
+                    for pkg in self.packages.values()
+                    if pkg.order_id == package.order_id
+                )
+                if all_lines_packed:
+                    self._mark_order_status(package.order_id, "ready_to_ship")
+                else:
+                    self._mark_order_status(package.order_id, "packing")
             self._push_event("info", "pack", f"Item {package.item_type} ({package.id}) packed and queued for shipping")
             return
 
@@ -2574,8 +2652,15 @@ class WarehouseSimulation:
         self.demand_history = [entry for entry in self.demand_history if entry[0] >= cutoff]
 
     def _set_package_inventory_state(self, package: PackageRecord, state: str) -> None:
-        if state in INVENTORY_STATES:
-            package.inventory_state = state
+        current = package.inventory_state
+        if state == current:
+            return
+        allowed = LEGAL_INVENTORY_TRANSITIONS.get(current, frozenset())
+        assert state in allowed, (
+            f"Illegal inventory transition for {package.id}: {current!r} → {state!r}. "
+            f"Allowed: {sorted(allowed)}"
+        )
+        package.inventory_state = state
 
     def _mark_order_allocated(self, order: OrderRecord) -> None:
         if order.status == "queued":

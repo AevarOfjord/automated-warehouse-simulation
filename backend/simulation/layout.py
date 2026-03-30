@@ -58,7 +58,7 @@ TRUCK_DOCKS = [
 
 PARKING_SPOTS = (
     [{"col": 1, "row": row} for row in range(0, 5)]
-    + [{"col": 44, "row": row} for row in range(14, 19)]
+    + [{"col": 44, "row": row} for row in range(1, 6)]
 )
 
 RECEIVING_STAGING = {
@@ -137,6 +137,33 @@ SHARED_AREAS = [
         "cells": [{"col": col, "row": row} for row in range(11, 15) for col in range(4, 41)],
     },
 ]
+
+
+# Station constants — each station occupies one dock block's column range.
+# Queue cells are at row 13 (staging row), service cells at row 12.
+# All five stations sit in the dock approach corridor. Moving them out of this
+# zone requires the grid expansion in A3 (46×19 is too tight: rows 7-11 are
+# occupied by the lower rack group, leaving only this corridor with contiguous space).
+RECEIVING_STATION = {
+    "queueCells": [{"col": col, "row": 13} for col in range(5, 9)],
+    "serviceCells": [{"col": col, "row": 12} for col in range(5, 9)],
+}
+STOW_STATION = {
+    "queueCells": [{"col": col, "row": 13} for col in range(13, 17)],
+    "serviceCells": [{"col": col, "row": 12} for col in range(13, 17)],
+}
+PICK_STATION = {
+    "queueCells": [{"col": col, "row": 13} for col in range(21, 25)],
+    "serviceCells": [{"col": col, "row": 12} for col in range(21, 25)],
+}
+PACK_STATION = {
+    "queueCells": [{"col": col, "row": 13} for col in range(29, 33)],
+    "serviceCells": [{"col": col, "row": 12} for col in range(29, 33)],
+}
+SHIPPING_STATION = {
+    "queueCells": [{"col": col, "row": 13} for col in range(37, 41)],
+    "serviceCells": [{"col": col, "row": 12} for col in range(37, 41)],
+}
 
 
 def _flatten_dock_cells(key: str, slot_order: list[int]) -> list[dict]:
