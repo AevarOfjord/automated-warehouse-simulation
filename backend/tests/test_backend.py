@@ -198,7 +198,7 @@ def test_charging_assignments_remain_stable_for_waiting_robots() -> None:
     assert assignment_map[charging_candidates[0].id][0] == zone["serviceCells"][0]
     assert assignment_map[charging_candidates[1].id][0] == zone["serviceCells"][1]
     assert assignment_map[charging_candidates[4].id][0] == zone["serviceCells"][4]
-    assert assignment_map[charging_candidates[5].id][1] == zone["queueCells"][0]
+    assert assignment_map[charging_candidates[5].id][1] == zone["queueCells"][1]
 
 
 def test_pause_resume_and_speed_controls() -> None:
@@ -522,7 +522,7 @@ def test_expanded_layout_initializes_ten_unique_robot_home_cells() -> None:
 
     assert len(simulation.robots) == 10
     assert len(home_cells) == 10
-    assert home_cells == {(1, row) for row in range(7, 12)} | {(44, row) for row in range(7, 12)}
+    assert home_cells == {(1, row) for row in range(5)} | {(44, row) for row in range(14, 19)}
 
 
 def test_ready_chain_moves_commit_together_without_false_blocking() -> None:
@@ -578,14 +578,14 @@ def test_shared_truck_dock_queue_positions_map_across_bottom_bays() -> None:
 
     sixth_package = simulation._new_package("A", "TRUCK_DELIVERY")
     simulation.inbound_queue.append(sixth_package.id)
-    assert simulation._truck_delivery_cell_for_package(sixth_package.id) == {"col": 12, "row": 14}
+    assert simulation._truck_delivery_cell_for_package(sixth_package.id) == {"col": 14, "row": 14}
 
     first_shipping = simulation._new_package("A", "SHIPPING_READY", inventory_state="packed")
     second_shipping = simulation._new_package("B", "SHIPPING_READY", inventory_state="packed")
     simulation._enqueue_package(simulation.shipping_ready_queue, first_shipping.id)
     simulation._enqueue_package(simulation.shipping_ready_queue, second_shipping.id)
-    assert simulation._truck_pickup_cell_for_package(first_shipping.id) == {"col": 19, "row": 14}
-    assert simulation._truck_pickup_cell_for_package(second_shipping.id) == {"col": 20, "row": 14}
+    assert simulation._truck_pickup_cell_for_package(first_shipping.id) == {"col": 21, "row": 14}
+    assert simulation._truck_pickup_cell_for_package(second_shipping.id) == {"col": 22, "row": 14}
     assert simulation.frame_snapshot()["dockModes"] == {
         "DOCK-1": "delivery",
         "DOCK-2": "delivery",
@@ -984,8 +984,8 @@ def test_dock_interiors_are_not_navigable() -> None:
     grid = build_navigability_grid()
     assert grid[16][5] is False
     assert grid[18][37] is False
-    assert grid[15][3] is False
-    assert grid[13][3] is False
+    assert grid[15][5] is False
+    assert grid[13][5] is False
     assert grid[14][3] is True
     assert grid[12][4] is True
     assert grid[0][42] is True

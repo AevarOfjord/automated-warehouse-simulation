@@ -121,7 +121,7 @@ function createDashboard() {
       },
       oneWayAisles: [{ row: 5, colStart: 4, colEnd: 41, direction: 'east' }],
       chokePoints: [{ col: 18, row: 5 }],
-      parkingSpots: [{ col: 1, row: 7 }, { col: 44, row: 7 }],
+      parkingSpots: [{ col: 1, row: 0 }, { col: 44, row: 14 }],
       storageLocationClasses: [{ id: 'fast_pick', label: 'Fast pick' }, { id: 'reserve', label: 'Reserve' }],
       workerPriorityCrossings: [{ id: 'CROSS-1', label: 'West crossing', cells: [{ col: 10, row: 11 }], bufferCells: [{ col: 9, row: 11 }] }],
       slowZones: [{ id: 'ZONE-STATION', label: 'Station apron', cells: [{ col: 5, row: 12 }] }],

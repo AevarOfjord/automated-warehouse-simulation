@@ -57,8 +57,8 @@ TRUCK_DOCKS = [
 ]
 
 PARKING_SPOTS = (
-    [{"col": 1, "row": row} for row in range(7, 12)]
-    + [{"col": 44, "row": row} for row in range(7, 12)]
+    [{"col": 1, "row": row} for row in range(0, 5)]
+    + [{"col": 44, "row": row} for row in range(14, 19)]
 )
 
 RECEIVING_STAGING = {

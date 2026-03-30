@@ -53,8 +53,8 @@ function createWarehouse() {
     ],
     chokePoints: [{ col: 18, row: 5 }, { col: 26, row: 5 }, { col: 34, row: 5 }],
     parkingSpots: [
-      ...Array.from({ length: 5 }, (_, index) => ({ col: 1, row: index + 7 })),
-      ...Array.from({ length: 5 }, (_, index) => ({ col: 44, row: index + 7 })),
+      ...Array.from({ length: 5 }, (_, index) => ({ col: 1, row: index })),
+      ...Array.from({ length: 5 }, (_, index) => ({ col: 44, row: index + 14 })),
     ],
   };
 }

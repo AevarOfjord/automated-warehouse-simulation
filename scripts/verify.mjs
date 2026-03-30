@@ -125,7 +125,7 @@ async function runRuntimeAdapterVerification() {
       maintenanceArea: { label: 'Maintenance', cells: [{ col: 0, row: 7 }, { col: 0, row: 8 }, { col: 0, row: 9 }, { col: 0, row: 10 }, { col: 0, row: 11 }], serviceCells: [{ col: 0, row: 7 }, { col: 0, row: 8 }, { col: 0, row: 9 }], queueCells: [{ col: 0, row: 10 }, { col: 0, row: 11 }] },
       oneWayAisles: [{ row: 5, colStart: 4, colEnd: 41, direction: 'east' }],
       chokePoints: [{ col: 18, row: 5 }],
-      parkingSpots: [{ col: 1, row: 7 }, { col: 44, row: 7 }],
+      parkingSpots: [{ col: 1, row: 0 }, { col: 44, row: 14 }],
     },
     primaryRacks: [],
     bufferRacks: [],

@@ -91,7 +91,7 @@ function createDashboardState() {
       workerPriorityCrossings: [{ id: 'CROSS-1', label: 'West crossing', cells: [{ col: 10, row: 11 }], bufferCells: [{ col: 9, row: 11 }] }],
       slowZones: [{ id: 'ZONE-STATION', label: 'Station apron', cells: [{ col: 5, row: 12 }] }],
       sharedAreas: [{ id: 'AREA-STATIONS', label: 'Worker handoff corridor', cells: [{ col: 5, row: 12 }] }],
-      parkingSpots: [{ col: 1, row: 7 }, { col: 44, row: 7 }],
+      parkingSpots: [{ col: 1, row: 0 }, { col: 44, row: 14 }],
     },
     dockModes: { 'DOCK-1': 'idle' },
     primaryRacks: [],
