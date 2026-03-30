@@ -10,6 +10,30 @@ STRAIGHT_MOVE_COST = 1.0
 TURN_COST = 0.12
 ROUTE_DEVIATION_COST = 0.16
 MAX_WAIT_STREAK = 3
+DYNAMIC_CONGESTION_MULTIPLIER = 0.28
+
+
+def _transition_allowed(
+    current: dict,
+    nxt: dict,
+    one_way_aisles: Optional[list[dict]],
+) -> bool:
+    if not one_way_aisles or (current["col"] == nxt["col"] and current["row"] == nxt["row"]):
+        return True
+    dc = nxt["col"] - current["col"]
+    dr = nxt["row"] - current["row"]
+    if dr != 0:
+        return True
+    for aisle in one_way_aisles:
+        if current["row"] != aisle["row"] or nxt["row"] != aisle["row"]:
+            continue
+        if not (aisle["colStart"] <= current["col"] <= aisle["colEnd"] and aisle["colStart"] <= nxt["col"] <= aisle["colEnd"]):
+            continue
+        if aisle["direction"] == "east" and dc < 0:
+            return False
+        if aisle["direction"] == "west" and dc > 0:
+            return False
+    return True
 
 
 @dataclass(frozen=True)
@@ -77,6 +101,8 @@ def a_star(
     robot_id: int = -1,
     max_horizon: int = 120,
     preferred_path: Optional[list[dict]] = None,
+    one_way_aisles: Optional[list[dict]] = None,
+    cell_cost_fn=None,
 ) -> list[dict]:
     """A* with parent-pointer path reconstruction.
 
@@ -119,6 +145,8 @@ def a_star(
 
         for nxt in neighbors(current, navigability):
             next_t = time_step + 1
+            if not _transition_allowed(current, nxt, one_way_aisles):
+                continue
             if _violates_constraint(robot_id, current, nxt, next_t, constraints):
                 continue
             dc = nxt["col"] - current["col"]
@@ -135,7 +163,10 @@ def a_star(
             deviation_cost = 0.0
             if next_t < len(preferred_keys) and preferred_keys[next_t] != cell_key(nxt):
                 deviation_cost = ROUTE_DEVIATION_COST
-            next_cost = cost + move_cost + turn_cost + deviation_cost
+            congestion_cost = 0.0
+            if cell_cost_fn is not None:
+                congestion_cost = DYNAMIC_CONGESTION_MULTIPLIER * float(cell_cost_fn(current, nxt, next_t))
+            next_cost = cost + move_cost + turn_cost + deviation_cost + congestion_cost
             next_key = (nxt["col"], nxt["row"], next_t, dc, dr, next_wait_streak)
             if best_cost.get(next_key, float("inf")) <= next_cost:
                 continue
@@ -156,9 +187,18 @@ def _reserve_path(
     edge_reservations: dict[tuple[int, int, int, int, int], int],
     robot_id: int,
     path: list[dict],
+    choke_points: Optional[set[tuple[int, int]]] = None,
+    buffered_cells: Optional[set[tuple[int, int]]] = None,
 ) -> None:
     for index, cell in enumerate(path):
         reservations[(cell["col"], cell["row"], index)] = robot_id
+        if choke_points and (cell["col"], cell["row"]) in choke_points:
+            for dt in (-1, 1):
+                hold_t = index + dt
+                if hold_t >= 0:
+                    reservations[(cell["col"], cell["row"], hold_t)] = robot_id
+        if buffered_cells and (cell["col"], cell["row"]) in buffered_cells:
+            reservations[(cell["col"], cell["row"], index + 1)] = robot_id
         if index:
             previous = path[index - 1]
             edge_reservations[(previous["col"], previous["row"], cell["col"], cell["row"], index)] = robot_id
@@ -178,6 +218,11 @@ def prioritized_plan(
     navigability: list[list[bool]],
     fixed_paths: Optional[dict[int, list[dict]]] = None,
     preferred_paths: Optional[dict[int, list[dict]]] = None,
+    one_way_aisles: Optional[list[dict]] = None,
+    cell_cost_fn=None,
+    choke_points: Optional[set[tuple[int, int]]] = None,
+    buffered_cells: Optional[set[tuple[int, int]]] = None,
+    max_horizon: int = 120,
 ) -> tuple[dict[int, list[dict]], int, int]:
     reservations: dict[tuple[int, int, int], int] = {}
     edge_reservations: dict[tuple[int, int, int, int, int], int] = {}
@@ -186,7 +231,7 @@ def prioritized_plan(
     total_nodes = sum(len(path) for path in planned.values())
 
     for robot_id, path in planned.items():
-        _reserve_path(reservations, edge_reservations, robot_id, path)
+        _reserve_path(reservations, edge_reservations, robot_id, path, choke_points, buffered_cells)
 
     ordered = sorted(
         active,
@@ -225,12 +270,15 @@ def prioritized_plan(
             navigability,
             constraints,
             robot["id"],
+            max_horizon=max_horizon,
             preferred_path=(preferred_paths or {}).get(robot["id"]),
+            one_way_aisles=one_way_aisles,
+            cell_cost_fn=cell_cost_fn,
         )
         if len(path) == 1 and robot["cell"] != goals[robot["id"]]:
             conflicts_resolved += 1
         planned[robot["id"]] = path
         total_nodes += len(path)
-        _reserve_path(reservations, edge_reservations, robot["id"], path)
+        _reserve_path(reservations, edge_reservations, robot["id"], path, choke_points, buffered_cells)
 
     return planned, conflicts_resolved, total_nodes

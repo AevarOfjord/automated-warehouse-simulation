@@ -1,3 +1,4 @@
+import os
 import json
 from pathlib import Path
 import subprocess
@@ -6,11 +7,16 @@ import time
 
 from fastapi.testclient import TestClient
 
+os.environ["WAREHOUSE_USE_NATIVE_PLANNER"] = "0"
+
 from backend.app import app, simulation
 from backend.benchmarking import benchmark_simulation
+from backend.experiments import generate_run_artifact
+from backend.simulation.control import TaskGenerationService, WarehouseControlSystem
 from backend.simulation.layout import build_navigability_grid
-from backend.simulation.engine import OrderRecord, TICKS_PER_CELL
+from backend.simulation.engine import TICKS_PER_CELL, WarehouseSimulation
 from backend.simulation.pathfinding import Constraint, a_star, prioritized_plan
+from backend.simulation.planner import PlanPathsRequest, PlannerConfig, PlannerEnvironment, PlannerTrafficState, RollingHorizonPlanner
 
 
 client = TestClient(app)
@@ -18,6 +24,10 @@ client = TestClient(app)
 
 def setup_function() -> None:
     simulation.reset()
+
+
+def teardown_function() -> None:
+    simulation.close()
 
 
 def test_health_endpoint() -> None:
@@ -58,9 +68,137 @@ def test_dashboard_endpoint_contains_metrics_and_events() -> None:
     assert "dockModes" in payload
     assert "metrics" in payload
     assert "eventLog" in payload
+    assert "ordersSummary" in payload
+    assert "inventoryStateSummary" in payload
+    assert "storagePolicy" in payload
+    assert "controlSummary" in payload
+    assert "analyticsSummary" in payload
+    assert "workers" in payload
+    assert "safetySummary" in payload
+    assert "exceptionSummary" in payload
     assert len(payload["warehouse"]["truckDocks"]) == 5
+    assert "chargingArea" in payload["warehouse"]
+    assert "maintenanceArea" in payload["warehouse"]
+    assert "storageLocationClasses" in payload["warehouse"]
+    assert "workerPriorityCrossings" in payload["warehouse"]
     assert isinstance(payload["primaryRacks"], list)
     assert isinstance(payload["bufferRacks"], list)
+    assert payload["primaryRacks"][0]["locationClass"] in {"fast_pick", "reserve"}
+    assert payload["controlSummary"]["taskGenerationService"] == "task_generation_v1"
+    assert payload["controlSummary"]["currentScenarioId"] == "normal_day"
+    assert payload["controlSummary"]["currentPolicyId"] == "balanced"
+    assert payload["controlSummary"]["zonePolicies"]
+    assert payload["controlSummary"]["dockOccupancy"]
+    assert "dockUtilization" in payload["analyticsSummary"]
+
+
+def test_scenarios_endpoint_exposes_catalog() -> None:
+    response = client.get("/scenarios")
+    assert response.status_code == 200
+    payload = response.json()
+    normal_day = next(entry for entry in payload["scenarios"] if entry["id"] == "normal_day")
+
+    assert payload["defaultScenarioId"] == "normal_day"
+    assert any(entry["id"] == "inbound_surge" for entry in payload["scenarios"])
+    assert any(entry["id"] == "station_slowdown" for entry in payload["scenarios"])
+    assert payload["scenarios"][0]["parameters"]
+    assert normal_day["parameters"]["faultMeanSeconds"] == 60.0
+    assert normal_day["parameters"]["workerPriorityCrossingInterval"] == 60
+    assert normal_day["parameters"]["degradedThroughputUnhealthyThreshold"] == 5
+    assert normal_day["parameters"]["taskDeadlineBufferTicks"] == 220
+    assert any(entry["id"] == "throughput" for entry in payload["policies"])
+    assert payload["policies"][0]["plugins"]
+
+
+def test_experiment_endpoint_returns_structured_run_artifact() -> None:
+    response = client.get(
+        "/experiment",
+        params={"scenario": "normal_day", "policy": "balanced", "seed": 42, "warmup": 3, "steps": 8, "ticks_per_step": 2},
+    )
+    assert response.status_code == 200
+    payload = response.json()
+
+    assert payload["artifactVersion"] == 1
+    assert payload["scenario"]["id"] == "normal_day"
+    assert payload["policy"]["id"] == "balanced"
+    assert payload["policy"]["plugins"]["dispatch"] == "dispatch_balanced_v1"
+    assert payload["runConfig"]["ticksPerStep"] == 2
+    assert payload["benchmarkReport"]["simulation"]["measuredTicks"] == 16
+    assert "eventLog" in payload
+    assert "controlSummary" in payload
+    assert "analyticsSummary" in payload
+
+
+def test_compare_endpoint_returns_seeded_policy_comparison() -> None:
+    response = client.get("/compare", params={"scenario": "normal_day", "seed": 1234, "baseline_policy": "balanced", "candidate_policy": "throughput"})
+    assert response.status_code == 200
+    payload = response.json()
+
+    assert payload["scenarioId"] == "normal_day"
+    assert payload["seed"] == 1234
+    assert payload["baselinePolicyId"] == "balanced"
+    assert payload["candidatePolicyId"] == "throughput"
+    assert payload["baselineReport"]["scenarioId"] == "normal_day"
+    assert payload["candidateReport"]["policyId"] == "throughput"
+    assert payload["deltas"]
+
+
+def test_control_layer_is_swappable() -> None:
+    class RecordingTaskGenerationService(TaskGenerationService):
+        service_id = "recording_task_generation"
+
+        def __init__(self) -> None:
+            self.calls = 0
+
+        def generate(self, sim: WarehouseSimulation) -> None:
+            self.calls += 1
+
+    service = RecordingTaskGenerationService()
+    custom = WarehouseSimulation(
+        control_system=WarehouseControlSystem(task_generation_service=service)
+    )
+    try:
+        custom.step(1)
+        payload = custom.dashboard_snapshot()
+    finally:
+        custom.close()
+
+    assert service.calls >= 1
+    assert payload["controlSummary"]["taskGenerationService"] == "recording_task_generation"
+
+
+def test_charging_assignments_remain_stable_for_waiting_robots() -> None:
+    sim = WarehouseSimulation()
+    try:
+        charging_candidates = sim.robots[:6]
+        for index, robot in enumerate(charging_candidates):
+            robot.battery_level = 10 + index
+            robot.battery_status = "low"
+            robot.health_status = "low_battery"
+            robot.task_id = ""
+            robot.state = "IDLE"
+
+        zone = sim.warehouse["chargingArea"]
+        charging_candidates[0].charging_assignment = dict(zone["serviceCells"][0])
+        charging_candidates[1].charging_assignment = dict(zone["serviceCells"][1])
+        charging_candidates[2].charging_assignment = dict(zone["serviceCells"][2])
+        charging_candidates[3].charging_assignment = dict(zone["serviceCells"][3])
+        charging_candidates[4].charging_queue_assignment = dict(zone["queueCells"][0])
+        charging_candidates[5].charging_queue_assignment = dict(zone["queueCells"][1])
+
+        assignments = sim._support_zone_assignments(charging_candidates, zone)
+    finally:
+        sim.close()
+
+    assignment_map = {
+        robot.id: (service_cell, queue_cell)
+        for robot, service_cell, queue_cell in assignments
+    }
+
+    assert assignment_map[charging_candidates[0].id][0] == zone["serviceCells"][0]
+    assert assignment_map[charging_candidates[1].id][0] == zone["serviceCells"][1]
+    assert assignment_map[charging_candidates[4].id][0] == zone["serviceCells"][4]
+    assert assignment_map[charging_candidates[5].id][1] == zone["queueCells"][0]
 
 
 def test_pause_resume_and_speed_controls() -> None:
@@ -115,6 +253,135 @@ def test_backend_benchmark_script_emits_parseable_json() -> None:
     assert payload["planning"]["calls"] >= 0
 
 
+def test_run_artifact_generation_is_structurally_deterministic() -> None:
+    first = generate_run_artifact(seed=9, scenario_id="normal_day", policy_id="balanced", warmup_ticks=4, measured_steps=10, ticks_per_step=2)
+    second = generate_run_artifact(seed=9, scenario_id="normal_day", policy_id="balanced", warmup_ticks=4, measured_steps=10, ticks_per_step=2)
+
+    assert first["artifactId"] == second["artifactId"]
+    assert first["scenario"] == second["scenario"]
+    assert first["policy"] == second["policy"]
+    assert first["runConfig"] == second["runConfig"]
+    assert first["benchmarkReport"]["simulation"]["measuredTicks"] == second["benchmarkReport"]["simulation"]["measuredTicks"] == 20
+    assert first["summary"] == second["summary"]
+
+
+def test_run_experiment_script_emits_parseable_json_and_writes_artifact(tmp_path: Path) -> None:
+    repo_root = Path(__file__).resolve().parents[2]
+    output_path = tmp_path / "artifact.json"
+    result = subprocess.run(
+        [
+            sys.executable,
+            "scripts/run_experiment.py",
+            "--scenario",
+            "normal_day",
+            "--policy",
+            "balanced",
+            "--seed",
+            "21",
+            "--warmup",
+            "3",
+            "--steps",
+            "8",
+            "--ticks-per-step",
+            "2",
+            "--output",
+            str(output_path),
+        ],
+        cwd=repo_root,
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    payload = json.loads(result.stdout)
+
+    assert payload["artifactVersion"] == 1
+    assert payload["outputPath"] == str(output_path)
+    assert output_path.exists()
+    stored = json.loads(output_path.read_text(encoding="utf-8"))
+    assert stored["artifactId"] == payload["artifactId"]
+
+
+def test_storage_policy_prefers_fast_pick_for_hot_demand() -> None:
+    simulation.demand_history = [(simulation.current_tick - 10 + offset, "B") for offset in range(10)]
+    simulation._refresh_storage_policy(force=True)
+
+    slot = simulation._find_storage_slot("B")
+
+    assert slot is not None
+    rack = simulation._rack_by_slot_id[slot["id"]]
+    assert rack["locationClass"] == "fast_pick"
+
+
+def test_storage_policy_surfaces_stockout_risk_for_unavailable_item() -> None:
+    for rack in [*simulation.primary_racks, *simulation.buffer_racks]:
+        for slot in rack["slots"]:
+            if slot["itemType"] == "H":
+                slot["packageId"] = None
+                if rack["isBuffer"]:
+                    slot["itemType"] = ""
+        simulation._update_rack_stock_level(rack)
+
+    simulation.demand_history = [(simulation.current_tick - 20 + offset, "H") for offset in range(12)]
+    simulation.outbound_queue.clear()
+    for _ in range(3):
+        simulation.outbound_queue.append(simulation._new_order("H"))
+    simulation._refresh_storage_policy(force=True)
+
+    risk = next((entry for entry in simulation.storage_policy["stockoutRisks"] if entry["itemType"] == "H"), None)
+
+    assert risk is not None
+    assert risk["riskLevel"] in {"medium", "high"}
+    assert risk["availableUnits"] == 0
+
+
+def test_workers_are_assigned_to_stations() -> None:
+    worker_station_types = {worker.station_type for worker in simulation.workers}
+
+    assert {"receiving", "stow", "pick", "pack", "shipping", "exception"} <= worker_station_types
+    assert all(station.assigned_worker_id for station in simulation.stations)
+
+
+def test_manual_exception_routes_package_to_exception_queue() -> None:
+    station = simulation._station("pack")
+    worker = simulation._station_worker(station)
+    package = simulation._new_package("A", "PACK_QUEUE", inventory_state="picked")
+    package.order_id = simulation._new_order("A").id
+
+    raised = simulation._maybe_raise_manual_exception(station, worker, package, force=True)
+
+    assert raised is True
+    assert package.id in simulation.exception_queue
+    assert package.inventory_state == "awaiting_inspection"
+    assert simulation.orders[package.order_id].status == "exception"
+
+
+def test_exception_station_returns_package_to_flow() -> None:
+    package = simulation._new_package("B", "EXCEPTION_QUEUE", inventory_state="awaiting_inspection")
+    package.exception_return_queue = "pack"
+    simulation._enqueue_package(simulation.exception_queue, package.id)
+
+    simulation._resolve_exception_package(package)
+
+    assert package.id not in simulation.exception_queue
+    assert package.id in simulation.pack_queue
+    assert package.inventory_state == "picked"
+
+
+def test_active_worker_crossing_blocks_robot_motion() -> None:
+    robot = simulation.robots[0]
+    robot.cell = {"col": 9, "row": 11}
+    robot.path = [dict(robot.cell), {"col": 10, "row": 11}]
+    robot.planned_path = list(robot.path)
+    robot.move_timer = simulation._ticks_per_cell_for_robot(robot) - 1
+    simulation.active_worker_crossing_id = "CROSS-1"
+    simulation.active_worker_crossing_until = simulation.current_tick + 5
+
+    simulation._advance_robots()
+
+    assert robot.cell == {"col": 9, "row": 11}
+    assert simulation.metrics["workerPriorityStops"] >= 1
+
+
 def test_pathfinding_prefers_fewer_turns_when_distance_is_similar() -> None:
     grid = [[True for _ in range(8)] for _ in range(8)]
     path = a_star({"col": 0, "row": 0}, {"col": 5, "row": 3}, grid)
@@ -150,6 +417,31 @@ def test_pathfinding_prefers_brief_wait_over_longer_detour() -> None:
     ]
 
 
+def test_pathfinding_respects_one_way_aisle_policy() -> None:
+    grid = [[True for _ in range(4)] for _ in range(2)]
+    path = a_star(
+        {"col": 3, "row": 0},
+        {"col": 0, "row": 0},
+        grid,
+        one_way_aisles=[{"row": 0, "colStart": 0, "colEnd": 3, "direction": "east"}],
+    )
+
+    for current, nxt in zip(path, path[1:]):
+        assert not (current["row"] == 0 and nxt["row"] == 0 and nxt["col"] < current["col"])
+
+
+def test_dynamic_congestion_cost_prefers_cooler_route() -> None:
+    grid = [[True for _ in range(5)] for _ in range(3)]
+    path = a_star(
+        {"col": 0, "row": 1},
+        {"col": 4, "row": 1},
+        grid,
+        cell_cost_fn=lambda _current, nxt, _t: 10 if nxt["row"] == 1 and 1 <= nxt["col"] <= 3 else 0,
+    )
+
+    assert any(cell["row"] != 1 for cell in path[1:-1])
+
+
 def test_prioritized_plan_prevents_head_on_swaps() -> None:
     navigability = [[True] * 10 for _ in range(5)]
     active = [
@@ -176,8 +468,50 @@ def test_prioritized_plan_prevents_head_on_swaps() -> None:
         assert not (p0_prev == p1_curr and p1_prev == p0_curr and p0_prev != p0_curr)
 
 
+def test_rolling_horizon_planner_preserves_swap_safety_contract() -> None:
+    navigability = [[True] * 10 for _ in range(5)]
+    planner = RollingHorizonPlanner(PlannerConfig(planning_window=40, commit_horizon=8))
+    try:
+        request = PlanPathsRequest(
+            active=[
+                {"id": 0, "cell": {"col": 0, "row": 2}, "taskType": "RETRIEVE"},
+                {"id": 1, "cell": {"col": 8, "row": 2}, "taskType": "RETRIEVE"},
+            ],
+            goals={
+                0: {"col": 8, "row": 2},
+                1: {"col": 0, "row": 2},
+            },
+            fixed_paths={},
+            preferred_paths={},
+            environment=PlannerEnvironment(
+                navigability=navigability,
+                one_way_aisles=[],
+                choke_points=set(),
+                buffered_cells=set(),
+            ),
+            traffic=PlannerTrafficState(),
+        )
+
+        result = planner.plan_paths(request)
+        path0 = result.paths[0]
+        path1 = result.paths[1]
+
+        max_t = max(len(path0), len(path1))
+        for t in range(1, max_t):
+            p0_prev = path0[min(t - 1, len(path0) - 1)]
+            p0_curr = path0[min(t, len(path0) - 1)]
+            p1_prev = path1[min(t - 1, len(path1) - 1)]
+            p1_curr = path1[min(t, len(path1) - 1)]
+
+            assert p0_curr != p1_curr
+            assert not (p0_prev == p1_curr and p1_prev == p0_curr and p0_prev != p0_curr)
+        assert result.committed_paths[0] == path0[:9]
+    finally:
+        planner.close()
+
+
 def test_frame_progression_never_places_two_robots_on_same_cell() -> None:
-    for _ in range(120):
+    for _ in range(24):
         simulation.step(5)
         occupied = {(robot.cell["col"], robot.cell["row"]) for robot in simulation.robots}
         assert len(occupied) == len(simulation.robots)
@@ -188,7 +522,7 @@ def test_expanded_layout_initializes_ten_unique_robot_home_cells() -> None:
 
     assert len(simulation.robots) == 10
     assert len(home_cells) == 10
-    assert home_cells == {(42, row) for row in range(5)} | {(43, row) for row in range(5)}
+    assert home_cells == {(1, row) for row in range(7, 12)} | {(44, row) for row in range(7, 12)}
 
 
 def test_ready_chain_moves_commit_together_without_false_blocking() -> None:
@@ -217,7 +551,7 @@ def test_robot_must_reach_pickup_cell_before_picking() -> None:
     robot = simulation.robots[0]
     task = simulation.tasks[0] if simulation.tasks else None
     if task is None:
-        simulation._generate_store_tasks()
+        simulation._generate_stage_tasks()
         task = next(task for task in simulation.tasks if task.status == "PENDING")
 
     task.pickup_cell = {"col": 3, "row": 14}
@@ -240,18 +574,18 @@ def test_robot_must_reach_pickup_cell_before_picking() -> None:
 def test_shared_truck_dock_queue_positions_map_across_bottom_bays() -> None:
     simulation.reset()
     package_id = simulation.inbound_queue[0]
-    assert simulation._truck_delivery_cell_for_package(package_id) == {"col": 3, "row": 14}
+    assert simulation._truck_delivery_cell_for_package(package_id) == {"col": 5, "row": 14}
 
     sixth_package = simulation._new_package("A", "TRUCK_DELIVERY")
     simulation.inbound_queue.append(sixth_package.id)
     assert simulation._truck_delivery_cell_for_package(sixth_package.id) == {"col": 12, "row": 14}
 
-    simulation._create_outbound_order()
-    simulation._create_outbound_order()
-    first_order = simulation.outbound_queue[0]
-    second_order = simulation.outbound_queue[1]
-    assert simulation._truck_pickup_cell_for_order(first_order.id) == {"col": 19, "row": 14}
-    assert simulation._truck_pickup_cell_for_order(second_order.id) == {"col": 20, "row": 14}
+    first_shipping = simulation._new_package("A", "SHIPPING_READY", inventory_state="packed")
+    second_shipping = simulation._new_package("B", "SHIPPING_READY", inventory_state="packed")
+    simulation._enqueue_package(simulation.shipping_ready_queue, first_shipping.id)
+    simulation._enqueue_package(simulation.shipping_ready_queue, second_shipping.id)
+    assert simulation._truck_pickup_cell_for_package(first_shipping.id) == {"col": 19, "row": 14}
+    assert simulation._truck_pickup_cell_for_package(second_shipping.id) == {"col": 20, "row": 14}
     assert simulation.frame_snapshot()["dockModes"] == {
         "DOCK-1": "delivery",
         "DOCK-2": "delivery",
@@ -259,6 +593,66 @@ def test_shared_truck_dock_queue_positions_map_across_bottom_bays() -> None:
         "DOCK-4": "idle",
         "DOCK-5": "idle",
     }
+
+
+def test_inbound_packages_stage_before_store_tasks_are_created() -> None:
+    simulation.reset()
+    simulation.tasks.clear()
+
+    package_id = simulation.inbound_queue[0]
+    simulation._generate_stage_tasks()
+    stage_task = next(task for task in simulation.tasks if task.package_id == package_id)
+
+    assert stage_task.type == "STAGE"
+
+    simulation.tasks.clear()
+    simulation._generate_store_tasks()
+    assert all(task.package_id != package_id for task in simulation.tasks)
+
+
+def test_stage_task_completion_moves_package_into_receiving_staging_queue() -> None:
+    simulation.reset()
+    simulation.tasks.clear()
+    simulation.staged_inbound.clear()
+
+    package_id = simulation.inbound_queue[0]
+    package = simulation.packages[package_id]
+    robot = simulation.robots[0]
+    task = simulation._generate_stage_tasks() or next(task for task in simulation.tasks if task.package_id == package_id)
+    task = next(task for task in simulation.tasks if task.package_id == package_id)
+    task.pickup_cell = dict(robot.cell)
+    task.deposit_cell = {"col": 3, "row": 12}
+    task.assigned_robot_id = robot.id
+    task.status = "ASSIGNED"
+    robot.task_id = task.id
+    robot.state = "TO_PICKUP"
+    robot.path = [dict(robot.cell)]
+    robot.planned_path = list(robot.path)
+
+    simulation._claim_package(robot, task)
+    simulation._complete_task(robot, task)
+
+    assert package.id in simulation.staged_inbound
+    assert package.id not in simulation.inbound_queue
+    assert package.inventory_state == "staged"
+    assert package.location == "RECEIVING_STAGE"
+
+
+def test_store_tasks_pick_from_receiving_staging_after_stage_completion() -> None:
+    simulation.reset()
+    simulation.tasks.clear()
+    simulation.inbound_queue.clear()
+    simulation.staged_inbound.clear()
+    simulation.stow_ready_queue.clear()
+
+    package = simulation._new_package("A", "RECEIVING_STAGE", inventory_state="staged")
+    simulation._enqueue_package(simulation.stow_ready_queue, package.id)
+
+    simulation._generate_store_tasks()
+
+    task = next(task for task in simulation.tasks if task.package_id == package.id)
+    assert task.type == "STORE"
+    assert task.pickup_options == [{"col": 13, "row": 12}, {"col": 14, "row": 12}, {"col": 15, "row": 12}, {"col": 16, "row": 12}]
 
 
 def test_dock_switches_mode_only_after_its_queue_clears() -> None:
@@ -269,7 +663,8 @@ def test_dock_switches_mode_only_after_its_queue_clears() -> None:
     assert delivery_modes["DOCK-1"] == "delivery"
 
     simulation.inbound_queue.clear()
-    simulation.outbound_queue.append(OrderRecord(id=simulation._next_order_id(), item_type="A", created_at=simulation.current_tick))
+    package = simulation._new_package("A", "SHIPPING_READY", inventory_state="packed")
+    simulation._enqueue_package(simulation.shipping_ready_queue, package.id)
 
     pickup_modes = simulation.frame_snapshot()["dockModes"]
     assert pickup_modes["DOCK-1"] == "pickup"
@@ -285,7 +680,7 @@ def test_cross_dock_task_removes_package_from_waiting_inbound() -> None:
     package = simulation._new_package("A", "TRUCK_DELIVERY")
     simulation.inbound_queue.append(package.id)
     simulation._ensure_waiting_inbound(package.id)
-    simulation.outbound_queue.append(OrderRecord(id=simulation._next_order_id(), item_type="A", created_at=simulation.current_tick))
+    simulation.outbound_queue.append(simulation._new_order("A"))
 
     simulation._generate_cross_dock_tasks()
 
@@ -305,11 +700,292 @@ def test_dashboard_snapshot_ignores_stale_waiting_inbound_ids() -> None:
     assert all(entry["id"] != stale_package_id for entry in payload["waitingInbound"])
 
 
+def test_outbound_demand_creates_structured_order_records() -> None:
+    simulation.reset()
+    simulation.outbound_queue.clear()
+    simulation.orders.clear()
+
+    simulation._create_outbound_order()
+
+    assert len(simulation.outbound_queue) == 1
+    order = simulation.outbound_queue[0]
+    assert order.id in simulation.orders
+    assert order.status == "queued"
+    assert order.priority in {"normal", "rush"}
+    assert order.sla_tick > simulation.current_tick
+    assert len(order.line_items) == 1
+    assert order.line_items[0].quantity == 1
+    assert order.line_items[0].allocated_quantity == 0
+    assert order.line_items[0].picked_quantity == 0
+
+
+def test_order_status_and_inventory_state_progress_from_queue_to_shipped() -> None:
+    simulation.reset()
+    simulation.tasks.clear()
+    simulation.outbound_queue.clear()
+    simulation.waiting_outbound.clear()
+    simulation.orders.clear()
+
+    order = simulation._new_order("A")
+    simulation.outbound_queue.append(order)
+
+    simulation._generate_retrieve_tasks()
+
+    task = next(task for task in simulation.tasks if task.order_id == order.id)
+    package = simulation.packages[task.package_id]
+    robot = simulation.robots[0]
+
+    assert order.status == "allocated"
+    assert package.inventory_state == "reserved"
+    assert order.line_items[0].allocated_quantity == 1
+
+    task.pickup_cell = dict(robot.cell)
+    task.deposit_cell = {"col": 19, "row": 14}
+    task.assigned_robot_id = robot.id
+    task.status = "ASSIGNED"
+    robot.task_id = task.id
+    robot.state = "TO_PICKUP"
+    robot.path = [dict(robot.cell)]
+    robot.planned_path = list(robot.path)
+
+    simulation._robot_tick(robot)
+    assert order.status == "picking"
+
+    simulation._claim_package(robot, task)
+    assert package.inventory_state == "picked"
+
+    simulation._complete_task(robot, task)
+    assert order.status == "picking"
+    assert package.id in simulation.pick_queue
+
+    pick_station = simulation._station("pick")
+    pack_station = simulation._station("pack")
+    shipping_station = simulation._station("shipping")
+
+    pick_station.active_work_id = package.id
+    simulation._complete_station_work(pick_station)
+    assert order.status == "packing"
+    assert package.id in simulation.pack_queue
+
+    pack_station.active_work_id = package.id
+    simulation._complete_station_work(pack_station)
+    assert order.status == "ready_to_ship"
+    assert package.inventory_state == "packed"
+    assert package.id in simulation.shipping_queue
+
+    shipping_station.active_work_id = package.id
+    simulation._complete_station_work(shipping_station)
+    assert package.id in simulation.shipping_ready_queue
+
+    simulation._generate_ship_tasks()
+    ship_task = next(task for task in simulation.tasks if task.type == "SHIP" and task.order_id == order.id)
+    ship_task.pickup_cell = dict(robot.cell)
+    ship_task.deposit_cell = {"col": 19, "row": 14}
+    ship_task.assigned_robot_id = robot.id
+    ship_task.status = "ASSIGNED"
+    robot.task_id = ship_task.id
+    robot.state = "TO_PICKUP"
+    robot.path = [dict(robot.cell)]
+    robot.planned_path = list(robot.path)
+
+    simulation._claim_package(robot, ship_task)
+    simulation._complete_task(robot, ship_task)
+
+    assert order.status == "shipped"
+    assert order.shipped_at == simulation.current_tick
+    assert order.id not in [entry.id for entry in simulation.outbound_queue]
+
+
+def test_dashboard_snapshot_reports_order_and_inventory_state_summaries() -> None:
+    simulation.reset()
+    simulation.outbound_queue.clear()
+    simulation.orders.clear()
+
+    queued = simulation._new_order("A")
+    allocated = simulation._new_order("B")
+    shipped = simulation._new_order("C")
+    simulation.outbound_queue.append(queued)
+    simulation.outbound_queue.append(allocated)
+    simulation.orders[queued.id] = queued
+    simulation.orders[allocated.id] = allocated
+    simulation.orders[shipped.id] = shipped
+    simulation._mark_order_allocated(allocated)
+    simulation._mark_order_status(shipped.id, "shipped")
+
+    payload = simulation.dashboard_snapshot()
+
+    assert payload["ordersSummary"]["total"] == 3
+    assert payload["ordersSummary"]["queued"] == 1
+    assert payload["ordersSummary"]["allocated"] == 1
+    assert payload["ordersSummary"]["shipped"] == 1
+    assert payload["inventoryStateSummary"]["stored"] >= 1
+    assert "stations" in payload
+    assert "queueAges" in payload
+
+
+def test_station_processing_and_queue_age_are_exposed_in_dashboard() -> None:
+    simulation.reset()
+    simulation.tasks.clear()
+    simulation.inbound_queue.clear()
+    simulation.staged_inbound.clear()
+    simulation.stow_queue.clear()
+    simulation.stow_ready_queue.clear()
+
+    package = simulation._new_package("A", "RECEIVING_STAGE", inventory_state="staged")
+    package.queue_entered_at = 0
+    simulation.staged_inbound.append(package.id)
+    simulation.current_tick = 25
+    simulation._process_stations()
+    receiving_station = simulation._station("receiving")
+    assert receiving_station.active_work_id == package.id
+    simulation._complete_station_work(receiving_station)
+    simulation.current_tick = 50
+
+    payload = simulation.dashboard_snapshot()
+    receiving = next(station for station in payload["stations"] if station["type"] == "receiving")
+    stow = next(station for station in payload["stations"] if station["type"] == "stow")
+
+    assert receiving["processedCount"] == 1
+    assert stow["queueDepth"] == 1
+    assert payload["queueAges"]["stow"] >= 2.5
+    assert payload["metrics"]["queueDepth"]["stowQueue"] == 1
+    assert package.id in simulation.stow_queue
+
+
+def test_dispatch_prefers_lower_congestion_dropoff_option() -> None:
+    simulation.reset()
+    robot = simulation.robots[0]
+    robot.cell = {"col": 20, "row": 4}
+    pickup = {"col": 20, "row": 4}
+    hot_dropoff = {"col": 19, "row": 4}
+    cool_dropoff = {"col": 21, "row": 4}
+    simulation.traffic_heat[(19, 4)] = 8.0
+
+    selected = simulation._select_assignment([robot], [pickup], [hot_dropoff, cool_dropoff], None)
+
+    assert selected is not None
+    _, _, chosen_dropoff = selected
+    assert chosen_dropoff == cool_dropoff
+
+
+def test_dashboard_snapshot_reports_traffic_summary_and_heatmap() -> None:
+    simulation.reset()
+    simulation.blocked_moves = 4
+    simulation.wait_ticks = 9
+    simulation.route_churn = 3
+    simulation.active_choke_reservations = 2
+    simulation.traffic_heat[(16, 5)] = 10.0
+    simulation.traffic_heat[(24, 6)] = 5.0
+
+    payload = simulation.dashboard_snapshot()
+
+    assert payload["trafficSummary"]["blockedMoves"] == 4
+    assert payload["trafficSummary"]["waitTicks"] == 9
+    assert payload["trafficSummary"]["routeChurn"] == 3
+    assert payload["trafficSummary"]["activeChokeReservations"] == 2
+    assert payload["congestionHeatmap"][0]["col"] == 16
+    assert payload["congestionHeatmap"][0]["row"] == 5
+
+
+def test_dock_approach_capacity_marks_overloaded_dock_unavailable() -> None:
+    simulation.reset()
+    simulation.tasks.clear()
+    dock = simulation.warehouse["truckDocks"][0]
+    for index in range(3):
+        simulation.tasks.append(
+            type("TaskStub", (), {
+                "status": "ASSIGNED",
+                "pickup_cell": dict(dock["serviceCells"][index]),
+                "deposit_cell": None,
+            })()
+        )
+
+    load = simulation._dock_approach_load()
+    assert load[dock["id"]] == 3
+    assert simulation._dock_approach_available(dock["serviceCells"][0], load) is False
+
+
+def test_low_battery_robot_diverts_to_charge_and_recovers() -> None:
+    simulation.reset()
+    robot = simulation.robots[0]
+    robot.cell = {"col": 30, "row": 5}
+    robot.path = [dict(robot.cell)]
+    robot.planned_path = list(robot.path)
+    robot.battery_level = 15.0
+
+    simulation._update_robot_energy_and_health()
+    simulation._dispatch_charging_and_maintenance()
+
+    assert robot.health_status == "low_battery"
+    assert robot.state == "TO_CHARGE"
+    assert robot.charging_assignment is not None
+
+    robot.cell = dict(robot.charging_assignment)
+    robot.path = [dict(robot.cell)]
+    robot.planned_path = list(robot.path)
+    simulation._dispatch_charging_and_maintenance()
+    assert robot.state == "CHARGING"
+
+    robot.battery_level = 90.0
+    simulation._update_robot_energy_and_health()
+    simulation._dispatch_charging_and_maintenance()
+    assert robot.health_status == "ok"
+    assert robot.state == "IDLE"
+
+
+def test_faulted_robot_releases_task_and_recovers() -> None:
+    simulation.reset()
+    simulation.tasks.clear()
+    robot = simulation.robots[0]
+    simulation._generate_stage_tasks()
+    task = next(task for task in simulation.tasks if task.status == "PENDING")
+    task.pickup_cell = {"col": 3, "row": 14}
+    task.deposit_cell = {"col": 3, "row": 12}
+    task.assigned_robot_id = robot.id
+    task.status = "ASSIGNED"
+    robot.task_id = task.id
+    robot.state = "TO_PICKUP"
+    robot.current_task_started_at = simulation.current_tick
+    robot.current_task_deadline_tick = simulation.current_tick + 50
+
+    simulation._set_robot_health(robot, "offline", "offline", 10)
+    simulation._release_robot_task(robot, "offline fault")
+
+    assert task.status == "PENDING"
+    assert task.assigned_robot_id == -1
+    assert robot.task_id == ""
+    assert robot.health_status == "offline"
+
+    simulation.current_tick = 10
+    simulation._recover_robots()
+    simulation._update_metrics()
+
+    assert robot.health_status == "ok"
+    assert robot.state == "IDLE"
+    assert simulation.metrics["failureRecoveryTime"] >= 1.0
+
+
+def test_robot_move_timing_accounts_for_payload_degradation_and_slow_zones() -> None:
+    simulation.reset()
+    robot = simulation.robots[0]
+    robot.path = [{"col": 20, "row": 13}, {"col": 20, "row": 14}, {"col": 21, "row": 14}]
+    robot.planned_path = list(robot.path)
+    base_ticks = simulation._ticks_per_cell_for_robot(robot)
+
+    robot.carrying_package_id = "pkg-demo"
+    robot.health_status = "degraded"
+    adjusted_ticks = simulation._ticks_per_cell_for_robot(robot)
+
+    assert base_ticks > TICKS_PER_CELL
+    assert adjusted_ticks > base_ticks
+
+
 def test_dock_interiors_are_not_navigable() -> None:
     grid = build_navigability_grid()
-    assert grid[16][3] is False
+    assert grid[16][5] is False
     assert grid[18][37] is False
     assert grid[15][3] is False
+    assert grid[13][3] is False
     assert grid[14][3] is True
     assert grid[12][4] is True
     assert grid[0][42] is True

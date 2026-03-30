@@ -8,6 +8,8 @@ Local-first warehouse simulation with a React/Vite frontend and a Python FastAPI
   FastAPI entrypoint exposing `/health`, `/frame`, `/dashboard`, `/reset`, `/pause`, `/resume`, and `/speed`.
 - `backend/benchmarking.py`
   Headless simulation benchmark harness for fixed-seed snapshot, planning, and tick-throughput measurements.
+- `backend/experiments.py`
+  Structured run-artifact builder for deterministic scenario and policy experiments.
 - `backend/simulation/engine.py`
   Python simulation engine: 10-robot warehouse layout, shared truck-dock task flow, stock seeding, pickup/delivery generation, replenishment logic, routing, metrics, and snapshot generation.
 - `backend/simulation/pathfinding.py`
@@ -26,10 +28,10 @@ Local-first warehouse simulation with a React/Vite frontend and a Python FastAPI
   Thin compatibility shims that now forward to the store-based runtime.
 - `src/utils/colors.js`, `src/utils/geometry.js`
   Frontend-only rendering helpers.
-- `scripts/benchmark_backend.py`, `scripts/benchmark_renderer.mjs`
-  Structured JSON benchmark entrypoints for backend and renderer measurement.
+- `scripts/benchmark_backend.py`, `scripts/benchmark_renderer.mjs`, `scripts/run_experiment.py`
+  Structured JSON benchmark and experiment entrypoints for backend measurement, renderer measurement, and persistent run-artifact export.
 - `Plan/`
-  Original design documents retained as reference.
+  Planning documents, with legacy docs archived under `Plan/legacy/`. `Plan/11_AMAZON_STYLE_SYSTEM_ROADMAP.md` is the current master roadmap for evolving the simulator toward an Amazon-style mixed human + robot operations system.
 - `archive/native-cpp/`
   Archived C++ backend kept as reference only. It is no longer part of the active workflow.
 
@@ -108,6 +110,12 @@ make bench-backend
 make bench-renderer
 ```
 
+Generate a persistent experiment artifact:
+
+```bash
+make experiment
+```
+
 Build the production frontend bundle:
 
 ```bash
@@ -132,6 +140,10 @@ make clean
 - `GET /pause`
 - `GET /resume`
 - `GET /speed?value=X`
+- `GET /scenarios`
+- `GET /compare`
+- `GET /policy?value=X`
+- `GET /experiment`
 
 The frontend polls `frame` frequently for canvas motion and `dashboard` more slowly for metrics, rack status, and event history.
 

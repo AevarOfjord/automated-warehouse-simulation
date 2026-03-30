@@ -1,5 +1,7 @@
 # Warehouse Automation Simulation — Project Overview
 
+> Historical note: this document describes the original browser-only project concept. For current forward-looking planning, use [`../11_AMAZON_STYLE_SYSTEM_ROADMAP.md`](../11_AMAZON_STYLE_SYSTEM_ROADMAP.md) as the master reference.
+
 ## Purpose
 
 A browser-based, fully autonomous warehouse fulfillment simulation demonstrating multi-robot coordination, conflict-free path planning, ABC slotting optimization, and proactive inventory replenishment. Built as a portfolio project targeting warehouse automation and autonomous systems engineering roles.

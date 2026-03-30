@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import Literal, Optional
+from typing import Any, Literal, Optional
 
 from pydantic import BaseModel, Field
 
@@ -19,12 +19,15 @@ class SlotModel(BaseModel):
     index: int
     itemType: str = ""
     packageId: Optional[str] = None
+    locationClass: str = ""
 
 
 class RackModel(BaseModel):
     id: str
     label: str
     itemType: str = ""
+    homeItemType: str = ""
+    locationClass: str = ""
     colStart: int
     rowStart: int
     colEnd: int
@@ -36,6 +39,9 @@ class RackModel(BaseModel):
 
 class CompactRackModel(BaseModel):
     id: str
+    itemType: str = ""
+    homeItemType: str = ""
+    locationClass: str = ""
     stockLevel: int = 0
     slots: list[SlotModel]
 
@@ -51,6 +57,54 @@ class TruckDockModel(BaseModel):
     serviceCells: list[CellModel] = Field(default_factory=list)
 
 
+class StagingZoneModel(BaseModel):
+    label: str
+    cells: list[CellModel] = Field(default_factory=list)
+    serviceCells: list[CellModel] = Field(default_factory=list)
+
+
+class SupportZoneModel(BaseModel):
+    label: str
+    cells: list[CellModel] = Field(default_factory=list)
+    serviceCells: list[CellModel] = Field(default_factory=list)
+    queueCells: list[CellModel] = Field(default_factory=list)
+
+
+class StorageLocationClassModel(BaseModel):
+    id: str
+    label: str
+
+
+class OneWayAisleModel(BaseModel):
+    row: int
+    colStart: int
+    colEnd: int
+    direction: Literal["east", "west"]
+
+
+class CellZoneModel(BaseModel):
+    id: str
+    label: str
+    cells: list[CellModel] = Field(default_factory=list)
+    bufferCells: list[CellModel] = Field(default_factory=list)
+
+
+class HeatmapCellModel(BaseModel):
+    col: int
+    row: int
+    intensity: float
+    hits: float
+
+
+class TrafficSummaryModel(BaseModel):
+    blockedMoves: int
+    waitTicks: int
+    routeChurn: int
+    activeChokeReservations: int
+    dockApproachLoad: dict[str, int] = Field(default_factory=dict)
+    congestionHotspots: list[HeatmapCellModel] = Field(default_factory=list)
+
+
 class WarehouseModel(BaseModel):
     width: int
     height: int
@@ -58,7 +112,16 @@ class WarehouseModel(BaseModel):
     canvasWidth: int
     canvasHeight: int
     truckDocks: list[TruckDockModel]
+    receivingStaging: StagingZoneModel
+    chargingArea: SupportZoneModel
+    maintenanceArea: SupportZoneModel
+    oneWayAisles: list[OneWayAisleModel] = Field(default_factory=list)
+    chokePoints: list[CellModel] = Field(default_factory=list)
     parkingSpots: list[CellModel]
+    storageLocationClasses: list[StorageLocationClassModel] = Field(default_factory=list)
+    workerPriorityCrossings: list[CellZoneModel] = Field(default_factory=list)
+    slowZones: list[CellZoneModel] = Field(default_factory=list)
+    sharedAreas: list[CellZoneModel] = Field(default_factory=list)
 
 
 class QueuePackageModel(BaseModel):
@@ -69,6 +132,8 @@ class QueuePackageModel(BaseModel):
 class QueueOrderModel(BaseModel):
     id: str
     itemType: str
+    status: str = "queued"
+    priority: str = "normal"
 
 
 class RobotTaskModel(BaseModel):
@@ -78,6 +143,21 @@ class RobotTaskModel(BaseModel):
 class CarryingPackageModel(BaseModel):
     id: str
     itemType: str
+
+
+class BatteryStateModel(BaseModel):
+    levelPercent: float
+    status: str
+    dispatchable: bool
+    charging: bool
+
+
+class RobotHealthModel(BaseModel):
+    status: str
+    fault: str = ""
+    blockedTicks: int = 0
+    maintenanceRemainingTicks: int = 0
+    degraded: bool = False
 
 
 class RobotModel(BaseModel):
@@ -90,6 +170,8 @@ class RobotModel(BaseModel):
     targetPixelPos: PixelPointModel
     task: Optional[RobotTaskModel] = None
     carryingPackage: Optional[CarryingPackageModel] = None
+    batteryState: BatteryStateModel
+    health: RobotHealthModel
 
 
 class HistoryPointModel(BaseModel):
@@ -103,11 +185,169 @@ class RobotUtilizationModel(BaseModel):
     utilization: float
 
 
+class StationQueueItemModel(BaseModel):
+    id: str
+    itemType: str
+
+
+class StationModel(BaseModel):
+    id: str
+    label: str
+    type: str
+    queueCells: list[CellModel] = Field(default_factory=list)
+    serviceCells: list[CellModel] = Field(default_factory=list)
+    queueDepth: int
+    serviceTimeTicks: int
+    remainingServiceTicks: int
+    activeWorkId: Optional[str] = None
+    activeItemType: str = ""
+    processedCount: int = 0
+    queuePreview: list[StationQueueItemModel] = Field(default_factory=list)
+    assignedWorkerId: Optional[str] = None
+    assignedWorkerName: str = ""
+    laborState: str = "available"
+    queueBlockedByWorker: bool = False
+
+
+class WorkerModel(BaseModel):
+    id: str
+    name: str
+    role: str
+    stationId: Optional[str] = None
+    stationType: str = ""
+    cell: CellModel
+    state: str
+    currentWorkId: Optional[str] = None
+    efficiency: float
+    utilization: float
+    breakRemainingTicks: int = 0
+    manualExceptionsHandled: int = 0
+
+
+class SafetySummaryModel(BaseModel):
+    activeCrossingId: Optional[str] = None
+    activeCrossingLabel: str = ""
+    slowZoneLoad: int = 0
+    sharedAreaBlocks: int = 0
+    workerPriorityStops: int = 0
+
+
+class ExceptionSummaryModel(BaseModel):
+    activePackages: int = 0
+    activeOrders: int = 0
+    manualExceptionsHandled: int = 0
+    queueDepth: int = 0
+
+
+class ZonePolicyModel(BaseModel):
+    id: str
+    label: str
+    zoneType: str
+    cells: list[CellModel] = Field(default_factory=list)
+    maxRobots: int = 0
+    speedMultiplier: float = 1.0
+    workerPriority: bool = False
+    reservationRequired: bool = False
+
+
+class StationQueueStateModel(BaseModel):
+    stationId: str
+    stationType: str
+    queueDepth: int
+    activeWorkId: Optional[str] = None
+    assignedWorkerId: Optional[str] = None
+    laborState: str
+    blockedByWorker: bool = False
+    queueAgeSeconds: float = 0.0
+
+
+class DockOccupancyStateModel(BaseModel):
+    dockId: str
+    mode: str
+    occupied: bool
+    queueDepth: int
+    activePackages: int
+    activeOrders: int
+    approachLoad: int
+
+
+class ControlSummaryModel(BaseModel):
+    inventoryTruthService: str
+    taskGenerationService: str
+    fleetDispatchService: str
+    trafficManagementService: str
+    stationSchedulingService: str
+    exceptionHandlingService: str
+    currentScenarioId: str = ""
+    currentScenarioLabel: str = ""
+    currentPolicyId: str = ""
+    currentPolicyLabel: str = ""
+    dispatchPolicyId: str = ""
+    slottingPolicyId: str = ""
+    trafficPolicyId: str = ""
+    stationSchedulingPolicyId: str = ""
+    zonePolicies: list[ZonePolicyModel] = Field(default_factory=list)
+    stationQueues: list[StationQueueStateModel] = Field(default_factory=list)
+    dockOccupancy: list[DockOccupancyStateModel] = Field(default_factory=list)
+    openExceptions: int = 0
+    resolvedExceptions: int = 0
+
+
+class StationPerformanceModel(BaseModel):
+    stationId: str
+    label: str
+    type: str
+    processedCount: int
+    queueDepth: int
+    queueAgeSeconds: float
+    utilizationPercent: float
+    laborState: str
+
+
+class AnalyticsSummaryModel(BaseModel):
+    dockUtilization: dict[str, float] = Field(default_factory=dict)
+    workflowThroughputPerHour: dict[str, float] = Field(default_factory=dict)
+    stationPerformance: list[StationPerformanceModel] = Field(default_factory=list)
+    activeExceptionEvents: int = 0
+    resolvedExceptionEvents: int = 0
+
+
 class QueueDepthModel(BaseModel):
     inbound: int
+    stagedInbound: int
+    stowQueue: int
+    stowReady: int
     outbound: int
+    pickQueue: int
+    packQueue: int
+    shippingQueue: int
+    shippingReady: int
+    exceptionQueue: int
     waitingInbound: int
     waitingOutbound: int
+
+
+class OrdersSummaryModel(BaseModel):
+    total: int
+    queued: int
+    allocated: int
+    picking: int
+    packing: int
+    readyToShip: int
+    shipped: int
+    exception: int
+    overdue: int
+
+
+class InventoryStateSummaryModel(BaseModel):
+    received: int
+    staged: int
+    stored: int
+    reserved: int
+    picked: int
+    packed: int
+    shipped: int
+    awaiting_inspection: int = 0
 
 
 class StockSummaryModel(BaseModel):
@@ -119,6 +359,40 @@ class SlottingModel(BaseModel):
     weightedAssignedDistance: float
     randomBaselineDistance: float
     gainPercent: float
+    lastPolicyRefreshTick: int = 0
+    optimizationCadenceTicks: int = 0
+    stockoutRiskCount: int = 0
+    fastPickFillPercent: float = 0.0
+
+
+class StockoutRiskModel(BaseModel):
+    itemType: str
+    forecastDemandUnits: float
+    availableUnits: int
+    fastPickUnits: int
+    recommendedFastPickUnits: int
+    riskScore: float
+    riskLevel: str
+
+
+class ItemStorageProfileModel(BaseModel):
+    itemType: str
+    demandVelocityPerHour: float
+    replenishmentPressure: float
+    targetLocationClass: str
+    fastPickTargetUnits: int
+    fastPickUnits: int
+    coPickAnchor: str = ""
+    stockoutRisk: float
+
+
+class StoragePolicySummaryModel(BaseModel):
+    lastRefreshTick: int
+    optimizationCadenceTicks: int
+    locationClassUtilization: dict[str, int] = Field(default_factory=dict)
+    stockByLocationClass: dict[str, int] = Field(default_factory=dict)
+    stockoutRisks: list[StockoutRiskModel] = Field(default_factory=list)
+    itemProfiles: list[ItemStorageProfileModel] = Field(default_factory=list)
 
 
 class MetricsModel(BaseModel):
@@ -140,7 +414,18 @@ class MetricsModel(BaseModel):
     robotUtilization: list[RobotUtilizationModel]
     stockSummary: StockSummaryModel
     avgRobotUtilization: float
+    onTimeCompletionRate: float = 0.0
+    chargingUptime: float = 0.0
+    failureRecoveryTime: float = 0.0
+    chargingQueueDepth: int = 0
+    fleetHealthSummary: dict[str, int] = Field(default_factory=dict)
+    workflowCounts: dict[str, int] = Field(default_factory=dict)
     slotting: SlottingModel
+    workerUtilization: list[dict] = Field(default_factory=list)
+    avgWorkerUtilization: float = 0.0
+    workerBottleneckTicks: int = 0
+    manualExceptionsHandled: int = 0
+    workerPriorityStops: int = 0
 
 
 class EventModel(BaseModel):
@@ -159,10 +444,13 @@ class FrameResponse(BaseModel):
     simulationSeconds: float
     dockModes: dict[str, Literal["idle", "delivery", "pickup"]]
     robots: list[RobotModel]
+    workers: list[WorkerModel]
     inboundQueue: list[QueuePackageModel]
+    stagedInbound: list[QueuePackageModel]
     outboundQueue: list[QueueOrderModel]
     primaryRacks: list[CompactRackModel]
     bufferRacks: list[CompactRackModel]
+    safetySummary: SafetySummaryModel
 
 
 class DashboardResponse(BaseModel):
@@ -173,9 +461,22 @@ class DashboardResponse(BaseModel):
     primaryRacks: list[RackModel]
     bufferRacks: list[RackModel]
     inboundQueue: list[QueuePackageModel]
+    stagedInbound: list[QueuePackageModel]
     outboundQueue: list[QueueOrderModel]
     waitingInbound: list[QueuePackageModel]
     waitingOutbound: list[QueueOrderModel]
+    stations: list[StationModel]
+    workers: list[WorkerModel]
+    queueAges: dict[str, float]
+    ordersSummary: OrdersSummaryModel
+    inventoryStateSummary: InventoryStateSummaryModel
+    storagePolicy: StoragePolicySummaryModel
+    controlSummary: ControlSummaryModel
+    analyticsSummary: AnalyticsSummaryModel
+    trafficSummary: TrafficSummaryModel
+    safetySummary: SafetySummaryModel
+    exceptionSummary: ExceptionSummaryModel
+    congestionHeatmap: list[HeatmapCellModel] = Field(default_factory=list)
     popularity: dict[str, int]
     metrics: MetricsModel
     eventLog: list[EventModel] = Field(default_factory=list)
@@ -186,3 +487,65 @@ class HealthResponse(BaseModel):
     paused: bool
     speed: float
     currentTick: int
+
+
+class ScenarioPresetModel(BaseModel):
+    id: str
+    label: str
+    description: str
+    defaultSeed: int
+    parameters: dict[str, Any] = Field(default_factory=dict)
+
+
+class PolicyPresetModel(BaseModel):
+    id: str
+    label: str
+    description: str
+    plugins: dict[str, str] = Field(default_factory=dict)
+    tuning: dict[str, Any] = Field(default_factory=dict)
+
+
+class ScenarioCatalogResponse(BaseModel):
+    defaultScenarioId: str
+    defaultPolicyId: str
+    scenarios: list[ScenarioPresetModel] = Field(default_factory=list)
+    policies: list[PolicyPresetModel] = Field(default_factory=list)
+
+
+class ComparisonMetricDeltaModel(BaseModel):
+    metric: str
+    baseline: float
+    candidate: float
+    delta: float
+
+
+class ScenarioComparisonResponse(BaseModel):
+    scenarioId: str
+    seed: int
+    baselinePolicyId: str
+    candidatePolicyId: str
+    baselineReport: dict
+    candidateReport: dict
+    deltas: list[ComparisonMetricDeltaModel] = Field(default_factory=list)
+
+
+class ExperimentArtifactResponse(BaseModel):
+    artifactVersion: int
+    artifactId: str
+    seed: int
+    scenario: dict[str, Any]
+    policy: dict[str, Any]
+    runConfig: dict[str, Any]
+    simulation: dict[str, Any]
+    summary: dict[str, Any]
+    metrics: dict[str, Any]
+    ordersSummary: dict[str, Any]
+    inventoryStateSummary: dict[str, Any]
+    queueAges: dict[str, Any]
+    controlSummary: dict[str, Any]
+    analyticsSummary: dict[str, Any]
+    trafficSummary: dict[str, Any]
+    safetySummary: dict[str, Any]
+    exceptionSummary: dict[str, Any]
+    eventLog: list[dict[str, Any]] = Field(default_factory=list)
+    benchmarkReport: dict[str, Any]

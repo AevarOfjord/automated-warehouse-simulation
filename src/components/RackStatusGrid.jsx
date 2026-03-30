@@ -39,7 +39,11 @@ export const RackStatusGrid = memo(function RackStatusGrid({ primaryRacks, buffe
                 <span className={`rack-badge ${status.toLowerCase()}`}>{status}</span>
               </div>
               <p className="rack-meta">
-                Item <strong style={{ color: ITEM_COLORS[rack.itemType] }}>{rack.itemType}</strong> · Pop #{rack.popularityRank}
+                Class <strong>{rack.locationClass?.replaceAll('_', ' ')}</strong> · Home{' '}
+                <strong style={{ color: ITEM_COLORS[rack.homeItemType] }}>{rack.homeItemType}</strong>
+              </p>
+              <p className="rack-meta">
+                Active item <strong style={{ color: ITEM_COLORS[rack.itemType] }}>{rack.itemType}</strong> · Pop #{rack.popularityRank}
               </p>
               <div className="stock-bar">{renderSegments(rack.stockLevel, 5)}</div>
               <p className="rack-meta">{rack.stockLevel}/5 occupied</p>
@@ -58,9 +62,9 @@ export const RackStatusGrid = memo(function RackStatusGrid({ primaryRacks, buffe
             <article key={rack.id} className="rack-card buffer">
               <div className="rack-card-header">
                 <h3>{rack.label}</h3>
-                <span className="rack-badge buffer">BUFFER</span>
+                <span className="rack-badge buffer">{rack.locationClass?.replaceAll('_', ' ')}</span>
               </div>
-              <p className="rack-meta">Mixed inventory staging</p>
+              <p className="rack-meta">Storage class {rack.locationClass?.replaceAll('_', ' ')}</p>
               <div className="stock-bar">{renderSegments(rack.stockLevel, 5)}</div>
               <p className="rack-meta">{rack.stockLevel}/5 occupied</p>
               <p className="small-note">{summary}</p>

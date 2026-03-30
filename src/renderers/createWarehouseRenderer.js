@@ -2,6 +2,13 @@ import { GRID, SIMULATION } from '../constants.js';
 import { COLORS, ITEM_COLORS, darken, withAlpha } from '../utils/colors.js';
 
 const FRAME_BUDGET_MS = 1000 / 60;
+const LOCATION_CLASS_COLORS = {
+  fast_pick: '#D8A32C',
+  reserve: '#7A7A73',
+  overflow: '#5F5E5A',
+  quarantine: '#A44E2F',
+  exception_inventory: '#7E3F74',
+};
 
 function drawGrid(ctx) {
   ctx.strokeStyle = withAlpha('#000000', 0.05);
@@ -44,7 +51,108 @@ function drawAisleBands(ctx) {
   ctx.fillStyle = withAlpha(COLORS.truckDock, 0.08);
   ctx.fillRect(0, 15 * GRID.CELL_SIZE, GRID.CANVAS_WIDTH, GRID.CELL_SIZE);
   ctx.fillStyle = withAlpha('#0c447c', 0.06);
-  ctx.fillRect(42 * GRID.CELL_SIZE, 0, 2 * GRID.CELL_SIZE, 5 * GRID.CELL_SIZE);
+  ctx.fillRect(44 * GRID.CELL_SIZE, 4 * GRID.CELL_SIZE, 2 * GRID.CELL_SIZE, 10 * GRID.CELL_SIZE);
+  ctx.fillRect(0, 7 * GRID.CELL_SIZE, 2 * GRID.CELL_SIZE, 5 * GRID.CELL_SIZE);
+  ctx.restore();
+}
+
+function drawReceivingStaging(ctx, receivingStaging) {
+  if (!receivingStaging) {
+    return;
+  }
+
+  receivingStaging.cells.forEach((cell) => {
+    ctx.fillStyle = withAlpha(COLORS.inbound, 0.16);
+    ctx.fillRect(cell.col * GRID.CELL_SIZE, cell.row * GRID.CELL_SIZE, GRID.CELL_SIZE, GRID.CELL_SIZE);
+    ctx.strokeStyle = withAlpha('#ffffff', 0.28);
+    ctx.lineWidth = 1.2;
+    ctx.strokeRect(cell.col * GRID.CELL_SIZE + 1, cell.row * GRID.CELL_SIZE + 1, GRID.CELL_SIZE - 2, GRID.CELL_SIZE - 2);
+  });
+
+  receivingStaging.serviceCells.forEach((cell) => {
+    ctx.fillStyle = withAlpha(COLORS.truckLaneDelivery, 0.12);
+    ctx.fillRect(cell.col * GRID.CELL_SIZE, cell.row * GRID.CELL_SIZE, GRID.CELL_SIZE, GRID.CELL_SIZE);
+    ctx.strokeStyle = withAlpha(COLORS.textSecondary, 0.3);
+    ctx.lineWidth = 1.2;
+    ctx.strokeRect(cell.col * GRID.CELL_SIZE + 2, cell.row * GRID.CELL_SIZE + 2, GRID.CELL_SIZE - 4, GRID.CELL_SIZE - 4);
+  });
+}
+
+function drawSupportZone(ctx, zone, fillColor, accentColor) {
+  if (!zone) {
+    return;
+  }
+
+  zone.cells.forEach((cell) => {
+    ctx.fillStyle = withAlpha(fillColor, 0.12);
+    ctx.fillRect(cell.col * GRID.CELL_SIZE, cell.row * GRID.CELL_SIZE, GRID.CELL_SIZE, GRID.CELL_SIZE);
+  });
+
+  zone.serviceCells.forEach((cell) => {
+    ctx.fillStyle = withAlpha(accentColor, 0.2);
+    ctx.fillRect(cell.col * GRID.CELL_SIZE, cell.row * GRID.CELL_SIZE, GRID.CELL_SIZE, GRID.CELL_SIZE);
+    ctx.strokeStyle = withAlpha('#ffffff', 0.32);
+    ctx.lineWidth = 1.2;
+    ctx.strokeRect(cell.col * GRID.CELL_SIZE + 1, cell.row * GRID.CELL_SIZE + 1, GRID.CELL_SIZE - 2, GRID.CELL_SIZE - 2);
+  });
+
+  (zone.queueCells ?? []).forEach((cell) => {
+    ctx.strokeStyle = withAlpha(accentColor, 0.5);
+    ctx.lineWidth = 1.2;
+    ctx.strokeRect(cell.col * GRID.CELL_SIZE + 3, cell.row * GRID.CELL_SIZE + 3, GRID.CELL_SIZE - 6, GRID.CELL_SIZE - 6);
+  });
+
+  const labelAnchor = zone.cells[0] ?? zone.serviceCells?.[0];
+  if (!labelAnchor) {
+    return;
+  }
+  ctx.fillStyle = withAlpha(COLORS.textPrimary, 0.7);
+  ctx.font = '700 10px "Avenir Next", "Trebuchet MS", sans-serif';
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'top';
+  ctx.fillText(zone.label, labelAnchor.col * GRID.CELL_SIZE + 4, labelAnchor.row * GRID.CELL_SIZE + 4);
+}
+
+function drawOneWayAisles(ctx, aisles = []) {
+  ctx.save();
+  aisles.forEach((aisle) => {
+    ctx.strokeStyle = withAlpha(COLORS.textSecondary, 0.24);
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.moveTo((aisle.colStart + 0.5) * GRID.CELL_SIZE, (aisle.row + 0.5) * GRID.CELL_SIZE);
+    ctx.lineTo((aisle.colEnd + 0.5) * GRID.CELL_SIZE, (aisle.row + 0.5) * GRID.CELL_SIZE);
+    ctx.stroke();
+
+    const arrowCol = aisle.direction === 'east' ? aisle.colEnd : aisle.colStart;
+    const direction = aisle.direction === 'east' ? 1 : -1;
+    const x = (arrowCol + 0.5) * GRID.CELL_SIZE;
+    const y = (aisle.row + 0.5) * GRID.CELL_SIZE;
+    ctx.beginPath();
+    ctx.moveTo(x, y);
+    ctx.lineTo(x - 6 * direction, y - 4);
+    ctx.lineTo(x - 6 * direction, y + 4);
+    ctx.closePath();
+    ctx.fillStyle = withAlpha(COLORS.textSecondary, 0.32);
+    ctx.fill();
+  });
+  ctx.restore();
+}
+
+function drawWorkerPriorityCrossings(ctx, crossings = [], safetySummary = {}) {
+  const activeId = safetySummary.activeCrossingId;
+  ctx.save();
+  for (const crossing of crossings) {
+    const active = crossing.id === activeId;
+    for (const cell of crossing.cells ?? []) {
+      ctx.fillStyle = withAlpha(active ? COLORS.warning : COLORS.textSecondary, active ? 0.22 : 0.08);
+      ctx.fillRect(cell.col * GRID.CELL_SIZE, cell.row * GRID.CELL_SIZE, GRID.CELL_SIZE, GRID.CELL_SIZE);
+    }
+    for (const cell of crossing.bufferCells ?? []) {
+      ctx.strokeStyle = withAlpha(active ? COLORS.warning : COLORS.textSecondary, active ? 0.5 : 0.18);
+      ctx.lineWidth = 1;
+      ctx.strokeRect(cell.col * GRID.CELL_SIZE + 2, cell.row * GRID.CELL_SIZE + 2, GRID.CELL_SIZE - 4, GRID.CELL_SIZE - 4);
+    }
+  }
   ctx.restore();
 }
 
@@ -103,12 +211,16 @@ function drawRack(ctx, rack) {
   const width = (rack.colEnd - rack.colStart + 1) * GRID.CELL_SIZE;
   const height = (rack.rowEnd - rack.rowStart + 1) * GRID.CELL_SIZE;
   const slotFill = rack.itemType ? withAlpha(ITEM_COLORS[rack.itemType], 0.14) : withAlpha(COLORS.bufferRack, 0.25);
+  const classColor = LOCATION_CLASS_COLORS[rack.locationClass] ?? COLORS.highlight;
 
   ctx.fillStyle = rack.itemType ? slotFill : withAlpha(COLORS.bufferRack, 0.55);
   ctx.fillRect(x, y, width, height);
-  ctx.strokeStyle = rack.stockLevel <= 2 && rack.itemType ? COLORS.highlight : darken(slotFill.slice(0, 7), 0.3);
+  ctx.strokeStyle = rack.stockLevel <= 2 && rack.itemType ? COLORS.highlight : classColor;
   ctx.lineWidth = rack.stockLevel <= 2 && rack.itemType ? 3 : 2;
   ctx.strokeRect(x + 1, y + 1, width - 2, height - 2);
+
+  ctx.fillStyle = withAlpha(classColor, 0.12);
+  ctx.fillRect(x + 2, y + 2, width - 4, 10);
 
   for (const slot of rack.slots) {
     const slotSize = Math.min(GRID.CELL_SIZE - 8, width - 14);
@@ -126,6 +238,9 @@ function drawRack(ctx, rack) {
   ctx.font = '700 14px "Avenir Next", "Trebuchet MS", sans-serif';
   ctx.textAlign = 'center';
   ctx.fillText(rack.label ?? rack.id, labelX, labelY);
+  ctx.font = '600 8px "Avenir Next", "Trebuchet MS", sans-serif';
+  ctx.fillStyle = withAlpha(COLORS.textSecondary, 0.9);
+  ctx.fillText((rack.locationClass ?? '').replaceAll('_', ' '), labelX, labelY + 11);
 }
 
 function drawParkingSpots(ctx, parkingSpots) {
@@ -203,6 +318,23 @@ function drawOutboundOrders(ctx, orders, truckDocks, dockModes) {
   });
 }
 
+function drawStagedInbound(ctx, items, receivingStaging) {
+  const queueCells = receivingStaging?.cells ?? [];
+  items.slice(0, queueCells.length).forEach((item, index) => {
+    const queueCell = queueCells[index];
+    const cellX = queueCell.col * GRID.CELL_SIZE;
+    const cellY = queueCell.row * GRID.CELL_SIZE;
+    const boxSize = 12;
+    const x = cellX + (GRID.CELL_SIZE - boxSize) / 2;
+    const y = cellY + (GRID.CELL_SIZE - boxSize) / 2;
+
+    ctx.fillStyle = ITEM_COLORS[item.itemType];
+    ctx.fillRect(x, y, boxSize, boxSize);
+    ctx.strokeStyle = withAlpha('#000000', 0.25);
+    ctx.strokeRect(x, y, boxSize, boxSize);
+  });
+}
+
 function drawPaths(ctx, robots) {
   for (const robot of robots) {
     const path = robot.plannedPath;
@@ -232,6 +364,37 @@ function drawPaths(ctx, robots) {
   }
 }
 
+function drawWorkers(ctx, workers = []) {
+  ctx.save();
+  for (const worker of workers) {
+    const x = worker.cell.col * GRID.CELL_SIZE + GRID.CELL_SIZE / 2;
+    const y = worker.cell.row * GRID.CELL_SIZE + GRID.CELL_SIZE / 2;
+    ctx.beginPath();
+    ctx.arc(x, y, 7, 0, Math.PI * 2);
+    ctx.fillStyle = worker.state === 'on_break' ? COLORS.warning : worker.state === 'working' ? COLORS.outbound : COLORS.textSecondary;
+    ctx.fill();
+    ctx.strokeStyle = withAlpha('#ffffff', 0.8);
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+    ctx.fillStyle = '#ffffff';
+    ctx.font = '700 8px "Avenir Next", "Trebuchet MS", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(worker.name.slice(0, 1), x, y + 0.5);
+  }
+  ctx.restore();
+}
+
+function drawCongestionHeatmap(ctx, heatmap = []) {
+  ctx.save();
+  heatmap.forEach((cell) => {
+    const alpha = Math.max(0.08, Math.min(0.35, (cell.intensity ?? 0) * 0.35));
+    ctx.fillStyle = withAlpha(COLORS.outbound, alpha);
+    ctx.fillRect(cell.col * GRID.CELL_SIZE, cell.row * GRID.CELL_SIZE, GRID.CELL_SIZE, GRID.CELL_SIZE);
+  });
+  ctx.restore();
+}
+
 function drawGoalMarkers(ctx, robots) {
   ctx.save();
   for (const robot of robots) {
@@ -257,6 +420,15 @@ function drawGoalMarkers(ctx, robots) {
 function drawRobots(ctx, robots) {
   for (const robot of robots) {
     const { x, y } = robot.pixelPos;
+    const batteryLevel = robot.batteryState?.levelPercent ?? 100;
+    const healthStatus = robot.health?.status ?? 'ok';
+    const healthStroke = healthStatus === 'ok'
+      ? darken(robot.color, 0.25)
+      : healthStatus === 'charging'
+        ? COLORS.inbound
+        : healthStatus === 'low_battery'
+          ? COLORS.highlight
+          : COLORS.outbound;
 
     ctx.save();
     ctx.shadowColor = withAlpha(robot.color, 0.35);
@@ -266,7 +438,7 @@ function drawRobots(ctx, robots) {
     ctx.fillStyle = robot.color;
     ctx.fill();
     ctx.lineWidth = 2;
-    ctx.strokeStyle = darken(robot.color, 0.25);
+    ctx.strokeStyle = healthStroke;
     ctx.stroke();
     ctx.restore();
 
@@ -292,12 +464,17 @@ function drawRobots(ctx, robots) {
       ctx.font = '700 10px "Avenir Next", "Trebuchet MS", sans-serif';
       ctx.fillText('R', x + 14, y - 13);
     }
+
+    ctx.fillStyle = withAlpha('#0b1620', 0.48);
+    ctx.fillRect(x - 10, y + 13, 20, 4);
+    ctx.fillStyle = batteryLevel <= 20 ? COLORS.outbound : batteryLevel <= 35 ? COLORS.highlight : COLORS.inbound;
+    ctx.fillRect(x - 10, y + 13, Math.max(2, (20 * batteryLevel) / 100), 4);
   }
 }
 
 function rackSignature(primaryRacks, bufferRacks) {
   return [...primaryRacks, ...bufferRacks]
-    .map((rack) => `${rack.stockLevel}:${rack.slots.map((slot) => (slot.packageId ? slot.itemType : '_')).join('')}`)
+    .map((rack) => `${rack.locationClass}:${rack.stockLevel}:${rack.itemType}:${rack.slots.map((slot) => (slot.packageId ? slot.itemType : '_')).join('')}`)
     .join('|');
 }
 
@@ -316,6 +493,10 @@ export function drawStaticScene(ctx, state) {
   ctx.fillRect(0, 0, width, height);
   drawAisleBands(ctx);
   drawGrid(ctx);
+  drawReceivingStaging(ctx, state.warehouse.receivingStaging);
+  drawSupportZone(ctx, state.warehouse.chargingArea, COLORS.inbound, COLORS.inbound);
+  drawSupportZone(ctx, state.warehouse.maintenanceArea, COLORS.outbound, COLORS.outbound);
+  drawOneWayAisles(ctx, state.warehouse.oneWayAisles);
   const dockModes = state.dockModes ?? {};
   state.warehouse.truckDocks.forEach((dock) => drawTruckDock(ctx, dock, dockModes[dock.id] ?? 'idle'));
   drawParkingSpots(ctx, state.warehouse.parkingSpots);
@@ -324,11 +505,15 @@ export function drawStaticScene(ctx, state) {
 
 export function drawDynamicScene(ctx, state) {
   ctx.clearRect(0, 0, GRID.CANVAS_WIDTH, GRID.CANVAS_HEIGHT);
+  drawCongestionHeatmap(ctx, state.congestionHeatmap ?? []);
+  drawWorkerPriorityCrossings(ctx, state.warehouse.workerPriorityCrossings ?? [], state.safetySummary ?? {});
   drawDockQueue(ctx, state.inboundQueue, state.warehouse.truckDocks, state.dockModes ?? {});
+  drawStagedInbound(ctx, state.stagedInbound ?? [], state.warehouse.receivingStaging);
   drawOutboundOrders(ctx, state.outboundQueue, state.warehouse.truckDocks, state.dockModes ?? {});
   drawPaths(ctx, state.robots);
   drawGoalMarkers(ctx, state.robots);
   drawRobots(ctx, state.robots);
+  drawWorkers(ctx, state.workers);
 }
 
 export function interpolateRobots(previousSnapshot, currentSnapshot, alpha) {
@@ -370,9 +555,13 @@ export function selectInterpolatedRenderState(frameState, dashboardState, timest
     warehouse: dashboardState.warehouse,
     primaryRacks: dashboardState.primaryRacks,
     bufferRacks: dashboardState.bufferRacks,
+    congestionHeatmap: dashboardState.congestionHeatmap ?? [],
+    safetySummary: currentSnapshot.safetySummary ?? dashboardState.safetySummary ?? {},
     inboundQueue: currentSnapshot.inboundQueue,
+    stagedInbound: currentSnapshot.stagedInbound ?? dashboardState.stagedInbound ?? [],
     outboundQueue: currentSnapshot.outboundQueue,
     robots: interpolateRobots(previousSnapshot, currentSnapshot, alpha),
+    workers: currentSnapshot.workers ?? dashboardState.workers ?? [],
   };
 }
 

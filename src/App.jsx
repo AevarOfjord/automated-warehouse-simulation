@@ -6,6 +6,7 @@ import { WarehouseCanvas } from './components/WarehouseCanvas';
 import { MetricsPanel } from './components/MetricsPanel';
 import { RackStatusGrid } from './components/RackStatusGrid';
 import { EventLog } from './components/EventLog';
+import { OperationsConsole } from './components/OperationsConsole';
 import { formatSimTime } from './utils/geometry';
 
 const InfoBar = memo(function InfoBar({ dashboard, status }) {
@@ -17,6 +18,8 @@ const InfoBar = memo(function InfoBar({ dashboard, status }) {
       <span>Packages in: {dashboard.metrics.inboundReceived}</span>
       <span>Packages out: {dashboard.metrics.outboundCompleted}</span>
       <span>Robots active: {dashboard.metrics.robotsActive}</span>
+      <span>Charging: {dashboard.metrics.fleetHealthSummary.charging ?? 0}</span>
+      <span>Unhealthy: {(dashboard.metrics.fleetHealthSummary.degraded ?? 0) + (dashboard.metrics.fleetHealthSummary.offline ?? 0) + (dashboard.metrics.fleetHealthSummary.low_battery ?? 0) + (dashboard.metrics.fleetHealthSummary.blocked ?? 0) + (dashboard.metrics.fleetHealthSummary.stuck ?? 0)}</span>
       <span>Deliveries queued: {dashboard.metrics.queueDepth.inbound}</span>
       <span>Pickups queued: {dashboard.metrics.queueDepth.outbound}</span>
     </section>
@@ -70,6 +73,33 @@ export default function App() {
 
       <InfoBar dashboard={dashboardState} status={statusState} />
 
+      <OperationsConsole
+        status={statusState}
+        controlSummary={dashboardState.controlSummary}
+        analyticsSummary={dashboardState.analyticsSummary}
+        onApplyScenario={({ scenarioId, seed }) => {
+          void store.applyScenario({ scenarioId, seed });
+        }}
+        onSetPolicy={(policyId) => {
+          void store.setPolicy(policyId);
+        }}
+        onRunComparison={(request) => {
+          void store.runComparison(request);
+        }}
+        onEnterReplay={() => {
+          store.enterReplay();
+        }}
+        onExitReplay={() => {
+          store.exitReplay();
+        }}
+        onSetReplayIndex={(index) => {
+          store.setReplayIndex(index);
+        }}
+        onToggleReplayPlayback={() => {
+          store.toggleReplayPlayback();
+        }}
+      />
+
       <main className="dashboard">
         <section className="simulation-column">
           <section className="canvas-section panel">
@@ -84,6 +114,14 @@ export default function App() {
             popularity={dashboardState.popularity}
             primaryRacks={dashboardState.primaryRacks}
             bufferRacks={dashboardState.bufferRacks}
+            storagePolicy={dashboardState.storagePolicy}
+            ordersSummary={dashboardState.ordersSummary}
+            stations={dashboardState.stations}
+            workers={dashboardState.workers}
+            queueAges={dashboardState.queueAges}
+            trafficSummary={dashboardState.trafficSummary}
+            safetySummary={dashboardState.safetySummary}
+            exceptionSummary={dashboardState.exceptionSummary}
           />
           <EventLog events={dashboardState.eventLog} />
         </aside>

@@ -1,0 +1,105 @@
+{
+  "defaultScenarioId": "normal_day",
+  "scenarios": [
+    {
+      "id": "normal_day",
+      "label": "Normal day",
+      "description": "Balanced inbound, outbound, labor, and traffic conditions.",
+      "defaultSeed": 1337,
+      "parameters": {
+        "inboundMeanSeconds": 6.4,
+        "outboundMeanSeconds": 5.4,
+        "faultMeanSeconds": 60.0,
+        "workerExceptionProbability": 0.02,
+        "packDelayProbability": 0.08,
+        "packDelayTicks": 4,
+        "workerBreakCheckInterval": 90,
+        "workerBreakDurationTicks": 10,
+        "workerBreakChance": 0.03,
+        "packShippingBreakChance": 0.05,
+        "workerPriorityCrossingInterval": 60,
+        "workerPriorityCrossingDuration": 5,
+        "degradedThroughputUnhealthyThreshold": 5,
+        "faultPauseUnhealthyThreshold": 3,
+        "taskDeadlineBufferTicks": 220,
+        "dockApproachLimit": 4
+      }
+    },
+    {
+      "id": "inbound_surge",
+      "label": "Inbound surge",
+      "description": "Frequent truck receiving pushes receiving and stow into congestion.",
+      "defaultSeed": 2031,
+      "parameters": {
+        "inboundMeanSeconds": 2.8,
+        "outboundMeanSeconds": 6.8,
+        "dockApproachLimit": 4
+      }
+    },
+    {
+      "id": "outbound_cutoff_rush",
+      "label": "Outbound cutoff rush",
+      "description": "Outbound orders spike before carrier cutoff.",
+      "defaultSeed": 2032,
+      "parameters": {
+        "inboundMeanSeconds": 8.0,
+        "outboundMeanSeconds": 2.7,
+        "packDelayProbability": 0.24
+      }
+    },
+    {
+      "id": "replenishment_starvation",
+      "label": "Replenishment starvation",
+      "description": "Fast-pick inventory starts thin and replenishment pressure dominates.",
+      "defaultSeed": 2033,
+      "parameters": {
+        "inboundMeanSeconds": 6.5,
+        "outboundMeanSeconds": 3.6,
+        "stockTrimItems": ["A", "B", "D", "E", "F"]
+      }
+    },
+    {
+      "id": "blocked_aisle",
+      "label": "Blocked aisle",
+      "description": "Aisle blockage and degraded robots force traffic management to adapt.",
+      "defaultSeed": 2034,
+      "parameters": {
+        "faultMeanSeconds": 12.0,
+        "initialDegradedRobotIds": [0, 1]
+      }
+    },
+    {
+      "id": "charger_congestion",
+      "label": "Charger congestion",
+      "description": "Several robots start near low battery and compete for charging capacity.",
+      "defaultSeed": 2035,
+      "parameters": {
+        "outboundMeanSeconds": 4.0,
+        "initialLowBatteryRobotIds": [0, 1, 2, 3]
+      }
+    },
+    {
+      "id": "station_slowdown",
+      "label": "Station slowdown",
+      "description": "Worker breaks and packing delays create station-side bottlenecks.",
+      "defaultSeed": 2036,
+      "parameters": {
+        "workerBreakCheckInterval": 24,
+        "workerBreakDurationTicks": 30,
+        "packDelayProbability": 0.38,
+        "packDelayTicks": 12
+      }
+    },
+    {
+      "id": "mixed_exception_burst",
+      "label": "Mixed exception burst",
+      "description": "Manual inspection and exception routing spike across multiple stations.",
+      "defaultSeed": 2037,
+      "parameters": {
+        "workerExceptionProbability": 0.22,
+        "packDelayProbability": 0.28,
+        "faultMeanSeconds": 14.0
+      }
+    }
+  ]
+}

@@ -3,11 +3,16 @@ from __future__ import annotations
 import asyncio
 from contextlib import asynccontextmanager
 from contextlib import suppress
+from typing import Optional
 from fastapi import FastAPI, Query
 from fastapi.middleware.cors import CORSMiddleware
 
-from .models import DashboardResponse, FrameResponse, HealthResponse
+from .benchmarking import benchmark_simulation
+from .experiments import generate_run_artifact
+from .models import DashboardResponse, ExperimentArtifactResponse, FrameResponse, HealthResponse, ScenarioCatalogResponse, ScenarioComparisonResponse
 from .simulation.engine import WarehouseSimulation
+from .simulation.policies import policy_bundle
+from .simulation.scenarios import scenario_catalog_snapshot, scenario_profile
 
 
 simulation = WarehouseSimulation()
@@ -34,6 +39,7 @@ async def lifespan(_: FastAPI):
             with suppress(asyncio.CancelledError):
                 await _runner_task
             _runner_task = None
+        simulation.close()
 
 
 app = FastAPI(title="Automated Warehouse Backend", version="0.1.0", lifespan=lifespan)
@@ -69,8 +75,16 @@ def dashboard() -> dict:
 
 
 @app.get("/reset", response_model=FrameResponse)
-def reset() -> dict:
-    simulation.reset()
+def reset(
+    seed: Optional[int] = Query(default=None, ge=1, le=1_000_000),
+    scenario: Optional[str] = Query(default=None),
+    policy: Optional[str] = Query(default=None),
+) -> dict:
+    simulation.reset(
+        seed=seed or simulation.seed,
+        scenario_id=scenario or simulation.scenario_id,
+        policy_id=policy or simulation.policy_id,
+    )
     return simulation.frame_snapshot()
 
 
@@ -90,3 +104,76 @@ def resume() -> dict:
 def speed(value: float = Query(default=1.0, ge=0.5, le=20.0)) -> dict:
     simulation.set_speed(value)
     return simulation.frame_snapshot()
+
+
+@app.get("/policy", response_model=FrameResponse)
+def policy(value: str = Query(default="balanced")) -> dict:
+    simulation.set_policy(value)
+    return simulation.frame_snapshot()
+
+
+@app.get("/scenarios", response_model=ScenarioCatalogResponse)
+def scenarios() -> dict:
+    return scenario_catalog_snapshot()
+
+
+@app.get("/compare", response_model=ScenarioComparisonResponse)
+def compare(
+    scenario: str = Query(default="normal_day"),
+    seed: int = Query(default=1337, ge=1, le=1_000_000),
+    baseline_policy: str = Query(default="balanced"),
+    candidate_policy: str = Query(default="throughput"),
+) -> dict:
+    scenario_id = scenario_profile(scenario).id
+    baseline_id = policy_bundle(baseline_policy).id
+    candidate_id = policy_bundle(candidate_policy).id
+    baseline = benchmark_simulation(seed=seed, scenario_id=scenario_id, policy_id=baseline_id, warmup_ticks=25, measured_steps=60, ticks_per_step=2)
+    candidate = benchmark_simulation(seed=seed, scenario_id=scenario_id, policy_id=candidate_id, warmup_ticks=25, measured_steps=60, ticks_per_step=2)
+
+    comparisons = [
+        ("ticksPerSecond", baseline["simulation"]["ticksPerSecond"], candidate["simulation"]["ticksPerSecond"]),
+        ("planningAverageMs", baseline["planning"]["averageMs"], candidate["planning"]["averageMs"]),
+        ("outboundCompleted", baseline["summary"]["outboundCompleted"], candidate["summary"]["outboundCompleted"]),
+        ("onTimeCompletionRate", baseline["summary"]["onTimeCompletionRate"], candidate["summary"]["onTimeCompletionRate"]),
+        ("manualExceptionsHandled", baseline["summary"]["manualExceptionsHandled"], candidate["summary"]["manualExceptionsHandled"]),
+        ("workerBottleneckTicks", baseline["summary"]["workerBottleneckTicks"], candidate["summary"]["workerBottleneckTicks"]),
+    ]
+
+    return {
+        "scenarioId": scenario_id,
+        "seed": seed,
+        "baselinePolicyId": baseline_id,
+        "candidatePolicyId": candidate_id,
+        "baselineReport": baseline,
+        "candidateReport": candidate,
+        "deltas": [
+            {
+                "metric": metric,
+                "baseline": round(float(base), 3),
+                "candidate": round(float(comp), 3),
+                "delta": round(float(comp) - float(base), 3),
+            }
+            for metric, base, comp in comparisons
+        ],
+    }
+
+
+@app.get("/experiment", response_model=ExperimentArtifactResponse)
+def experiment(
+    scenario: str = Query(default="normal_day"),
+    policy: str = Query(default="balanced"),
+    seed: int = Query(default=1337, ge=1, le=1_000_000),
+    warmup: int = Query(default=50, ge=0, le=10_000),
+    steps: int = Query(default=200, ge=1, le=20_000),
+    ticks_per_step: int = Query(default=1, ge=1, le=100),
+) -> dict:
+    scenario_id = scenario_profile(scenario).id
+    policy_id = policy_bundle(policy).id
+    return generate_run_artifact(
+        seed=seed,
+        scenario_id=scenario_id,
+        policy_id=policy_id,
+        warmup_ticks=warmup,
+        measured_steps=steps,
+        ticks_per_step=ticks_per_step,
+    )

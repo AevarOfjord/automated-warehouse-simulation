@@ -1,0 +1,56 @@
+{
+  "defaultPolicyId": "balanced",
+  "policies": [
+    {
+      "id": "balanced",
+      "label": "Balanced",
+      "description": "Balanced throughput, distance, and congestion avoidance.",
+      "plugins": {
+        "dispatch": "dispatch_balanced_v1",
+        "slotting": "slotting_adaptive_v1",
+        "traffic": "traffic_balanced_v1",
+        "stationScheduling": "station_scheduling_balanced_v1"
+      },
+      "tuning": {
+        "maxTasksInFlight": 18,
+        "replanMinIntervalTicks": 6,
+        "dockApproachLimit": 3,
+        "storagePolicyIntervalTicks": 60
+      }
+    },
+    {
+      "id": "throughput",
+      "label": "Throughput",
+      "description": "Favor higher task concurrency and faster replans to maximize flow.",
+      "plugins": {
+        "dispatch": "dispatch_throughput_v1",
+        "slotting": "slotting_adaptive_v1",
+        "traffic": "traffic_throughput_v1",
+        "stationScheduling": "station_scheduling_fast_lane_v1"
+      },
+      "tuning": {
+        "maxTasksInFlight": 24,
+        "replanMinIntervalTicks": 4,
+        "dockApproachLimit": 4,
+        "storagePolicyIntervalTicks": 80
+      }
+    },
+    {
+      "id": "distance_efficient",
+      "label": "Distance efficient",
+      "description": "Favor lower congestion churn and lower task concurrency to reduce travel waste.",
+      "plugins": {
+        "dispatch": "dispatch_distance_guarded_v1",
+        "slotting": "slotting_distance_biased_v1",
+        "traffic": "traffic_conservative_v1",
+        "stationScheduling": "station_scheduling_balanced_v1"
+      },
+      "tuning": {
+        "maxTasksInFlight": 14,
+        "replanMinIntervalTicks": 8,
+        "dockApproachLimit": 2,
+        "storagePolicyIntervalTicks": 40
+      }
+    }
+  ]
+}

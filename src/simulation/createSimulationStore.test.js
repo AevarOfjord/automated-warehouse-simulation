@@ -18,7 +18,7 @@ function response(payload) {
   };
 }
 
-function createRouteFetch({ frameQueue = [], dashboard, healthQueue = [], controls = {} }) {
+function createRouteFetch({ frameQueue = [], dashboard, healthQueue = [], controls = {}, scenarios = null }) {
   const calls = [];
   const fetch = async (url) => {
     const parsed = new URL(String(url));
@@ -34,6 +34,9 @@ function createRouteFetch({ frameQueue = [], dashboard, healthQueue = [], contro
     if (route === '/health') {
       return response(healthQueue.length > 0 ? healthQueue.shift() : createHealth());
     }
+    if (route === '/scenarios') {
+      return response(scenarios ?? createScenarioCatalog());
+    }
     if (controls[route]) {
       return response(controls[route]);
     }
@@ -45,37 +48,219 @@ function createRouteFetch({ frameQueue = [], dashboard, healthQueue = [], contro
   return fetch;
 }
 
+function createScenarioCatalog() {
+  return {
+    defaultScenarioId: 'normal_day',
+    defaultPolicyId: 'balanced',
+    scenarios: [{
+      id: 'normal_day',
+      label: 'Normal day',
+      description: 'Balanced workload',
+      defaultSeed: 1337,
+      parameters: { inboundMeanSeconds: 5.5, outboundMeanSeconds: 4.5 },
+    }],
+    policies: [{
+      id: 'balanced',
+      label: 'Balanced',
+      description: 'Balanced tradeoffs',
+      plugins: {
+        dispatch: 'dispatch_balanced_v1',
+        slotting: 'slotting_adaptive_v1',
+        traffic: 'traffic_balanced_v1',
+        stationScheduling: 'station_scheduling_balanced_v1',
+      },
+      tuning: {
+        maxTasksInFlight: 18,
+        replanMinIntervalTicks: 6,
+        dockApproachLimit: 3,
+        storagePolicyIntervalTicks: 60,
+      },
+    }],
+  };
+}
+
 function createDashboard() {
   return {
     currentTick: 0,
     simulationSeconds: 0,
     dockModes: { 'DOCK-1': 'idle' },
     warehouse: {
-      width: 44,
+      width: 46,
       height: 19,
       cellSize: 24,
-      canvasWidth: 1056,
+      canvasWidth: 1104,
       canvasHeight: 456,
       truckDocks: [
         {
           id: 'DOCK-1',
           label: 'D1',
-          colStart: 3,
+          colStart: 5,
           rowStart: 16,
           width: 4,
           height: 3,
-          handoffCells: [{ col: 3, row: 15 }, { col: 4, row: 15 }, { col: 5, row: 15 }, { col: 6, row: 15 }],
-          serviceCells: [{ col: 3, row: 14 }, { col: 4, row: 14 }, { col: 5, row: 14 }, { col: 6, row: 14 }],
+          handoffCells: [{ col: 5, row: 15 }, { col: 6, row: 15 }, { col: 7, row: 15 }, { col: 8, row: 15 }],
+          serviceCells: [{ col: 5, row: 14 }, { col: 6, row: 14 }, { col: 7, row: 14 }, { col: 8, row: 14 }],
         },
       ],
-      parkingSpots: [],
+      receivingStaging: {
+        label: 'Receiving staging',
+        cells: [{ col: 5, row: 13 }, { col: 6, row: 13 }, { col: 7, row: 13 }, { col: 8, row: 13 }],
+        serviceCells: [{ col: 5, row: 12 }, { col: 6, row: 12 }, { col: 7, row: 12 }, { col: 8, row: 12 }],
+      },
+      chargingArea: {
+        label: 'Charging',
+        cells: [{ col: 45, row: 4 }, { col: 45, row: 5 }, { col: 45, row: 6 }, { col: 45, row: 7 }],
+        serviceCells: [{ col: 45, row: 4 }, { col: 45, row: 5 }],
+        queueCells: [{ col: 45, row: 6 }, { col: 45, row: 7 }],
+      },
+      maintenanceArea: {
+        label: 'Maintenance',
+        cells: [{ col: 0, row: 7 }, { col: 0, row: 8 }, { col: 0, row: 9 }, { col: 0, row: 10 }, { col: 0, row: 11 }],
+        serviceCells: [{ col: 0, row: 7 }, { col: 0, row: 8 }, { col: 0, row: 9 }],
+        queueCells: [{ col: 0, row: 10 }, { col: 0, row: 11 }],
+      },
+      oneWayAisles: [{ row: 5, colStart: 4, colEnd: 41, direction: 'east' }],
+      chokePoints: [{ col: 18, row: 5 }],
+      parkingSpots: [{ col: 1, row: 7 }, { col: 44, row: 7 }],
+      storageLocationClasses: [{ id: 'fast_pick', label: 'Fast pick' }, { id: 'reserve', label: 'Reserve' }],
+      workerPriorityCrossings: [{ id: 'CROSS-1', label: 'West crossing', cells: [{ col: 10, row: 11 }], bufferCells: [{ col: 9, row: 11 }] }],
+      slowZones: [{ id: 'ZONE-STATION', label: 'Station apron', cells: [{ col: 5, row: 12 }] }],
+      sharedAreas: [{ id: 'AREA-STATIONS', label: 'Worker handoff corridor', cells: [{ col: 5, row: 12 }] }],
     },
-    primaryRacks: [{ id: 'A1', stockLevel: 1, slots: [{ index: 0, itemType: 'A', packageId: 'A-0' }] }],
-    bufferRacks: [{ id: 'BUF1', stockLevel: 0, slots: [{ index: 0, itemType: '', packageId: null }] }],
+    primaryRacks: [{ id: 'A1', itemType: 'A', homeItemType: 'A', locationClass: 'reserve', stockLevel: 1, slots: [{ index: 0, itemType: 'A', packageId: 'A-0', locationClass: 'reserve' }] }],
+    bufferRacks: [{ id: 'BUF1', itemType: '', homeItemType: '', locationClass: 'overflow', stockLevel: 0, slots: [{ index: 0, itemType: '', packageId: null, locationClass: 'overflow' }] }],
     inboundQueue: [],
+    stagedInbound: [],
     outboundQueue: [],
     waitingInbound: [],
     waitingOutbound: [],
+    workers: [
+      {
+        id: 'worker-rx',
+        name: 'Alex',
+        role: 'receiver',
+        stationId: 'station-receiving',
+        stationType: 'receiving',
+        cell: { col: 5, row: 12 },
+        state: 'available',
+        currentWorkId: null,
+        efficiency: 1,
+        utilization: 0,
+        breakRemainingTicks: 0,
+        manualExceptionsHandled: 0,
+      },
+    ],
+    stations: [
+      {
+        id: 'station-receiving',
+        label: 'Receiving',
+        type: 'receiving',
+        queueCells: [{ col: 5, row: 13 }],
+        serviceCells: [{ col: 5, row: 12 }],
+        queueDepth: 0,
+        serviceTimeTicks: 8,
+        remainingServiceTicks: 0,
+        activeWorkId: null,
+        activeItemType: '',
+        processedCount: 0,
+        queuePreview: [],
+        assignedWorkerId: 'worker-rx',
+        assignedWorkerName: 'Alex',
+        laborState: 'available',
+        queueBlockedByWorker: false,
+      },
+    ],
+    queueAges: {
+      truckInbound: 0,
+      receiving: 0,
+      stow: 0,
+      stowReady: 0,
+      outboundOrders: 0,
+      pick: 0,
+      pack: 0,
+      shipping: 0,
+      shippingReady: 0,
+      exception: 0,
+    },
+    ordersSummary: {
+      total: 0,
+      queued: 0,
+      allocated: 0,
+      picking: 0,
+      packing: 0,
+      readyToShip: 0,
+      shipped: 0,
+      exception: 0,
+      overdue: 0,
+    },
+    inventoryStateSummary: {
+      received: 0,
+      staged: 0,
+      stored: 0,
+      reserved: 0,
+      picked: 0,
+      packed: 0,
+      shipped: 0,
+      awaiting_inspection: 0,
+    },
+    storagePolicy: {
+      lastRefreshTick: 0,
+      optimizationCadenceTicks: 60,
+      locationClassUtilization: { reserve: 5, overflow: 5 },
+      stockByLocationClass: { reserve: 1, overflow: 0 },
+      stockoutRisks: [],
+      itemProfiles: [],
+    },
+    controlSummary: {
+      inventoryTruthService: 'inventory_truth_v1',
+      taskGenerationService: 'task_generation_v1',
+      fleetDispatchService: 'fleet_dispatch_v1',
+      trafficManagementService: 'traffic_management_v1',
+      stationSchedulingService: 'station_scheduling_v1',
+      exceptionHandlingService: 'exception_handling_v1',
+      currentScenarioId: 'normal_day',
+      currentScenarioLabel: 'Normal day',
+      currentPolicyId: 'balanced',
+      currentPolicyLabel: 'Balanced',
+      dispatchPolicyId: 'dispatch_balanced_v1',
+      slottingPolicyId: 'slotting_adaptive_v1',
+      trafficPolicyId: 'traffic_balanced_v1',
+      stationSchedulingPolicyId: 'station_scheduling_balanced_v1',
+      zonePolicies: [],
+      stationQueues: [],
+      dockOccupancy: [],
+      openExceptions: 0,
+      resolvedExceptions: 0,
+    },
+    analyticsSummary: {
+      dockUtilization: { 'DOCK-1': 0 },
+      workflowThroughputPerHour: {},
+      stationPerformance: [],
+      activeExceptionEvents: 0,
+      resolvedExceptionEvents: 0,
+    },
+    safetySummary: {
+      activeCrossingId: null,
+      activeCrossingLabel: '',
+      slowZoneLoad: 0,
+      sharedAreaBlocks: 0,
+      workerPriorityStops: 0,
+    },
+    exceptionSummary: {
+      activePackages: 0,
+      activeOrders: 0,
+      manualExceptionsHandled: 0,
+      queueDepth: 0,
+    },
+    trafficSummary: {
+      blockedMoves: 0,
+      waitTicks: 0,
+      routeChurn: 0,
+      activeChokeReservations: 0,
+      dockApproachLoad: { 'DOCK-1': 0 },
+      congestionHotspots: [],
+    },
+    congestionHeatmap: [],
     popularity: {},
     metrics: {
       inboundReceived: 0,
@@ -92,11 +277,54 @@ function createDashboard() {
       throughputHistory: [],
       bufferUtilizationHistory: [],
       robotUtilization: [],
-      queueDepth: { inbound: 0, outbound: 0, waitingInbound: 0, waitingOutbound: 0 },
+      workerUtilization: [],
+      queueDepth: {
+        inbound: 0,
+        stagedInbound: 0,
+        stowQueue: 0,
+        stowReady: 0,
+        outbound: 0,
+        pickQueue: 0,
+        packQueue: 0,
+        shippingQueue: 0,
+        shippingReady: 0,
+        exceptionQueue: 0,
+        waitingInbound: 0,
+        waitingOutbound: 0,
+      },
       racksAtThreshold: 0,
       stockSummary: { primary: 0, buffer: 0 },
       avgRobotUtilization: 0,
-      slotting: { weightedAssignedDistance: 0, randomBaselineDistance: 0, gainPercent: 0 },
+      avgWorkerUtilization: 0,
+      chargingUptime: 100,
+      failureRecoveryTime: 0,
+      chargingQueueDepth: 0,
+      workerBottleneckTicks: 0,
+      manualExceptionsHandled: 0,
+      workerPriorityStops: 0,
+      fleetHealthSummary: {
+        ok: 1,
+        low_battery: 0,
+        charging: 0,
+        blocked: 0,
+        degraded: 0,
+        offline: 0,
+        maintenance: 0,
+        stuck: 0,
+      },
+      onTimeCompletionRate: 0,
+      workflowCounts: {
+        received: 0,
+        staged: 0,
+        stowReady: 0,
+        stored: 0,
+        picked: 0,
+        packed: 0,
+        readyToShip: 0,
+        shipped: 0,
+        exception: 0,
+      },
+      slotting: { weightedAssignedDistance: 0, randomBaselineDistance: 0, gainPercent: 0, lastPolicyRefreshTick: 0, optimizationCadenceTicks: 60, stockoutRiskCount: 0, fastPickFillPercent: 0 },
     },
     eventLog: [],
   };
@@ -110,10 +338,19 @@ function createFrame(snapshotId, currentTick = snapshotId) {
     simulationSeconds: Number((currentTick / 10).toFixed(1)),
     dockModes: { 'DOCK-1': 'delivery' },
     robots: [],
+    workers: [],
     inboundQueue: [],
+    stagedInbound: [],
     outboundQueue: [],
-    primaryRacks: [{ id: 'A1', stockLevel: snapshotId, slots: [{ index: 0, itemType: 'A', packageId: `A-${snapshotId}` }] }],
-    bufferRacks: [{ id: 'BUF1', stockLevel: 0, slots: [{ index: 0, itemType: '', packageId: null }] }],
+    primaryRacks: [{ id: 'A1', itemType: 'A', homeItemType: 'A', locationClass: 'reserve', stockLevel: snapshotId, slots: [{ index: 0, itemType: 'A', packageId: `A-${snapshotId}`, locationClass: 'reserve' }] }],
+    bufferRacks: [{ id: 'BUF1', itemType: '', homeItemType: '', locationClass: 'overflow', stockLevel: 0, slots: [{ index: 0, itemType: '', packageId: null, locationClass: 'overflow' }] }],
+    safetySummary: {
+      activeCrossingId: null,
+      activeCrossingLabel: '',
+      slowZoneLoad: 0,
+      sharedAreaBlocks: 0,
+      workerPriorityStops: 0,
+    },
   };
 }
 
@@ -207,12 +444,13 @@ test('createSimulationStore proxies controls while reflecting health status', as
   await withFetch(fetch, async () => {
     const store = createSimulationStore();
     await store.refresh();
-    assert.deepEqual(store.getStatus(), {
-      paused: true,
-      speed: 2,
-      connection: 'online',
-      started: false,
-    });
+    const status = store.getStatus();
+    assert.equal(status.paused, true);
+    assert.equal(status.speed, 2);
+    assert.equal(status.connection, 'online');
+    assert.equal(status.started, false);
+    assert.equal(status.scenarioId, 'normal_day');
+    assert.equal(status.policyId, 'balanced');
 
     await store.pause();
     await store.resume();

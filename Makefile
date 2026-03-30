@@ -8,7 +8,7 @@ PORT ?= 5173
 BACKEND_HOST ?= 127.0.0.1
 BACKEND_PORT ?= 8000
 
-.PHONY: help install venv run run-app front back test build clean bench bench-backend bench-renderer
+.PHONY: help install venv run run-app front back test build clean bench bench-backend bench-renderer experiment
 
 help:
 	@echo "Available targets:"
@@ -23,6 +23,7 @@ help:
 	@echo "  make bench    - run backend and renderer benchmark reports"
 	@echo "  make bench-backend  - run the Python simulation benchmark"
 	@echo "  make bench-renderer - run the synthetic renderer benchmark"
+	@echo "  make experiment - generate a structured backend experiment artifact"
 	@echo "  make clean    - remove generated build artifacts only"
 
 $(VENV_DIR)/bin/python:
@@ -70,6 +71,9 @@ bench-renderer: install
 	@$(NPM) run bench:renderer
 
 bench: bench-backend bench-renderer
+
+experiment: install
+	@$(NPM) run experiment:backend
 
 back:
 	@test -x "$(VENV_DIR)/bin/python" || { echo "Error: $(VENV_DIR) is missing. Run 'make install' first."; exit 1; }

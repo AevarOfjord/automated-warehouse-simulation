@@ -16,6 +16,8 @@ from backend.benchmarking import benchmark_simulation
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Benchmark the Python warehouse simulation.")
     parser.add_argument("--seed", type=int, default=1337)
+    parser.add_argument("--scenario", type=str, default="normal_day")
+    parser.add_argument("--policy", type=str, default="balanced")
     parser.add_argument("--warmup", type=int, default=50)
     parser.add_argument("--steps", type=int, default=200)
     parser.add_argument("--ticks-per-step", type=int, default=1)
@@ -26,6 +28,8 @@ def main() -> None:
     args = parse_args()
     report = benchmark_simulation(
         seed=args.seed,
+        scenario_id=args.scenario,
+        policy_id=args.policy,
         warmup_ticks=args.warmup,
         measured_steps=args.steps,
         ticks_per_step=args.ticks_per_step,

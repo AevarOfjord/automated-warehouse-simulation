@@ -5,17 +5,34 @@ import random
 import time
 from typing import Any, Optional
 
+from .control import WarehouseControlSystem
 from .layout import CELL_SIZE, PARKING_SPOTS, GRID_HEIGHT, GRID_WIDTH, build_buffer_racks, build_navigability_grid, build_primary_racks, build_warehouse
-from .pathfinding import prioritized_plan, a_star
+from .planner import PlanPathsRequest, PlannerConfig, PlannerEnvironment, PlannerTrafficState, RollingHorizonPlanner
+from .policies import policy_bundle
+from .scenarios import scenario_profile
 
 
 ITEM_TYPES = ["A", "B", "C", "D", "E", "F", "G", "H", "I", "J"]
 ROBOT_COLORS = ["#d85a30", "#1d9e75", "#4c49c9", "#b5397b", "#0f6f8f", "#cc7a22", "#2277a3", "#7b4db3", "#2f8c4f", "#a34258"]
 POPULARITY = {"A": 40, "B": 90, "C": 40, "D": 91, "E": 83, "F": 85, "G": 73, "H": 10, "I": 7, "J": 55}
+INVENTORY_STATES = ("received", "staged", "stored", "reserved", "picked", "packed", "shipped", "awaiting_inspection")
+ORDER_STATUSES = ("queued", "allocated", "picking", "packing", "ready_to_ship", "shipped", "exception")
+NORMAL_STORAGE_CLASSES = ("fast_pick", "reserve", "overflow")
+SPECIAL_STORAGE_CLASSES = ("quarantine", "exception_inventory")
 TICK_RATE = 10
 TICKS_PER_CELL = 5
 PICKUP_DURATION = 10
 DEPOSIT_DURATION = 10
+TURN_PENALTY_TICKS = 1
+CARRYING_MOVE_TICKS = 1
+DEGRADED_MOVE_TICKS = 2
+SLOW_ZONE_MOVE_TICKS = 1
+RECEIVING_SERVICE_DURATION = 8
+STOW_SERVICE_DURATION = 8
+PICK_SERVICE_DURATION = 8
+PACK_SERVICE_DURATION = 10
+SHIPPING_SERVICE_DURATION = 6
+EXCEPTION_SERVICE_DURATION = 10
 INITIAL_STOCK_PER_RACK = 2
 INITIAL_INBOUND_QUEUE = 5
 REPLENISHMENT_THRESHOLD = 2
@@ -27,6 +44,30 @@ THROUGHPUT_WINDOW = 600
 VISIBLE_PATH_CELLS = 12
 # Prune completed tasks from the list after this many ticks to prevent unbounded growth
 TASK_PRUNE_INTERVAL = 200
+BATTERY_LOW_THRESHOLD = 35.0
+BATTERY_CRITICAL_THRESHOLD = 20.0
+BATTERY_RESUME_THRESHOLD = 85.0
+BATTERY_MOVE_DRAIN = 1.1
+BATTERY_CARRYING_DRAIN = 0.35
+BATTERY_BUSY_DRAIN = 0.04
+BATTERY_IDLE_DRAIN = 0.01
+BATTERY_CHARGE_RATE = 1.25
+BLOCKED_THRESHOLD_TICKS = 8
+STUCK_THRESHOLD_TICKS = 18
+DEGRADED_RECOVERY_TICKS = 120
+OFFLINE_RECOVERY_TICKS = 180
+MAINTENANCE_RECOVERY_TICKS = 200
+REPLAN_MIN_INTERVAL_TICKS = 6
+STORAGE_POLICY_INTERVAL_TICKS = 60
+DEMAND_HISTORY_WINDOW_TICKS = 900
+FORECAST_WINDOW_TICKS = 900
+WORKER_BREAK_CHECK_INTERVAL = 45
+WORKER_BREAK_DURATION_TICKS = 18
+WORKER_EXCEPTION_PROBABILITY = 0.05
+PACK_DELAY_PROBABILITY = 0.18
+PACK_DELAY_TICKS = 8
+WORKER_PRIORITY_CROSSING_INTERVAL = 28
+WORKER_PRIORITY_CROSSING_DURATION = 8
 
 
 @dataclass
@@ -34,20 +75,46 @@ class PackageRecord:
     id: str
     item_type: str
     location: str
+    inventory_state: str = "received"
+    order_id: str = ""
     slot_id: str = ""
     robot_id: int = -1
     created_at: int = 0
+    queue_entered_at: int = 0
     waiting_for_slot: bool = False
     waiting_logged: bool = False
+    storage_class: str = ""
+    exception_return_queue: str = ""
+
+
+@dataclass
+class OrderLineRecord:
+    item_type: str
+    quantity: int = 1
+    allocated_quantity: int = 0
+    picked_quantity: int = 0
 
 
 @dataclass
 class OrderRecord:
     id: str
-    item_type: str
+    priority: str
     created_at: int = 0
+    status: str = "queued"
+    line_items: list[OrderLineRecord] = field(default_factory=list)
+    sla_tick: int = 0
+    allocated_at: int = -1
+    picking_at: int = -1
+    packing_at: int = -1
+    ready_to_ship_at: int = -1
+    shipped_at: int = -1
+    queue_entered_at: int = 0
     waiting_for_stock: bool = False
     waiting_logged: bool = False
+
+    @property
+    def item_type(self) -> str:
+        return self.line_items[0].item_type if self.line_items else ""
 
 
 @dataclass
@@ -87,15 +154,66 @@ class RobotRecord:
     total_distance_traveled: int = 0
     tasks_completed: int = 0
     busy_ticks: int = 0
+    battery_level: float = 100.0
+    battery_status: str = "ready"
+    health_status: str = "ok"
+    health_fault: str = ""
+    blocked_ticks: int = 0
+    fault_started_at: int = -1
+    recovery_tick: int = -1
+    maintenance_remaining_ticks: int = 0
+    charging_assignment: Optional[dict] = None
+    charging_queue_assignment: Optional[dict] = None
+    current_task_started_at: int = -1
+    current_task_deadline_tick: int = -1
+    recovery_durations: list[int] = field(default_factory=list)
+
+
+@dataclass
+class StationRecord:
+    id: str
+    label: str
+    type: str
+    queue_cells: list[dict]
+    service_cells: list[dict]
+    service_time_ticks: int
+    queue_ids: list[str] = field(default_factory=list)
+    active_work_id: str = ""
+    remaining_service_ticks: int = 0
+    processed_count: int = 0
+    assigned_worker_id: str = ""
+    labor_blocked_ticks: int = 0
+    shared_area_blocked: bool = False
+
+
+@dataclass
+class WorkerRecord:
+    id: str
+    name: str
+    role: str
+    cell: dict
+    station_id: str = ""
+    station_type: str = ""
+    state: str = "available"
+    current_work_id: str = ""
+    efficiency: float = 1.0
+    busy_ticks: int = 0
+    break_remaining_ticks: int = 0
+    manual_exceptions_handled: int = 0
 
 
 class WarehouseSimulation:
-    def __init__(self) -> None:
+    def __init__(self, control_system: Optional[WarehouseControlSystem] = None) -> None:
+        self.control_system = control_system or WarehouseControlSystem()
         self.reset()
 
-    def reset(self, seed: int = 1337) -> None:
+    def reset(self, seed: int = 1337, scenario_id: str = "normal_day", policy_id: str = "balanced") -> None:
         snapshot_counter = getattr(self, "snapshot_counter", 0)
         self.seed = seed
+        self.scenario_id = scenario_id
+        self.policy_id = policy_id
+        self.scenario_profile = scenario_profile(scenario_id)
+        self.policy_bundle = policy_bundle(policy_id)
         self.generator = random.Random(seed)
         self.warehouse = build_warehouse()
         self.navigability = build_navigability_grid()
@@ -108,10 +226,51 @@ class WarehouseSimulation:
         self.package_counter = 0
         self.order_counter = 0
         self.task_counter = 0
-        self.next_inbound_tick = 16
-        self.next_outbound_tick = 12
+        self.inbound_mean_seconds = self.scenario_profile.inbound_mean_seconds
+        self.outbound_mean_seconds = self.scenario_profile.outbound_mean_seconds
+        self.fault_mean_seconds = self.scenario_profile.fault_mean_seconds
+        self.worker_exception_probability = self.scenario_profile.worker_exception_probability
+        self.pack_delay_probability = self.scenario_profile.pack_delay_probability
+        self.pack_delay_ticks = self.scenario_profile.pack_delay_ticks
+        self.worker_break_check_interval = self.scenario_profile.worker_break_check_interval
+        self.worker_break_duration_ticks = self.scenario_profile.worker_break_duration_ticks
+        self.worker_break_chance = self.scenario_profile.worker_break_chance
+        self.pack_shipping_break_chance = self.scenario_profile.pack_shipping_break_chance
+        self.worker_priority_crossing_interval = self.scenario_profile.worker_priority_crossing_interval
+        self.worker_priority_crossing_duration = self.scenario_profile.worker_priority_crossing_duration
+        self.degraded_throughput_unhealthy_threshold = self.scenario_profile.degraded_throughput_unhealthy_threshold
+        self.fault_pause_unhealthy_threshold = self.scenario_profile.fault_pause_unhealthy_threshold
+        self.task_deadline_buffer_ticks = self.scenario_profile.task_deadline_buffer_ticks
+        self.max_tasks_in_flight = self.policy_bundle.max_tasks_in_flight
+        self.replan_min_interval_ticks = self.policy_bundle.replan_min_interval_ticks
+        self.storage_policy_interval_ticks = self.policy_bundle.storage_policy_interval_ticks
+        self.dock_approach_limit = min(self.scenario_profile.dock_approach_limit, self.policy_bundle.dock_approach_limit)
+        self.next_inbound_tick = self._next_interval_ticks(self.inbound_mean_seconds)
+        self.next_outbound_tick = self._next_interval_ticks(self.outbound_mean_seconds)
+        self.next_fault_tick = self._next_interval_ticks(self.fault_mean_seconds)
+        self.next_worker_crossing_tick = self.worker_priority_crossing_interval
+        self.active_worker_crossing_id = ""
+        self.active_worker_crossing_until = -1
         self.packages: dict[str, PackageRecord] = {}
+        self.orders: dict[str, OrderRecord] = {}
+        self.demand_history: list[tuple[int, str]] = []
+        self.storage_policy: dict[str, Any] = {
+            "lastRefreshTick": 0,
+            "optimizationCadenceTicks": self.storage_policy_interval_ticks,
+            "itemProfiles": {},
+            "locationClassUtilization": {},
+            "stockByLocationClass": {},
+            "stockoutRisks": [],
+        }
         self.inbound_queue: list[str] = []
+        self.staged_inbound: list[str] = []
+        self.stow_queue: list[str] = []
+        self.stow_ready_queue: list[str] = []
+        self.pick_queue: list[str] = []
+        self.pack_queue: list[str] = []
+        self.shipping_queue: list[str] = []
+        self.shipping_ready_queue: list[str] = []
+        self.exception_queue: list[str] = []
         self.outbound_queue: list[OrderRecord] = []
         self.waiting_inbound: list[str] = []
         self.waiting_outbound: list[OrderRecord] = []
@@ -120,6 +279,8 @@ class WarehouseSimulation:
             RobotRecord(index, ROBOT_COLORS[index], dict(PARKING_SPOTS[index]), dict(PARKING_SPOTS[index]))
             for index in range(len(PARKING_SPOTS))
         ]
+        self.stations = self._build_stations()
+        self.workers = self._build_workers()
         self.event_log: list[dict[str, Any]] = []
         self.metrics = {
             "inboundReceived": 0,
@@ -133,32 +294,115 @@ class WarehouseSimulation:
             "totalReplans": 0,
             "avgNodesExpanded": 0.0,
             "longestPath": 0,
-            "queueDepth": {"inbound": 0, "outbound": 0, "waitingInbound": 0, "waitingOutbound": 0},
+            "queueDepth": {
+                "inbound": 0,
+                "stagedInbound": 0,
+                "stowQueue": 0,
+                "stowReady": 0,
+                "outbound": 0,
+                "pickQueue": 0,
+                "packQueue": 0,
+                "shippingQueue": 0,
+                "shippingReady": 0,
+                "exceptionQueue": 0,
+                "waitingInbound": 0,
+                "waitingOutbound": 0,
+            },
             "racksAtThreshold": 0,
             "throughputHistory": [{"time": 0.0, "throughput": 0.0}],
             "bufferUtilizationHistory": [{"time": 0.0, "value": 0.0}],
             "robotUtilization": [{"id": robot.id, "utilization": 0.0} for robot in self.robots],
+            "workerUtilization": [],
             "stockSummary": {"primary": 0, "buffer": 0},
             "avgRobotUtilization": 0.0,
+            "avgWorkerUtilization": 0.0,
+            "onTimeCompletionRate": 0.0,
+            "chargingUptime": 100.0,
+            "failureRecoveryTime": 0.0,
+            "chargingQueueDepth": 0,
+            "fleetHealthSummary": {},
+            "workerBottleneckTicks": 0,
+            "manualExceptionsHandled": 0,
+            "workerPriorityStops": 0,
+            "workflowCounts": {
+                "received": 0,
+                "staged": 0,
+                "stowReady": 0,
+                "stored": 0,
+                "picked": 0,
+                "packed": 0,
+                "readyToShip": 0,
+                "shipped": 0,
+                "exception": 0,
+            },
             "slotting": {
                 "weightedAssignedDistance": 9347.0,
                 "randomBaselineDistance": 9987.6,
                 "gainPercent": 6.4,
+                "lastPolicyRefreshTick": 0,
+                "optimizationCadenceTicks": self.storage_policy_interval_ticks,
+                "stockoutRiskCount": 0,
+                "fastPickFillPercent": 0.0,
             },
         }
         self.completed_outbound_ticks: list[int] = []
+        self.failure_recovery_durations: list[int] = []
+        self.exception_events = []
+        self.zone_policies = []
+        self.dock_busy_ticks = {dock["id"]: 0 for dock in self.warehouse["truckDocks"]}
+        self.degraded_throughput_mode = False
+        self.recent_fault_count = 0
+        self.traffic_heat: dict[tuple[int, int], float] = {}
+        self.blocked_moves = 0
+        self.wait_ticks = 0
+        self.route_churn = 0
+        self.active_choke_reservations = 0
         self.needs_replan = True
-
+        self.urgent_replan = False
+        self.last_replan_tick = -self.replan_min_interval_ticks
         # Fast lookup structures — built once, maintained incrementally
         self._slot_by_id: dict[str, dict] = {}
         self._rack_by_slot_id: dict[str, dict] = {}
         self._travel_cost_cache: dict[tuple[int, int, int, int], int] = {}
+        self._one_way_aisles_cache: list[dict] = []
+        self._choke_point_set: set[tuple[int, int]] = set()
+        self._dock_buffer_cell_set: set[tuple[int, int]] = set()
+        self._dock_cell_to_id: dict[tuple[int, int], str] = {}
+        if not hasattr(self, "planner"):
+            self.planner = RollingHorizonPlanner(PlannerConfig(planning_window=120, commit_horizon=12))
         self.snapshot_counter = snapshot_counter
+        self.control_system.attach(self)
         self._build_slot_index()
+        self._build_traffic_index()
+        self.control_system.reset_state()
 
         self._seed_initial_state()
+        self._apply_scenario_post_seed()
+        self.control_system.refresh_inventory_truth(force_storage_policy=True)
         self._push_event("info", "system", "Python FastAPI simulation core initialized")
         self._update_metrics()
+
+    def close(self) -> None:
+        self.planner.close()
+
+    def set_policy(self, policy_id: str) -> None:
+        self.policy_id = policy_id
+        self.policy_bundle = policy_bundle(policy_id)
+        self.max_tasks_in_flight = self.policy_bundle.max_tasks_in_flight
+        self.replan_min_interval_ticks = self.policy_bundle.replan_min_interval_ticks
+        self.storage_policy_interval_ticks = self.policy_bundle.storage_policy_interval_ticks
+        self.dock_approach_limit = min(self.scenario_profile.dock_approach_limit, self.policy_bundle.dock_approach_limit)
+        self.control_system.reset_state()
+        self._request_replan(urgent=True)
+
+    def scenario_snapshot(self) -> dict[str, Any]:
+        return {
+            **self.scenario_profile.as_dict(),
+            "seed": self.seed,
+        }
+
+    def policy_snapshot(self) -> dict[str, Any]:
+        return self.policy_bundle.as_dict()
 
     def _build_slot_index(self) -> None:
         """Build O(1) slot and rack lookup dicts. Call once on reset."""
@@ -168,6 +412,380 @@ class WarehouseSimulation:
             for slot in rack["slots"]:
                 self._slot_by_id[slot["id"]] = slot
                 self._rack_by_slot_id[slot["id"]] = rack
+
+    def _build_traffic_index(self) -> None:
+        """Build traffic geometry lookup structures once per reset."""
+        self._one_way_aisles_cache = list(self.warehouse.get("oneWayAisles", []))
+        self._choke_point_set = {(cell["col"], cell["row"]) for cell in self.warehouse.get("chokePoints", [])}
+        self._dock_buffer_cell_set.clear()
+        self._dock_cell_to_id.clear()
+
+        for dock in self.warehouse["truckDocks"]:
+            dock_points = [*dock["serviceCells"], *dock["handoffCells"]]
+            for cell in dock_points:
+                point = (cell["col"], cell["row"])
+                self._dock_buffer_cell_set.add(point)
+                self._dock_cell_to_id[point] = dock["id"]
+
+        for cell in self.warehouse["receivingStaging"]["serviceCells"]:
+            self._dock_buffer_cell_set.add((cell["col"], cell["row"]))
+
+    def _apply_scenario_post_seed(self) -> None:
+        if self.scenario_profile.stock_trim_items:
+            trim_items = set(self.scenario_profile.stock_trim_items)
+            for rack in [*self.primary_racks, *self.buffer_racks]:
+                changed = False
+                for slot in rack["slots"]:
+                    if slot["itemType"] not in trim_items or not slot["packageId"]:
+                        continue
+                    self.packages.pop(slot["packageId"], None)
+                    slot["packageId"] = None
+                    changed = True
+                if changed:
+                    self._update_rack_stock_level(rack)
+
+        for robot_id in self.scenario_profile.initial_low_battery_robot_ids:
+            if 0 <= robot_id < len(self.robots):
+                robot = self.robots[robot_id]
+                robot.battery_level = 24.0 + (robot_id % 4) * 4.0
+                robot.battery_status = self._battery_status_for_level(robot.battery_level)
+                robot.health_status = "low_battery"
+                robot.health_fault = "low_battery"
+
+        for robot_id in self.scenario_profile.initial_degraded_robot_ids:
+            if 0 <= robot_id < len(self.robots):
+                robot = self.robots[robot_id]
+                self._set_robot_health(robot, "degraded", "scenario_degraded", DEGRADED_RECOVERY_TICKS)
+
+    def _build_stations(self) -> list[StationRecord]:
+        staging_cells = self.warehouse["receivingStaging"]["cells"]
+        staging_service = self.warehouse["receivingStaging"]["serviceCells"]
+        blocks = [staging_cells[index:index + 4] for index in range(0, len(staging_cells), 4)]
+        service_blocks = [staging_service[index:index + 4] for index in range(0, len(staging_service), 4)]
+
+        station_specs = [
+            ("station-receiving", "Receiving", "receiving", blocks[0], service_blocks[0], RECEIVING_SERVICE_DURATION),
+            ("station-stow", "Stow", "stow", blocks[1], service_blocks[1], STOW_SERVICE_DURATION),
+            ("station-pick", "Pick", "pick", blocks[2], service_blocks[2], PICK_SERVICE_DURATION),
+            ("station-pack", "Pack", "pack", blocks[3], service_blocks[3], PACK_SERVICE_DURATION),
+            ("station-shipping", "Shipping", "shipping", blocks[4], service_blocks[4], SHIPPING_SERVICE_DURATION),
+            (
+                "station-exception",
+                "Exception",
+                "exception",
+                [dict(cell) for cell in self._maintenance_area()["queueCells"]],
+                [dict(cell) for cell in self._maintenance_area()["serviceCells"]],
+                EXCEPTION_SERVICE_DURATION,
+            ),
+        ]
+        return [
+            StationRecord(
+                id=station_id,
+                label=label,
+                type=station_type,
+                queue_cells=[dict(cell) for cell in queue_cells],
+                service_cells=[dict(cell) for cell in service_cells],
+                service_time_ticks=service_time_ticks,
+            )
+            for station_id, label, station_type, queue_cells, service_cells, service_time_ticks in station_specs
+        ]
+
+    def _build_workers(self) -> list[WorkerRecord]:
+        worker_specs = [
+            ("worker-rx", "Alex", "receiver", "receiving", 1.0),
+            ("worker-stow", "Sam", "stow", "stow", 0.94),
+            ("worker-pick", "Jordan", "picker", "pick", 0.97),
+            ("worker-pack", "Morgan", "packer", "pack", 0.84),
+            ("worker-ship", "Taylor", "shipper", "shipping", 0.92),
+            ("worker-exc", "Riley", "exception", "exception", 0.88),
+        ]
+        workers: list[WorkerRecord] = []
+        for worker_id, name, role, station_type, efficiency in worker_specs:
+            station = self._station(station_type)
+            cell = dict(station.service_cells[0]) if station.service_cells else {"col": 0, "row": 0}
+            station.assigned_worker_id = worker_id
+            workers.append(
+                WorkerRecord(
+                    id=worker_id,
+                    name=name,
+                    role=role,
+                    cell=cell,
+                    station_id=station.id,
+                    station_type=station.type,
+                    efficiency=efficiency,
+                )
+            )
+        return workers
+
+    def _station(self, station_type: str) -> StationRecord:
+        return next(station for station in self.stations if station.type == station_type)
+
+    def _charging_area(self) -> dict:
+        return self.warehouse["chargingArea"]
+
+    def _maintenance_area(self) -> dict:
+        return self.warehouse["maintenanceArea"]
+
+    def _request_replan(self, urgent: bool = False) -> None:
+        self.needs_replan = True
+        self.urgent_replan = self.urgent_replan or urgent
+
+    def _planner_environment(self) -> PlannerEnvironment:
+        return PlannerEnvironment(
+            navigability=self.navigability,
+            one_way_aisles=self._one_way_aisles_cache,
+            choke_points=self._choke_point_set,
+            buffered_cells=self._dock_buffer_cell_set,
+        )
+
+    def _one_way_aisles(self) -> list[dict]:
+        return self._one_way_aisles_cache
+
+    def _choke_points(self) -> set[tuple[int, int]]:
+        return self._choke_point_set
+
+    def _dock_buffer_cells(self) -> set[tuple[int, int]]:
+        return self._dock_buffer_cell_set
+
+    def _cell_zone(self, cell: dict) -> str:
+        col = cell["col"]
+        row = cell["row"]
+        if (col, row) in self._dock_buffer_cell_set:
+            return "dock"
+        if col <= 9:
+            return "west"
+        if col <= 21:
+            return "central"
+        if col <= 33:
+            return "east"
+        return "support"
+
+    def _active_zone_load(self) -> dict[str, int]:
+        load = {"west": 0, "central": 0, "east": 0, "dock": 0, "support": 0}
+        for robot in self.robots:
+            zone = self._cell_zone(robot.cell)
+            load[zone] = load.get(zone, 0) + (1 if robot.task_id or robot.state in {"TO_CHARGE", "CHARGING"} else 0)
+        return load
+
+    def _record_traffic_heat(self, cell: dict, weight: float = 1.0) -> None:
+        key = (cell["col"], cell["row"])
+        self.traffic_heat[key] = self.traffic_heat.get(key, 0.0) + weight
+
+    def _decay_traffic_heat(self) -> None:
+        if self.current_tick % 25 != 0:
+            return
+        next_heat: dict[tuple[int, int], float] = {}
+        for key, value in self.traffic_heat.items():
+            decayed = value * 0.82
+            if decayed >= 0.1:
+                next_heat[key] = decayed
+        self.traffic_heat = next_heat
+
+    def _cell_congestion_cost(
+        self,
+        current: dict,
+        nxt: dict,
+        time_step: int,
+        zone_load: Optional[dict[str, int]] = None,
+        choke_points: Optional[set[tuple[int, int]]] = None,
+        dock_buffer_cells: Optional[set[tuple[int, int]]] = None,
+    ) -> float:
+        key = (nxt["col"], nxt["row"])
+        cost = self.traffic_heat.get(key, 0.0)
+        choke_points = choke_points or self._choke_point_set
+        dock_buffer_cells = dock_buffer_cells or self._dock_buffer_cell_set
+        if key in choke_points:
+            cost += 1.2
+        if key in dock_buffer_cells:
+            cost += 0.8
+        # Discourage entering overloaded support/dock zones when traffic is already dense.
+        zone = self._cell_zone(nxt)
+        active_zone_count = (zone_load or self._active_zone_load()).get(zone, 0)
+        cost += max(0, active_zone_count - 2) * 0.12
+        return min(5.0, cost)
+
+    def _dock_approach_load(self) -> dict[str, int]:
+        load = {dock["id"]: 0 for dock in self.warehouse["truckDocks"]}
+        for task in self.tasks:
+            if task.status == "DONE":
+                continue
+            relevant_cells = [cell for cell in (task.pickup_cell, task.deposit_cell) if cell]
+            for cell in relevant_cells:
+                dock_id = self._dock_for_cell(cell)
+                if dock_id is not None:
+                    load[dock_id] += 1
+                    break
+        return load
+
+    def _dock_for_cell(self, cell: dict) -> Optional[str]:
+        return self._dock_cell_to_id.get((cell["col"], cell["row"]))
+
+    def _dock_approach_available(self, cell: dict, dock_load: Optional[dict[str, int]] = None, limit: Optional[int] = None) -> bool:
+        dock_id = self._dock_for_cell(cell)
+        if dock_id is None:
+            return True
+        load = dock_load or self._dock_approach_load()
+        return load.get(dock_id, 0) < (self.dock_approach_limit if limit is None else limit)
+
+    def _traffic_summary_snapshot(self) -> dict[str, Any]:
+        return {
+            "blockedMoves": self.blocked_moves,
+            "waitTicks": self.wait_ticks,
+            "routeChurn": self.route_churn,
+            "activeChokeReservations": self.active_choke_reservations,
+            "dockApproachLoad": self._dock_approach_load(),
+            "congestionHotspots": self._congestion_heatmap_snapshot()[:8],
+        }
+
+    def _update_dock_busy_ticks(self) -> None:
+        dock_load = self._dock_approach_load()
+        for dock in self.warehouse["truckDocks"]:
+            dock_id = dock["id"]
+            active_queue = any(
+                self._dock_for_cell(cell) == dock_id
+                for cell in [
+                    *filter(None, (self._truck_delivery_cell_for_package(package_id) for package_id in [*self.inbound_queue, *self.waiting_inbound])),
+                    *filter(None, (self._truck_pickup_cell_for_package(package_id) for package_id in self.shipping_ready_queue)),
+                ]
+            )
+            if active_queue or dock_load.get(dock_id, 0) > 0:
+                self.dock_busy_ticks[dock_id] = self.dock_busy_ticks.get(dock_id, 0) + 1
+
+    def _congestion_heatmap_snapshot(self) -> list[dict[str, Any]]:
+        if not self.traffic_heat:
+            return []
+        peak = max(self.traffic_heat.values())
+        hot = sorted(self.traffic_heat.items(), key=lambda entry: entry[1], reverse=True)[:24]
+        return [
+            {
+                "col": col,
+                "row": row,
+                "intensity": round(value / peak, 3) if peak > 0 else 0.0,
+                "hits": round(value, 2),
+            }
+            for (col, row), value in hot
+        ]
+
+    def _robot_needs_charge(self, robot: RobotRecord) -> bool:
+        return robot.battery_level <= BATTERY_LOW_THRESHOLD or robot.battery_status in {"low", "critical", "charging"}
+
+    def _robot_dispatchable(self, robot: RobotRecord) -> bool:
+        if robot.health_status in {"offline", "maintenance", "stuck"}:
+            return False
+        if robot.state in {"TO_CHARGE", "CHARGING", "OFFLINE", "MAINTENANCE"}:
+            return False
+        if robot.health_status == "low_battery":
+            return False
+        if robot.battery_level <= BATTERY_CRITICAL_THRESHOLD:
+            return False
+        return True
+
+    def _battery_status_for_level(self, level: float) -> str:
+        if level <= BATTERY_CRITICAL_THRESHOLD:
+            return "critical"
+        if level <= BATTERY_LOW_THRESHOLD:
+            return "low"
+        if level >= BATTERY_RESUME_THRESHOLD:
+            return "ready"
+        return "working"
+
+    def _set_robot_health(self, robot: RobotRecord, status: str, fault: str = "", recovery_ticks: int = 0) -> None:
+        if robot.health_status == status and robot.health_fault == fault and recovery_ticks == 0:
+            return
+        if fault in {"degraded", "offline", "maintenance", "stuck", "missed_task_deadline"} and robot.fault_started_at < 0:
+            robot.fault_started_at = self.current_tick
+        robot.health_status = status
+        robot.health_fault = fault
+        robot.recovery_tick = self.current_tick + recovery_ticks if recovery_ticks > 0 else -1
+        robot.maintenance_remaining_ticks = max(0, recovery_ticks)
+
+    def _clear_robot_fault(self, robot: RobotRecord) -> None:
+        if robot.fault_started_at >= 0 and robot.health_fault in {"degraded", "offline", "maintenance", "stuck", "missed_task_deadline"}:
+            self.failure_recovery_durations.append(self.current_tick - robot.fault_started_at)
+            robot.recovery_durations.append(self.current_tick - robot.fault_started_at)
+        robot.health_status = "ok"
+        robot.health_fault = ""
+        robot.fault_started_at = -1
+        robot.recovery_tick = -1
+        robot.maintenance_remaining_ticks = 0
+        robot.blocked_ticks = 0
+
+    def _release_robot_task(self, robot: RobotRecord, reason: str) -> None:
+        task = self._get_task(robot.task_id)
+        if task is None:
+            robot.task_id = ""
+            robot.current_task_started_at = -1
+            robot.current_task_deadline_tick = -1
+            return
+        if robot.carrying_package_id:
+            return
+        task.assigned_robot_id = -1
+        task.assigned_at = -1
+        task.status = "PENDING"
+        robot.task_id = ""
+        robot.state = "IDLE"
+        robot.path = [dict(robot.cell)]
+        robot.planned_path = list(robot.path)
+        robot.current_task_started_at = -1
+        robot.current_task_deadline_tick = -1
+        self._request_replan(urgent=True)
+        self._push_event("warning", "recovery", f"R{robot.id} released {task.type.lower()} task {task.id} ({reason})")
+
+    def _task_deadline_for_assignment(self, robot: RobotRecord, pickup_cell: dict, deposit_cell: dict) -> int:
+        travel_ticks = (
+            self._travel_cost(robot.cell, pickup_cell)
+            + self._travel_cost(pickup_cell, deposit_cell)
+        ) * TICKS_PER_CELL
+        return self.current_tick + travel_ticks + PICKUP_DURATION + DEPOSIT_DURATION + self.task_deadline_buffer_ticks
+
+    def _hard_fault_count(self) -> int:
+        return sum(1 for robot in self.robots if robot.health_status in {"degraded", "offline", "maintenance", "stuck"})
+
+    def _support_zone_assignments(self, robots: list[RobotRecord], zone: dict) -> list[tuple[RobotRecord, Optional[dict], Optional[dict]]]:
+        ordered = sorted(robots, key=lambda entry: (entry.battery_level, entry.id))
+        service_cells = [dict(cell) for cell in zone["serviceCells"]]
+        queue_cells = [dict(cell) for cell in zone.get("queueCells", [])]
+        remaining_service = {(cell["col"], cell["row"]): cell for cell in service_cells}
+        remaining_queue = {(cell["col"], cell["row"]): cell for cell in queue_cells}
+        assignments: list[tuple[RobotRecord, Optional[dict], Optional[dict]]] = []
+        assignment_by_robot: dict[int, tuple[Optional[dict], Optional[dict]]] = {}
+
+        # Preserve existing service-cell ownership so charging targets do not thrash
+        # across ticks for robots already in the charging flow.
+        for robot in ordered:
+            previous = robot.charging_assignment
+            if previous is None:
+                continue
+            key = (previous["col"], previous["row"])
+            if key not in remaining_service:
+                continue
+            assignment_by_robot[robot.id] = (remaining_service.pop(key), None)
+
+        for robot in ordered:
+            if robot.id in assignment_by_robot:
+                continue
+
+            service_cell: Optional[dict] = None
+            queue_cell: Optional[dict] = None
+
+            if remaining_service:
+                next_service_key = min(remaining_service)
+                service_cell = remaining_service.pop(next_service_key)
+            else:
+                previous_queue = robot.charging_queue_assignment
+                if previous_queue is not None:
+                    key = (previous_queue["col"], previous_queue["row"])
+                    if key in remaining_queue:
+                        queue_cell = remaining_queue.pop(key)
+                if queue_cell is None and remaining_queue:
+                    next_queue_key = min(remaining_queue)
+                    queue_cell = remaining_queue.pop(next_queue_key)
+
+            assignment_by_robot[robot.id] = (service_cell, queue_cell)
+
+        for robot in ordered:
+            assignments.append((robot, *assignment_by_robot.get(robot.id, (None, None))))
+        return assignments
 
     def pause(self) -> None:
         self.paused = True
@@ -195,15 +813,20 @@ class WarehouseSimulation:
             "simulationSeconds": round(self.current_tick / TICK_RATE, 1),
             "dockModes": self._dock_mode_snapshot(),
             "robots": [self._robot_snapshot(robot) for robot in self.robots],
+            "workers": [self._worker_snapshot(worker) for worker in self.workers],
             "inboundQueue": [self._package_queue_item(package_id) for package_id in self.inbound_queue],
+            "stagedInbound": [self._package_queue_item(package_id) for package_id in self.staged_inbound if package_id in self.packages],
             "outboundQueue": [self._order_queue_item(order) for order in self.outbound_queue],
             "primaryRacks": [self._compact_rack_snapshot(rack) for rack in self.primary_racks],
             "bufferRacks": [self._compact_rack_snapshot(rack) for rack in self.buffer_racks],
+            "safetySummary": self._safety_summary_snapshot(),
         }
 
     def dashboard_snapshot(self) -> dict[str, Any]:
         # self.warehouse is static after reset — no deepcopy needed
         self._refresh_dock_modes()
+        self._sync_station_queues()
+        self._update_metrics()
         return {
             "currentTick": self.current_tick,
             "simulationSeconds": round(self.current_tick / TICK_RATE, 1),
@@ -212,9 +835,22 @@ class WarehouseSimulation:
             "primaryRacks": [self._rack_snapshot(rack) for rack in self.primary_racks],
             "bufferRacks": [self._rack_snapshot(rack) for rack in self.buffer_racks],
             "inboundQueue": [self._package_queue_item(package_id) for package_id in self.inbound_queue if package_id in self.packages],
+            "stagedInbound": [self._package_queue_item(package_id) for package_id in self.staged_inbound if package_id in self.packages],
             "outboundQueue": [self._order_queue_item(order) for order in self.outbound_queue],
             "waitingInbound": [self._package_queue_item(package_id) for package_id in self.waiting_inbound if package_id in self.packages],
             "waitingOutbound": [self._order_queue_item(order) for order in self.waiting_outbound],
+            "stations": [self._station_snapshot(station) for station in self.stations],
+            "workers": [self._worker_snapshot(worker) for worker in self.workers],
+            "queueAges": self._queue_age_snapshot(),
+            "ordersSummary": self._orders_summary_snapshot(),
+            "inventoryStateSummary": self._inventory_state_summary_snapshot(),
+            "storagePolicy": self._storage_policy_summary_snapshot(),
+            "controlSummary": self.control_system.control_summary_snapshot(),
+            "analyticsSummary": self._analytics_summary_snapshot(),
+            "trafficSummary": self._traffic_summary_snapshot(),
+            "safetySummary": self._safety_summary_snapshot(),
+            "exceptionSummary": self._exception_summary_snapshot(),
+            "congestionHeatmap": self._congestion_heatmap_snapshot(),
             "popularity": POPULARITY,
             "metrics": dict(self.metrics),
             "eventLog": list(self.event_log),
@@ -233,7 +869,7 @@ class WarehouseSimulation:
     def _seed_initial_state(self) -> None:
         for rack in self.primary_racks:
             for slot in rack["slots"][:INITIAL_STOCK_PER_RACK]:
-                package = self._new_package(rack["itemType"], "SLOT", slot["id"])
+                package = self._new_package(rack["itemType"], "SLOT", slot["id"], inventory_state="stored")
                 slot["packageId"] = package.id
                 slot["itemType"] = rack["itemType"]
             self._update_rack_stock_level(rack)
@@ -243,30 +879,31 @@ class WarehouseSimulation:
 
     def _simulation_step(self) -> None:
         self.current_tick += 1
+        self._decay_traffic_heat()
+        self._update_robot_energy_and_health()
+        self._maybe_inject_fault()
+        self._recover_robots()
 
         if self.current_tick >= self.next_inbound_tick:
             self._create_inbound_package()
-            self.next_inbound_tick = self.current_tick + self._next_interval_ticks(5.5)
+            inbound_mean = self.inbound_mean_seconds + (1.0 if self.degraded_throughput_mode else 0.0)
+            self.next_inbound_tick = self.current_tick + self._next_interval_ticks(inbound_mean)
 
         if self.current_tick >= self.next_outbound_tick:
             self._create_outbound_order()
-            self.next_outbound_tick = self.current_tick + self._next_interval_ticks(4.5)
+            outbound_mean = self.outbound_mean_seconds + (1.0 if self.degraded_throughput_mode else 0.0)
+            self.next_outbound_tick = self.current_tick + self._next_interval_ticks(outbound_mean)
 
-        # Task generation and assignment — once, before robot movement
-        self._generate_cross_dock_tasks()
-        self._generate_retrieve_tasks()
-        self._generate_store_tasks()
-        self._check_replenishment()
-        self._refresh_dock_task_cells()
-        self._assign_pending_tasks()
-        self._park_idle_robots()
+        self._update_worker_crossings()
+        self.control_system.pre_motion_step()
 
         # Robot motion and action handling
         self._advance_robots()
+        self.control_system.post_motion_step()
+        self._update_dock_busy_ticks()
 
         # Single replanning pass after all robots have moved
-        if self.needs_replan:
-            self._replan_all_robots()
+        self.control_system.maybe_replan()
 
         if self.current_tick % METRICS_SNAPSHOT_INTERVAL == 0:
             self._update_history()
@@ -278,25 +915,25 @@ class WarehouseSimulation:
 
     def _create_inbound_package(self) -> None:
         item_type = self._weighted_random_item()
-        package = self._new_package(item_type, "TRUCK_DELIVERY")
+        package = self._new_package(item_type, "TRUCK_DELIVERY", inventory_state="received")
         self.inbound_queue.append(package.id)
         self.metrics["inboundReceived"] += 1
+        self.metrics["workflowCounts"]["received"] += 1
         self._push_event("info", "truck", f"Truck delivery arrived: Item {item_type} ({package.id})")
 
     def _create_outbound_order(self) -> None:
         item_type = self._weighted_random_item()
-        order = OrderRecord(id=self._next_order_id(), item_type=item_type, created_at=self.current_tick)
+        self._record_demand_signal(item_type)
+        order = self._new_order(item_type)
         self.outbound_queue.append(order)
-        self._push_event("info", "truck", f"Truck pickup requested: Item {item_type} ({order.id})")
+        self._push_event("info", "order", f"Outbound order queued: Item {item_type} ({order.id})")
 
     def _generate_store_tasks(self) -> None:
-        for package_id in list(self.inbound_queue):
+        stow_station = self._station("stow")
+        for package_id in list(self.stow_ready_queue):
             if self._task_exists_for_package(package_id):
                 continue
             package = self.packages[package_id]
-            pickup_cell = self._truck_delivery_cell_for_package(package.id)
-            if pickup_cell is None:
-                continue
             slot = self._find_storage_slot(package.item_type)
             if not slot:
                 self._ensure_waiting_inbound(package_id)
@@ -311,20 +948,48 @@ class WarehouseSimulation:
                     package_id=package.id,
                     target_slot_id=slot["id"],
                     target_rack_id=rack["id"],
-                    pickup_options=[dict(pickup_cell)],
+                    pickup_options=[dict(cell) for cell in stow_station.service_cells],
                     deposit_options=[dict(c) for c in slot["accessCells"]],
                     created_at=self.current_tick,
                 )
             )
             self._remove_waiting_inbound(package_id)
-            self.needs_replan = True
+            self._request_replan()
+
+    def _generate_stage_tasks(self) -> None:
+        service_cells = self.warehouse["receivingStaging"]["serviceCells"]
+        next_stage_slot = len(self.staged_inbound) + sum(1 for task in self.tasks if task.type == "STAGE" and task.status != "DONE")
+
+        for package_id in list(self.inbound_queue):
+            if self._task_exists_for_package(package_id):
+                continue
+            if next_stage_slot >= len(service_cells):
+                break
+            package = self.packages[package_id]
+            pickup_cell = self._truck_delivery_cell_for_package(package.id)
+            if pickup_cell is None:
+                continue
+            deposit_cell = dict(service_cells[next_stage_slot])
+            self.tasks.append(
+                TaskRecord(
+                    id=self._next_task_id(),
+                    type="STAGE",
+                    item_type=package.item_type,
+                    package_id=package.id,
+                    pickup_options=[dict(pickup_cell)],
+                    deposit_options=[deposit_cell],
+                    created_at=self.current_tick,
+                )
+            )
+            next_stage_slot += 1
+            self._request_replan()
 
     def _generate_cross_dock_tasks(self) -> None:
+        pick_station = self._station("pick")
         for order in list(self.outbound_queue):
-            if self._task_exists_for_order(order.id):
+            if order.status not in {"queued", "allocated"}:
                 continue
-            deposit_cell = self._truck_pickup_cell_for_order(order.id)
-            if deposit_cell is None:
+            if self._task_exists_for_order(order.id):
                 continue
             package = next(
                 (
@@ -339,6 +1004,8 @@ class WarehouseSimulation:
             pickup_cell = self._truck_delivery_cell_for_package(package.id)
             if pickup_cell is None:
                 continue
+            self._mark_order_allocated(order)
+            self._set_package_inventory_state(package, "reserved")
             self.tasks.append(
                 TaskRecord(
                     id=self._next_task_id(),
@@ -347,24 +1014,29 @@ class WarehouseSimulation:
                     package_id=package.id,
                     order_id=order.id,
                     pickup_options=[dict(pickup_cell)],
-                    deposit_options=[dict(deposit_cell)],
+                    deposit_options=[dict(cell) for cell in pick_station.service_cells],
                     created_at=self.current_tick,
                 )
             )
             self._remove_waiting_inbound(package.id)
-            self.needs_replan = True
+            self._request_replan()
 
     def _generate_retrieve_tasks(self) -> None:
+        pick_station = self._station("pick")
         for order in list(self.outbound_queue):
-            if self._task_exists_for_order(order.id):
+            if order.status not in {"queued", "allocated"}:
                 continue
-            deposit_cell = self._truck_pickup_cell_for_order(order.id)
-            if deposit_cell is None:
+            if self._task_exists_for_order(order.id):
                 continue
             slot = self._find_item_slot(order.item_type)
             if not slot:
                 self._ensure_waiting_outbound(order)
                 continue
+            package = self.packages.get(slot["packageId"] or "")
+            if package is not None:
+                self._set_package_inventory_state(package, "reserved")
+                package.order_id = order.id
+            self._mark_order_allocated(order)
             self.tasks.append(
                 TaskRecord(
                     id=self._next_task_id(),
@@ -374,76 +1046,124 @@ class WarehouseSimulation:
                     order_id=order.id,
                     source_slot_id=slot["id"],
                     pickup_options=[dict(c) for c in slot["accessCells"]],
-                    deposit_options=[dict(deposit_cell)],
+                    deposit_options=[dict(cell) for cell in pick_station.service_cells],
                     created_at=self.current_tick,
                 )
             )
             self._remove_waiting_outbound(order.id)
-            self.needs_replan = True
+            self._request_replan()
+
+    def _generate_ship_tasks(self) -> None:
+        shipping_station = self._station("shipping")
+        for package_id in list(self.shipping_ready_queue):
+            if self._task_exists_for_package(package_id):
+                continue
+            package = self.packages.get(package_id)
+            if package is None or not package.order_id:
+                continue
+            deposit_cell = self._truck_pickup_cell_for_package(package_id)
+            if deposit_cell is None:
+                continue
+            self.tasks.append(
+                TaskRecord(
+                    id=self._next_task_id(),
+                    type="SHIP",
+                    item_type=package.item_type,
+                    package_id=package.id,
+                    order_id=package.order_id,
+                    pickup_options=[dict(cell) for cell in shipping_station.service_cells],
+                    deposit_options=[dict(deposit_cell)],
+                    created_at=self.current_tick,
+                )
+            )
+            self._request_replan()
 
     def _refresh_dock_task_cells(self) -> None:
         for task in self.tasks:
             if task.status == "DONE":
                 continue
 
-            if task.type in {"STORE", "CROSS_DOCK"}:
+            if task.type in {"STAGE", "CROSS_DOCK"}:
                 pickup_cell = self._truck_delivery_cell_for_package(task.package_id)
                 if pickup_cell and task.pickup_cell != pickup_cell:
                     task.pickup_options = [dict(pickup_cell)]
                     task.pickup_cell = dict(pickup_cell)
-                    self.needs_replan = True
+                    self._request_replan()
 
-            if task.type in {"RETRIEVE", "CROSS_DOCK"}:
-                deposit_cell = self._truck_pickup_cell_for_order(task.order_id)
+            if task.type == "STAGE":
+                deposit_cell = self._receiving_stage_service_cell_for_task(task)
                 if deposit_cell and task.deposit_cell != deposit_cell:
                     task.deposit_options = [dict(deposit_cell)]
                     task.deposit_cell = dict(deposit_cell)
-                    self.needs_replan = True
+                    self._request_replan()
+
+            if task.type == "STORE":
+                task.pickup_options = [dict(cell) for cell in self._station("stow").service_cells]
+
+            if task.type in {"RETRIEVE", "CROSS_DOCK"}:
+                task.deposit_options = [dict(cell) for cell in self._station("pick").service_cells]
+
+            if task.type == "SHIP":
+                task.pickup_options = [dict(cell) for cell in self._station("shipping").service_cells]
+                deposit_cell = self._truck_pickup_cell_for_package(task.package_id)
+                if deposit_cell and task.deposit_cell != deposit_cell:
+                    task.deposit_options = [dict(deposit_cell)]
+                    task.deposit_cell = dict(deposit_cell)
+                    self._request_replan()
 
     def _check_replenishment(self) -> None:
         active_replenish = sum(1 for task in self.tasks if task.type == "REPLENISH" and task.status != "DONE")
         if active_replenish >= MAX_SIMULTANEOUS_REPLENISH:
             return
-        for rack in self.primary_racks:
-            if rack["stockLevel"] >= 5:
+        profiles = sorted(
+            self.storage_policy.get("itemProfiles", {}).values(),
+            key=lambda entry: (-entry["replenishmentPressure"], -entry["stockoutRisk"], entry["itemType"]),
+        )
+        for profile in profiles:
+            if active_replenish >= MAX_SIMULTANEOUS_REPLENISH:
+                break
+            if profile["targetLocationClass"] != "fast_pick":
                 continue
-            buffer_slot = self._find_buffer_item(rack["itemType"])
-            if not buffer_slot:
+            if profile["fastPickUnits"] >= profile["fastPickTargetUnits"]:
                 continue
-            empty_slot = self._find_empty_slot_in_rack(rack["id"])
-            if not empty_slot:
+            source_slot = self._find_replenishment_source(profile["itemType"])
+            if not source_slot or self._task_exists_for_package(source_slot["packageId"] or ""):
                 continue
-            if self._task_exists_for_package(buffer_slot["packageId"] or ""):
+            target_slot = self._find_fast_pick_slot(profile["itemType"])
+            if not target_slot:
                 continue
-            self._reserve_slot(empty_slot, buffer_slot["packageId"] or "")
+            self._reserve_slot(target_slot, source_slot["packageId"] or "")
+            target_rack = self._rack_by_slot_id[target_slot["id"]]
             self.tasks.append(
                 TaskRecord(
                     id=self._next_task_id(),
                     type="REPLENISH",
-                    item_type=rack["itemType"],
-                    package_id=buffer_slot["packageId"] or "",
-                    source_slot_id=buffer_slot["id"],
-                    target_slot_id=empty_slot["id"],
-                    target_rack_id=rack["id"],
-                    pickup_options=[dict(c) for c in buffer_slot["accessCells"]],
-                    deposit_options=[dict(c) for c in empty_slot["accessCells"]],
+                    item_type=profile["itemType"],
+                    package_id=source_slot["packageId"] or "",
+                    source_slot_id=source_slot["id"],
+                    target_slot_id=target_slot["id"],
+                    target_rack_id=target_rack["id"],
+                    pickup_options=[dict(c) for c in source_slot["accessCells"]],
+                    deposit_options=[dict(c) for c in target_slot["accessCells"]],
                     created_at=self.current_tick,
                 )
             )
             active_replenish += 1
-            self.needs_replan = True
-            if active_replenish >= MAX_SIMULTANEOUS_REPLENISH:
-                break
+            self._request_replan()
 
     def _assign_pending_tasks(self) -> None:
-        priorities = {"CROSS_DOCK": 0, "RETRIEVE": 1, "STORE": 2, "REPLENISH": 3}
+        priorities = {"CROSS_DOCK": 0, "STAGE": 1, "RETRIEVE": 2, "STORE": 3, "SHIP": 4, "REPLENISH": 5}
         pending = [task for task in self.tasks if task.status == "PENDING"]
         pending.sort(key=lambda task: (priorities.get(task.type, 9), task.created_at, task.id))
         claimed_cells = self._claimed_task_cells()
+        dock_load = self._dock_approach_load()
         for task in pending:
-            if self._active_task_count() >= MAX_TASKS_IN_FLIGHT:
+            if self._active_task_count() >= self.max_tasks_in_flight:
                 break
-            idle_robots = [robot for robot in self.robots if robot.state == "IDLE" and not robot.task_id]
+            idle_robots = [
+                robot for robot in self.robots
+                if robot.state == "IDLE" and not robot.task_id and self._robot_dispatchable(robot) and not self._robot_needs_charge(robot)
+            ]
             if not idle_robots:
                 break
             available_pickups = [cell for cell in task.pickup_options if (cell["col"], cell["row"]) not in claimed_cells]
@@ -452,7 +1172,11 @@ class WarehouseSimulation:
             available_dropoffs = [cell for cell in task.deposit_options if (cell["col"], cell["row"]) not in claimed_cells]
             if not available_dropoffs:
                 continue
-            selection = self._select_assignment(idle_robots, available_pickups, available_dropoffs)
+            available_pickups = [cell for cell in available_pickups if self._dock_approach_available(cell, dock_load)]
+            available_dropoffs = [cell for cell in available_dropoffs if self._dock_approach_available(cell, dock_load)]
+            if not available_pickups or not available_dropoffs:
+                continue
+            selection = self._select_assignment(idle_robots, available_pickups, available_dropoffs, task)
             if selection is None:
                 continue
             robot, pickup_cell, deposit_cell = selection
@@ -463,11 +1187,24 @@ class WarehouseSimulation:
             task.assigned_at = self.current_tick
             robot.task_id = task.id
             robot.state = "TO_PICKUP"
+            robot.current_task_started_at = self.current_tick
+            robot.current_task_deadline_tick = self._task_deadline_for_assignment(robot, pickup_cell, deposit_cell)
+            if task.order_id:
+                self._mark_order_status(task.order_id, "allocated")
             claimed_cells.add((task.pickup_cell["col"], task.pickup_cell["row"]))
-            self.needs_replan = True
+            pickup_dock = self._dock_for_cell(task.pickup_cell)
+            dropoff_dock = self._dock_for_cell(task.deposit_cell)
+            if pickup_dock:
+                dock_load[pickup_dock] = dock_load.get(pickup_dock, 0) + 1
+            if dropoff_dock:
+                dock_load[dropoff_dock] = dock_load.get(dropoff_dock, 0) + 1
+            self._request_replan()
 
     def _park_idle_robots(self) -> None:
-        idle_robots = [robot for robot in self.robots if not robot.task_id and robot.state == "IDLE"]
+        idle_robots = [
+            robot for robot in self.robots
+            if not robot.task_id and robot.state == "IDLE" and robot.health_status == "ok" and not self._robot_needs_charge(robot)
+        ]
         available_spots = [dict(spot) for spot in PARKING_SPOTS]
 
         for robot in sorted(idle_robots, key=lambda entry: entry.id):
@@ -490,11 +1227,10 @@ class WarehouseSimulation:
 
             target = self._nearest_option(robot.cell, available_spots)
             available_spots.remove(target)
-            next_path = a_star(robot.cell, target, self.navigability)
+            next_path = self.planner.route_single_agent(robot.cell, target, self._planner_environment())
             if robot.path != next_path:
                 robot.path = next_path
                 robot.planned_path = list(next_path)
-                self.needs_replan = True
 
     # ── Path planning ────────────────────────────────────────────────────────
 
@@ -504,6 +1240,20 @@ class WarehouseSimulation:
         fixed_paths: dict[int, list[dict]] = {}
         preferred_paths: dict[int, list[dict]] = {}
         shared_goal_counts: dict[tuple[int, int], int] = {}
+        zone_load = self._active_zone_load()
+        choke_points = self._choke_point_set
+        dock_buffer_cells = self._dock_buffer_cell_set
+
+        def cell_cost(current: dict, nxt: dict, _time_step: int) -> float:
+            key = (nxt["col"], nxt["row"])
+            cost = self.traffic_heat.get(key, 0.0)
+            if key in choke_points:
+                cost += 1.2
+            if key in dock_buffer_cells:
+                cost += 0.8
+            cost += max(0, zone_load.get(self._cell_zone(nxt), 0) - 2) * 0.12
+            cost += self._dynamic_safety_cost(nxt)
+            return min(5.0, cost)
 
         for robot in self.robots:
             goal = self._goal_for_robot(robot)
@@ -516,36 +1266,47 @@ class WarehouseSimulation:
             goal = goals.get(robot.id)
             if goal is None:
                 continue
-            # Only keep a robot on a fixed reservation when it is already stationary
-            # at its current goal (for example during pickup/dropoff). Moving robots
-            # must stay in the active planner so swap and bottleneck conflicts are
-            # resolved together instead of slipping through the fixed-path shortcut.
+            goal_key = (goal["col"], goal["row"])
+            has_stable_goal = bool(robot.path) and robot.path[-1] == goal
+            has_unique_goal = shared_goal_counts[goal_key] == 1
+
+            if has_stable_goal and has_unique_goal and robot.blocked_ticks == 0:
+                fixed_paths[robot.id] = [dict(cell) for cell in robot.path]
+                continue
+
             if (
                 (robot.state in {"PICKING", "DROPPING"} or len(robot.path) == 1)
                 and robot.cell == goal
-                and shared_goal_counts[(goal["col"], goal["row"])] == 1
+                and has_unique_goal
             ):
                 fixed_paths[robot.id] = [dict(robot.cell)]
                 continue
-            if robot.path and robot.path[-1] == goal:
+
+            if has_stable_goal:
                 preferred_paths[robot.id] = [dict(cell) for cell in robot.path]
             active.append({"id": robot.id, "cell": dict(robot.cell), "taskType": self._robot_task_type(robot)})
 
         if not active and not fixed_paths:
             self.needs_replan = False
+            self.urgent_replan = False
+            self.last_replan_tick = self.current_tick
             return
 
-        planned, conflicts_resolved, total_nodes = prioritized_plan(
-            active,
-            goals,
-            self.navigability,
-            fixed_paths,
-            preferred_paths,
+        plan_result = self.planner.plan_paths(
+            PlanPathsRequest(
+                active=active,
+                goals=goals,
+                fixed_paths=fixed_paths,
+                preferred_paths=preferred_paths,
+                environment=self._planner_environment(),
+                traffic=PlannerTrafficState(cell_cost_fn=cell_cost),
+            )
         )
-        self.metrics["cbsConflictsResolved"] += conflicts_resolved
+        planned = plan_result.paths
+        self.metrics["cbsConflictsResolved"] += plan_result.conflicts_resolved
         self.metrics["totalReplans"] += 1
         self.metrics["avgNodesExpanded"] = (
-            (self.metrics["avgNodesExpanded"] * max(self.metrics["totalReplans"] - 1, 0) + total_nodes) / self.metrics["totalReplans"]
+            (self.metrics["avgNodesExpanded"] * max(self.metrics["totalReplans"] - 1, 0) + plan_result.total_nodes) / self.metrics["totalReplans"]
         )
         if planned:
             self.metrics["longestPath"] = max(self.metrics["longestPath"], max(len(path) for path in planned.values()))
@@ -555,10 +1316,20 @@ class WarehouseSimulation:
                 previous_next = robot.path[1] if len(robot.path) > 1 else dict(robot.cell)
                 new_next = planned[robot.id][1] if len(planned[robot.id]) > 1 else dict(robot.cell)
                 if previous_next != new_next:
+                    if robot.path and robot.path != planned[robot.id]:
+                        self.route_churn += 1
                     robot.move_timer = 0
                 robot.path = planned[robot.id]
                 robot.planned_path = list(planned[robot.id])
+        self.active_choke_reservations = sum(
+            1
+            for path in planned.values()
+            for cell in path[:12]
+            if (cell["col"], cell["row"]) in choke_points
+        )
         self.needs_replan = False
+        self.urgent_replan = False
+        self.last_replan_tick = self.current_tick
 
     # ── Robot tick ───────────────────────────────────────────────────────────
 
@@ -567,12 +1338,15 @@ class WarehouseSimulation:
         occupied_now = {(robot.cell["col"], robot.cell["row"]): robot.id for robot in self.robots}
 
         for robot in self.robots:
-            if robot.task_id:
+            if robot.task_id or robot.state in {"TO_CHARGE", "CHARGING"}:
                 robot.busy_ticks += 1
+
+            if robot.state in {"OFFLINE", "MAINTENANCE"}:
+                continue
 
             if len(robot.path) > 1:
                 robot.move_timer += 1
-                if robot.move_timer >= TICKS_PER_CELL:
+                if robot.move_timer >= self._ticks_per_cell_for_robot(robot):
                     ready_moves.append((robot, dict(robot.path[1])))
                 continue
 
@@ -589,6 +1363,11 @@ class WarehouseSimulation:
 
         blocked: set[int] = set()
         for robot, next_cell in ready_moves:
+            if self._is_worker_priority_stop(robot, next_cell):
+                blocked.add(robot.id)
+                self.metrics["workerPriorityStops"] += 1
+                continue
+
             target_key = (next_cell["col"], next_cell["row"])
             if target_counts[target_key] > 1:
                 blocked.add(robot.id)
@@ -608,8 +1387,28 @@ class WarehouseSimulation:
 
         for robot, next_cell in ready_moves:
             if robot.id in blocked:
-                robot.move_timer = TICKS_PER_CELL - 1
-                self.needs_replan = True
+                if not robot.task_id and robot.state == "IDLE":
+                    robot.path = [dict(robot.cell)]
+                    robot.planned_path = [dict(robot.cell)]
+                    robot.move_timer = 0
+                    robot.blocked_ticks = 0
+                    self.wait_ticks += 1
+                    self._record_traffic_heat(robot.cell, 0.9)
+                    continue
+
+                robot.move_timer = max(0, self._ticks_per_cell_for_robot(robot) - 1)
+                robot.blocked_ticks += 1
+                self.blocked_moves += 1
+                self.wait_ticks += 1
+                self._record_traffic_heat(robot.cell, 1.8)
+                if robot.blocked_ticks >= STUCK_THRESHOLD_TICKS:
+                    if robot.task_id:
+                        self._release_robot_task(robot, "stuck in aisle")
+                    self._set_robot_health(robot, "stuck", "stuck", MAINTENANCE_RECOVERY_TICKS)
+                    robot.state = "OFFLINE"
+                elif robot.blocked_ticks >= BLOCKED_THRESHOLD_TICKS and robot.health_status == "ok":
+                    self._set_robot_health(robot, "blocked", "blocked", DEGRADED_RECOVERY_TICKS)
+                self._request_replan(urgent=True)
                 continue
 
             previous = dict(robot.cell)
@@ -617,19 +1416,41 @@ class WarehouseSimulation:
             robot.path = robot.path[1:]
             robot.planned_path = list(robot.path)
             robot.move_timer = 0
+            robot.blocked_ticks = 0
+            if robot.health_status == "blocked":
+                self._clear_robot_fault(robot)
+            if previous == next_cell:
+                self.wait_ticks += 1
+                self._record_traffic_heat(next_cell, 0.9)
+            else:
+                self._record_traffic_heat(next_cell, 0.55)
             robot.total_distance_traveled += self._step_travel_cost(previous, next_cell)
+            robot.battery_level = max(
+                0.0,
+                robot.battery_level - BATTERY_MOVE_DRAIN - (BATTERY_CARRYING_DRAIN if robot.carrying_package_id else 0.0),
+            )
+            robot.battery_status = self._battery_status_for_level(robot.battery_level)
 
     def _robot_tick(self, robot: RobotRecord) -> None:
+        if robot.state == "CHARGING":
+            return
+        if robot.state in {"OFFLINE", "MAINTENANCE"}:
+            return
+
         task = self._get_task(robot.task_id)
         if task is None:
+            if robot.state == "TO_CHARGE":
+                return
             robot.state = "IDLE"
             return
 
         if robot.state == "TO_PICKUP":
             if task.pickup_cell is None or robot.cell != task.pickup_cell:
-                self.needs_replan = True
+                self._request_replan()
                 return
             robot.state = "PICKING"
+            if task.order_id and task.type in {"RETRIEVE", "CROSS_DOCK"}:
+                self._mark_order_status(task.order_id, "picking")
             robot.action_timer = PICKUP_DURATION
             return
 
@@ -640,12 +1461,12 @@ class WarehouseSimulation:
                 robot.state = "TO_DROPOFF"
                 robot.path = [dict(robot.cell)]
                 robot.planned_path = list(robot.path)
-                self.needs_replan = True
+                self._request_replan()
             return
 
         if robot.state == "TO_DROPOFF":
             if task.deposit_cell is None or robot.cell != task.deposit_cell:
-                self.needs_replan = True
+                self._request_replan()
                 return
             robot.state = "DROPPING"
             robot.action_timer = DEPOSIT_DURATION
@@ -661,22 +1482,44 @@ class WarehouseSimulation:
         package = self.packages.get(task.package_id)
         if package is None:
             return
-        if task.type in {"STORE", "CROSS_DOCK"}:
+        if task.type in {"STAGE", "CROSS_DOCK"}:
             if package.id in self.inbound_queue:
                 self.inbound_queue.remove(package.id)
+        elif task.type == "STORE":
+            if package.id in self.stow_ready_queue:
+                self.stow_ready_queue.remove(package.id)
+        elif task.type == "SHIP":
+            if package.id in self.shipping_ready_queue:
+                self.shipping_ready_queue.remove(package.id)
         else:
             self._clear_slot(task.source_slot_id)
         package.location = "ROBOT"
         package.robot_id = robot.id
+        next_state = "picked" if task.order_id else package.inventory_state
+        self._set_package_inventory_state(package, next_state)
         robot.carrying_package_id = package.id
 
     def _complete_task(self, robot: RobotRecord, task: TaskRecord) -> None:
         package = self.packages.get(task.package_id)
-        if task.type in {"STORE", "REPLENISH"} and package is not None:
+        if task.type == "STAGE" and package is not None:
+            package.location = "RECEIVING_STAGE"
+            package.slot_id = ""
+            package.robot_id = -1
+            self._set_package_inventory_state(package, "staged")
+            self._enqueue_package(self.staged_inbound, package.id)
+            self.metrics["workflowCounts"]["staged"] += 1
+            self._push_event(
+                "success",
+                "stage",
+                f"R{robot.id} moved Item {package.item_type} ({package.id}) into receiving staging",
+            )
+        elif task.type in {"STORE", "REPLENISH"} and package is not None:
             self._fill_slot(task.target_slot_id, package)
             package.location = "SLOT"
             package.slot_id = task.target_slot_id
             package.robot_id = -1
+            self._set_package_inventory_state(package, "stored")
+            self.metrics["workflowCounts"]["stored"] += 1
             rack = self._rack_by_slot_id[task.target_slot_id]
             action = "replenished" if task.type == "REPLENISH" else "stored"
             self._push_event(
@@ -687,19 +1530,35 @@ class WarehouseSimulation:
             if task.type == "REPLENISH":
                 self.metrics["replenishmentsCompleted"] += 1
         elif task.type in {"RETRIEVE", "CROSS_DOCK"}:
+            self._remove_waiting_outbound(task.order_id)
+            self._remove_waiting_inbound(task.package_id)
+            if package is not None:
+                package.location = "PICK_QUEUE"
+                package.robot_id = -1
+                self._set_package_inventory_state(package, "picked")
+                self._enqueue_package(self.pick_queue, package.id)
+                self.metrics["workflowCounts"]["picked"] += 1
+            self._push_event(
+                "success",
+                task.type.lower(),
+                f"R{robot.id} delivered Item {task.item_type} ({task.package_id}) to pick station",
+            )
+        elif task.type == "SHIP":
             order = next((entry for entry in self.outbound_queue if entry.id == task.order_id), None)
             if order:
                 self.outbound_queue.remove(order)
             self._remove_waiting_outbound(task.order_id)
-            self._remove_waiting_inbound(task.package_id)
             if package is not None:
+                self._set_package_inventory_state(package, "shipped")
                 self.packages.pop(package.id, None)
+            self._mark_order_status(task.order_id, "shipped")
             self.metrics["outboundCompleted"] += 1
+            self.metrics["workflowCounts"]["shipped"] += 1
             self.completed_outbound_ticks.append(self.current_tick)
             self._push_event(
                 "success",
-                task.type.lower(),
-                f"R{robot.id} delivered Item {task.item_type} ({task.package_id}) to truck pickup lane",
+                "ship",
+                f"R{robot.id} moved Item {task.item_type} ({task.package_id}) from shipping staging to truck pickup lane",
             )
 
         task.status = "DONE"
@@ -711,15 +1570,137 @@ class WarehouseSimulation:
         robot.action_timer = 0
         robot.path = [dict(robot.cell)]
         robot.planned_path = list(robot.path)
-        self.needs_replan = True
+        robot.current_task_started_at = -1
+        robot.current_task_deadline_tick = -1
+        self._request_replan()
+
+    # ── Fleet realism ───────────────────────────────────────────────────────
+
+    def _update_robot_energy_and_health(self) -> None:
+        for robot in self.robots:
+            if robot.state == "CHARGING":
+                robot.battery_level = min(100.0, robot.battery_level + BATTERY_CHARGE_RATE)
+            elif robot.task_id:
+                robot.battery_level = max(0.0, robot.battery_level - BATTERY_BUSY_DRAIN)
+            else:
+                robot.battery_level = max(0.0, robot.battery_level - BATTERY_IDLE_DRAIN)
+
+            robot.battery_status = self._battery_status_for_level(robot.battery_level)
+
+            if robot.health_status == "degraded":
+                robot.maintenance_remaining_ticks = max(0, robot.recovery_tick - self.current_tick)
+            elif robot.health_status in {"offline", "maintenance", "stuck"}:
+                robot.maintenance_remaining_ticks = max(0, robot.recovery_tick - self.current_tick)
+            else:
+                robot.maintenance_remaining_ticks = 0
+
+            if robot.current_task_deadline_tick > 0 and self.current_tick > robot.current_task_deadline_tick:
+                self._set_robot_health(robot, "degraded", "missed_task_deadline", DEGRADED_RECOVERY_TICKS)
+                self._release_robot_task(robot, "missed task deadline")
+
+            if robot.battery_status == "critical" and robot.task_id:
+                self._set_robot_health(robot, "low_battery", "low_battery", DEGRADED_RECOVERY_TICKS)
+                self._release_robot_task(robot, "critical battery")
+            elif robot.battery_status in {"low", "critical"} and robot.health_status == "ok":
+                robot.health_status = "low_battery"
+                robot.health_fault = "low_battery"
+            elif robot.battery_status == "ready" and robot.health_status == "low_battery":
+                self._clear_robot_fault(robot)
+
+        self.degraded_throughput_mode = self._hard_fault_count() >= self.degraded_throughput_unhealthy_threshold
+
+    def _maybe_inject_fault(self) -> None:
+        if self.current_tick < self.next_fault_tick:
+            return
+        if self._hard_fault_count() >= self.fault_pause_unhealthy_threshold:
+            self.next_fault_tick = self.current_tick + self._next_interval_ticks(self.fault_mean_seconds)
+            return
+        eligible = [
+            robot for robot in self.robots
+            if robot.health_status == "ok" and not robot.carrying_package_id and robot.state not in {"CHARGING", "TO_CHARGE"}
+        ]
+        self.next_fault_tick = self.current_tick + self._next_interval_ticks(self.fault_mean_seconds)
+        if not eligible:
+            return
+        robot = self.generator.choice(eligible)
+        fault = "degraded" if self.generator.random() < 0.65 else "offline"
+        if robot.task_id:
+            self._release_robot_task(robot, fault)
+        if fault == "degraded":
+            self._set_robot_health(robot, "degraded", "degraded", DEGRADED_RECOVERY_TICKS)
+        else:
+            self._set_robot_health(robot, "offline", "offline", OFFLINE_RECOVERY_TICKS)
+            robot.state = "OFFLINE"
+            robot.path = [dict(robot.cell)]
+            robot.planned_path = list(robot.path)
+        self._push_event("warning", "fleet", f"R{robot.id} entered {fault} mode")
+
+    def _recover_robots(self) -> None:
+        for robot in self.robots:
+            if robot.health_status in {"degraded", "offline", "maintenance", "stuck"} and robot.recovery_tick >= 0 and self.current_tick >= robot.recovery_tick:
+                if robot.health_status in {"offline", "stuck"}:
+                    robot.cell = dict(self._maintenance_area()["serviceCells"][robot.id % len(self._maintenance_area()["serviceCells"])])
+                    robot.path = [dict(robot.cell)]
+                    robot.planned_path = list(robot.path)
+                robot.battery_level = max(robot.battery_level, 65.0)
+                robot.battery_status = self._battery_status_for_level(robot.battery_level)
+                self._clear_robot_fault(robot)
+                if robot.state in {"OFFLINE", "MAINTENANCE"}:
+                    robot.state = "IDLE"
+                self._push_event("success", "recovery", f"R{robot.id} recovered and is dispatchable again")
+
+    def _dispatch_charging_and_maintenance(self) -> None:
+        charging_candidates = [
+            robot for robot in self.robots
+            if robot.health_status in {"low_battery", "charging"} or (not robot.task_id and self._robot_needs_charge(robot))
+        ]
+        for robot, charger_cell, queue_cell in self._support_zone_assignments(charging_candidates, self._charging_area()):
+            robot.charging_assignment = dict(charger_cell) if charger_cell else None
+            robot.charging_queue_assignment = dict(queue_cell) if queue_cell else None
+
+            if robot.health_status == "charging" and robot.battery_level >= BATTERY_RESUME_THRESHOLD:
+                self._clear_robot_fault(robot)
+                robot.state = "IDLE"
+                robot.charging_assignment = None
+                robot.charging_queue_assignment = None
+                continue
+
+            if charger_cell and robot.cell == charger_cell:
+                robot.health_status = "charging"
+                robot.health_fault = "charging"
+                robot.state = "CHARGING"
+                robot.path = [dict(robot.cell)]
+                robot.planned_path = list(robot.path)
+                continue
+
+            target = charger_cell or queue_cell
+            if target and not robot.task_id and robot.state not in {"OFFLINE", "MAINTENANCE"}:
+                next_path = self.planner.route_single_agent(robot.cell, target, self._planner_environment())
+                if next_path:
+                    path_changed = robot.path != next_path or robot.planned_path != next_path or robot.state != "TO_CHARGE"
+                    robot.state = "TO_CHARGE"
+                    if path_changed:
+                        robot.path = next_path
+                        robot.planned_path = list(next_path)
+                        self._request_replan()
+
+        for robot in self.robots:
+            if robot.health_status in {"offline", "stuck"}:
+                robot.state = "OFFLINE"
+                robot.path = [dict(robot.cell)]
+                robot.planned_path = list(robot.path)
+            elif robot.health_status == "maintenance":
+                robot.state = "MAINTENANCE"
 
     # ── Robot helpers ────────────────────────────────────────────────────────
 
     def _goal_for_robot(self, robot: RobotRecord) -> Optional[dict]:
+        if robot.state in {"CHARGING", "OFFLINE", "MAINTENANCE"}:
+            return dict(robot.cell)
+        if robot.state == "TO_CHARGE":
+            return robot.charging_assignment or robot.charging_queue_assignment or dict(robot.cell)
         task = self._get_task(robot.task_id)
         if task is None:
-            if len(robot.path) > 1:
-                return robot.path[-1]
             return dict(robot.cell)
         if robot.state == "PICKING":
             return dict(robot.cell)
@@ -732,6 +1713,10 @@ class WarehouseSimulation:
         return None
 
     def _robot_task_type(self, robot: RobotRecord) -> str:
+        if robot.state in {"TO_CHARGE", "CHARGING"}:
+            return "CHARGE"
+        if robot.state in {"OFFLINE", "MAINTENANCE"}:
+            return "RECOVERY"
         task = self._get_task(robot.task_id)
         return task.type if task else "PARK"
 
@@ -740,16 +1725,47 @@ class WarehouseSimulation:
         idle_robots: list[RobotRecord],
         pickup_options: list[dict],
         dropoff_options: list[dict],
+        task: Optional[TaskRecord] = None,
     ) -> Optional[tuple[RobotRecord, dict, dict]]:
         best_choice: Optional[tuple[tuple[float, float, int, int, int], RobotRecord, dict, dict]] = None
+        zone_load = self._active_zone_load()
+        dock_load = self._dock_approach_load()
+        choke_points = self._choke_point_set
+        dock_buffer_cells = self._dock_buffer_cell_set
+        urgency_bonus = 0.0
+        order = self.orders.get(task.order_id) if task and task.order_id else None
+        if order is not None:
+            slack = max(0, order.sla_tick - self.current_tick)
+            urgency_bonus = -3.0 if slack < 120 else -1.2 if slack < 240 else 0.0
 
         for robot in idle_robots:
             for pickup in pickup_options:
                 pickup_cost = self._travel_cost(robot.cell, pickup)
                 for dropoff in dropoff_options:
                     trip_cost = pickup_cost + self._travel_cost(pickup, dropoff)
+                    congestion_penalty = self._cell_congestion_cost(
+                        robot.cell,
+                        pickup,
+                        0,
+                        zone_load=zone_load,
+                        choke_points=choke_points,
+                        dock_buffer_cells=dock_buffer_cells,
+                    ) + self._cell_congestion_cost(
+                        pickup,
+                        dropoff,
+                        1,
+                        zone_load=zone_load,
+                        choke_points=choke_points,
+                        dock_buffer_cells=dock_buffer_cells,
+                    )
+                    service_zone_penalty = zone_load.get(self._cell_zone(dropoff), 0) * 0.5
+                    dock_penalty = 0.0
+                    dock_id = self._dock_for_cell(dropoff) or self._dock_for_cell(pickup)
+                    if dock_id is not None:
+                        dock_penalty = dock_load.get(dock_id, 0) * 0.6
+                    total_cost = trip_cost + congestion_penalty + service_zone_penalty + dock_penalty + urgency_bonus
                     ranking = (
-                    trip_cost,
+                    round(total_cost, 3),
                     pickup_cost,
                     robot.id,
                     pickup["row"],
@@ -782,49 +1798,308 @@ class WarehouseSimulation:
         """Remove completed tasks to prevent the list growing unboundedly."""
         self.tasks = [task for task in self.tasks if task.status != "DONE"]
 
+    # ── Storage policy ──────────────────────────────────────────────────────
+
+    def _refresh_storage_policy(self, force: bool = False) -> None:
+        if not force and self.current_tick - self.storage_policy["lastRefreshTick"] < self.storage_policy_interval_ticks:
+            return
+
+        cutoff = self.current_tick - DEMAND_HISTORY_WINDOW_TICKS
+        recent_demand = [entry for entry in self.demand_history if entry[0] >= cutoff]
+        demand_counts = {item_type: 0 for item_type in ITEM_TYPES}
+        order_sequence = [item_type for _tick, item_type in recent_demand]
+        for _tick, item_type in recent_demand:
+            demand_counts[item_type] += 1
+
+        if recent_demand:
+            window_ticks = max(1, recent_demand[-1][0] - recent_demand[0][0] + 1)
+        else:
+            window_ticks = DEMAND_HISTORY_WINDOW_TICKS
+
+        demand_velocity = {
+            item_type: round((count / max(1, window_ticks)) * TICK_RATE * 3600, 2)
+            for item_type, count in demand_counts.items()
+        }
+        affinity = self._co_pick_affinity(order_sequence)
+
+        profiles: dict[str, dict[str, Any]] = {}
+        stockout_risks: list[dict[str, Any]] = []
+        for item_type in ITEM_TYPES:
+            fast_pick_units = self._stock_by_item_and_class(item_type, "fast_pick")
+            reserve_units = self._stock_by_item_and_class(item_type, "reserve")
+            overflow_units = self._stock_by_item_and_class(item_type, "overflow")
+            total_units = fast_pick_units + reserve_units + overflow_units
+            outstanding_orders = sum(1 for order in self.outbound_queue if order.item_type == item_type)
+            waiting_orders = sum(1 for order in self.waiting_outbound if order.item_type == item_type)
+            forecast_units = round((demand_velocity[item_type] / 3600.0) * (FORECAST_WINDOW_TICKS / TICK_RATE) + outstanding_orders, 2)
+            fast_pick_target = max(
+                1,
+                min(
+                    10,
+                    int(round(forecast_units * 0.55 + outstanding_orders * 0.8 + (2 if demand_velocity[item_type] >= 220 else 0))),
+                ),
+            )
+            replenishment_pressure = round(max(0, fast_pick_target - fast_pick_units) + waiting_orders * 0.7, 2)
+            stockout_gap = max(0.0, forecast_units - total_units)
+            risk_score = round(stockout_gap + max(0.0, waiting_orders * 0.8) + (0.25 if total_units == 0 and forecast_units > 0 else 0.0), 2)
+            risk_level = "high" if risk_score >= 3 else "medium" if risk_score >= 1 else "low"
+            target_location_class = "fast_pick" if demand_velocity[item_type] >= 200 or replenishment_pressure >= 2 else "reserve"
+            co_pick_anchor = max(affinity[item_type], key=affinity[item_type].get, default="") if item_type in affinity else ""
+            profiles[item_type] = {
+                "itemType": item_type,
+                "demandVelocityPerHour": demand_velocity[item_type],
+                "replenishmentPressure": replenishment_pressure,
+                "targetLocationClass": target_location_class,
+                "fastPickTargetUnits": fast_pick_target,
+                "fastPickUnits": fast_pick_units,
+                "availableUnits": total_units,
+                "forecastDemandUnits": forecast_units,
+                "stockoutRisk": risk_score,
+                "coPickAnchor": co_pick_anchor,
+            }
+            stockout_risks.append(
+                {
+                    "itemType": item_type,
+                    "forecastDemandUnits": forecast_units,
+                    "availableUnits": total_units,
+                    "fastPickUnits": fast_pick_units,
+                    "recommendedFastPickUnits": fast_pick_target,
+                    "riskScore": risk_score,
+                    "riskLevel": risk_level,
+                }
+            )
+
+        location_class_utilization: dict[str, int] = {}
+        stock_by_location_class: dict[str, int] = {}
+        for rack in [*self.primary_racks, *self.buffer_racks]:
+            location_class_utilization[rack["locationClass"]] = location_class_utilization.get(rack["locationClass"], 0) + len(rack["slots"])
+            stock_by_location_class[rack["locationClass"]] = stock_by_location_class.get(rack["locationClass"], 0) + rack["stockLevel"]
+
+        weighted_distance, random_baseline = self._slotting_distance_metrics(profiles)
+        gain_percent = round(((random_baseline - weighted_distance) / max(1.0, random_baseline)) * 100, 1)
+        fast_pick_capacity = max(1, sum(len(rack["slots"]) for rack in self.primary_racks if rack["locationClass"] == "fast_pick"))
+        fast_pick_fill = sum(rack["stockLevel"] for rack in self.primary_racks if rack["locationClass"] == "fast_pick")
+        fast_pick_fill_percent = round((fast_pick_fill / fast_pick_capacity) * 100, 1)
+
+        self.storage_policy = {
+            "lastRefreshTick": self.current_tick,
+            "optimizationCadenceTicks": self.storage_policy_interval_ticks,
+            "itemProfiles": profiles,
+            "locationClassUtilization": location_class_utilization,
+            "stockByLocationClass": stock_by_location_class,
+            "stockoutRisks": sorted(stockout_risks, key=lambda entry: (-entry["riskScore"], entry["itemType"]))[:5],
+        }
+        self.metrics["slotting"] = {
+            "weightedAssignedDistance": round(weighted_distance, 1),
+            "randomBaselineDistance": round(random_baseline, 1),
+            "gainPercent": gain_percent,
+            "lastPolicyRefreshTick": self.current_tick,
+            "optimizationCadenceTicks": self.storage_policy_interval_ticks,
+            "stockoutRiskCount": sum(1 for risk in stockout_risks if risk["riskLevel"] != "low"),
+            "fastPickFillPercent": fast_pick_fill_percent,
+        }
+
+    def _co_pick_affinity(self, order_sequence: list[str]) -> dict[str, dict[str, float]]:
+        affinity = {item_type: {} for item_type in ITEM_TYPES}
+        for index, item_type in enumerate(order_sequence):
+            neighbors = order_sequence[index + 1:index + 4]
+            for offset, other in enumerate(neighbors, start=1):
+                if other == item_type:
+                    continue
+                weight = round(1.0 / offset, 2)
+                affinity[item_type][other] = affinity[item_type].get(other, 0.0) + weight
+                affinity[other][item_type] = affinity[other].get(item_type, 0.0) + weight
+        return affinity
+
+    def _stock_by_item_and_class(self, item_type: str, location_class: str) -> int:
+        racks = [*self.primary_racks, *self.buffer_racks]
+        return sum(
+            1
+            for rack in racks
+            if rack["locationClass"] == location_class
+            for slot in rack["slots"]
+            if slot["packageId"] and slot["itemType"] == item_type
+        )
+
+    def _profile_for_item(self, item_type: str) -> dict[str, Any]:
+        profile = self.storage_policy.get("itemProfiles", {}).get(item_type)
+        if profile is not None:
+            return profile
+        return {
+            "itemType": item_type,
+            "demandVelocityPerHour": 0.0,
+            "replenishmentPressure": 0.0,
+            "targetLocationClass": "reserve",
+            "fastPickTargetUnits": 1,
+            "fastPickUnits": 0,
+            "availableUnits": 0,
+            "forecastDemandUnits": 0.0,
+            "stockoutRisk": 0.0,
+            "coPickAnchor": "",
+        }
+
+    def _slotting_distance_metrics(self, profiles: dict[str, dict[str, Any]]) -> tuple[float, float]:
+        normal_racks = [rack for rack in [*self.primary_racks, *self.buffer_racks] if rack["locationClass"] in NORMAL_STORAGE_CLASSES]
+        if not normal_racks:
+            return 0.0, 0.0
+        baseline_distance = sum(self._rack_pick_distance(rack) for rack in normal_racks) / max(1, len(normal_racks))
+        weighted_distance = 0.0
+        random_baseline = 0.0
+        for rack in normal_racks:
+            for slot in rack["slots"]:
+                if not slot["packageId"] or not slot["itemType"]:
+                    continue
+                velocity = profiles.get(slot["itemType"], {}).get("demandVelocityPerHour", 0.0)
+                weight = max(1.0, velocity / 40.0)
+                weighted_distance += weight * self._rack_pick_distance(rack)
+                random_baseline += weight * baseline_distance
+        return weighted_distance, max(random_baseline, 1.0)
+
+    def _storage_policy_summary_snapshot(self) -> dict[str, Any]:
+        profiles = list(self.storage_policy.get("itemProfiles", {}).values())
+        profiles.sort(key=lambda entry: (-entry["demandVelocityPerHour"], entry["itemType"]))
+        return {
+            "lastRefreshTick": self.storage_policy.get("lastRefreshTick", 0),
+            "optimizationCadenceTicks": self.storage_policy.get("optimizationCadenceTicks", self.storage_policy_interval_ticks),
+            "locationClassUtilization": dict(self.storage_policy.get("locationClassUtilization", {})),
+            "stockByLocationClass": dict(self.storage_policy.get("stockByLocationClass", {})),
+            "stockoutRisks": [dict(entry) for entry in self.storage_policy.get("stockoutRisks", [])],
+            "itemProfiles": [dict(entry) for entry in profiles[:5]],
+        }
+
     # ── Slot / rack helpers ───────────────────────────────────────────────────
 
     def _find_storage_slot(self, item_type: str) -> Optional[dict]:
-        candidates = [
-            rack
-            for rack in self.primary_racks
-            if rack["itemType"] == item_type and any(not slot["packageId"] and not slot["reserved"] for slot in rack["slots"])
-        ]
-        candidates.sort(key=lambda rack: (rack["stockLevel"], rack["popularityRank"], rack["id"]))
-        for rack in candidates:
+        profile = self._profile_for_item(item_type)
+        best: Optional[tuple[tuple[float, str, int], dict]] = None
+        for rack in [*self.primary_racks, *self.buffer_racks]:
+            if rack["locationClass"] in SPECIAL_STORAGE_CLASSES:
+                continue
             for slot in rack["slots"]:
-                if not slot["packageId"] and not slot["reserved"]:
-                    return slot
-        for rack in self.buffer_racks:
-            for slot in rack["slots"]:
-                if not slot["packageId"] and not slot["reserved"]:
-                    return slot
-        return None
+                if slot["packageId"] or slot["reserved"]:
+                    continue
+                score = self._storage_slot_score(item_type, rack, slot, profile)
+                ranking = (round(score, 3), rack["id"], slot["index"])
+                if best is None or ranking < best[0]:
+                    best = (ranking, slot)
+        return best[1] if best else None
 
     def _find_item_slot(self, item_type: str) -> Optional[dict]:
-        primary_racks = [rack for rack in self.primary_racks if rack["itemType"] == item_type and rack["stockLevel"] > 0]
-        primary_racks.sort(key=lambda rack: (rack["popularityRank"], -rack["stockLevel"], rack["id"]))
-        for rack in primary_racks:
+        candidates: list[tuple[tuple[float, str, int], dict]] = []
+        for rack in [*self.primary_racks, *self.buffer_racks]:
+            if rack["locationClass"] in SPECIAL_STORAGE_CLASSES:
+                continue
             for slot in rack["slots"]:
-                if slot["packageId"]:
-                    return slot
-        return self._find_buffer_item(item_type)
+                if slot["packageId"] and slot["itemType"] == item_type:
+                    ranking = (
+                        self._retrieval_slot_score(rack),
+                        rack["id"],
+                        slot["index"],
+                    )
+                    candidates.append((ranking, slot))
+        candidates.sort(key=lambda entry: entry[0])
+        return candidates[0][1] if candidates else None
 
     def _find_buffer_item(self, item_type: str) -> Optional[dict]:
         for rack in self.buffer_racks:
+            if rack["locationClass"] not in {"overflow", "reserve"}:
+                continue
             for slot in rack["slots"]:
                 if slot["packageId"] and slot["itemType"] == item_type:
                     return slot
         return None
 
+    def _find_replenishment_source(self, item_type: str) -> Optional[dict]:
+        candidates: list[tuple[tuple[float, str, int], dict]] = []
+        for rack in [*self.primary_racks, *self.buffer_racks]:
+            if rack["locationClass"] == "fast_pick" or rack["locationClass"] in SPECIAL_STORAGE_CLASSES:
+                continue
+            for slot in rack["slots"]:
+                if slot["packageId"] and slot["itemType"] == item_type:
+                    ranking = (self._rack_pick_distance(rack), rack["id"], slot["index"])
+                    candidates.append((ranking, slot))
+        candidates.sort(key=lambda entry: entry[0])
+        return candidates[0][1] if candidates else None
+
+    def _find_fast_pick_slot(self, item_type: str) -> Optional[dict]:
+        profile = self._profile_for_item(item_type)
+        best: Optional[tuple[tuple[float, str, int], dict]] = None
+        for rack in self.primary_racks:
+            if rack["locationClass"] != "fast_pick":
+                continue
+            for slot in rack["slots"]:
+                if slot["packageId"] or slot["reserved"]:
+                    continue
+                score = self._storage_slot_score(item_type, rack, slot, profile) - 2.0
+                ranking = (round(score, 3), rack["id"], slot["index"])
+                if best is None or ranking < best[0]:
+                    best = (ranking, slot)
+        return best[1] if best else None
+
     def _find_empty_slot_in_rack(self, rack_id: str) -> Optional[dict]:
-        rack = next((entry for entry in self.primary_racks if entry["id"] == rack_id), None)
+        rack = next((entry for entry in [*self.primary_racks, *self.buffer_racks] if entry["id"] == rack_id), None)
         if rack is None:
             return None
         for slot in rack["slots"]:
             if not slot["packageId"] and not slot["reserved"]:
                 return slot
         return None
+
+    def _storage_slot_score(self, item_type: str, rack: dict, slot: dict, profile: dict[str, Any]) -> float:
+        class_penalties = {
+            ("fast_pick", "fast_pick"): -6.0,
+            ("fast_pick", "reserve"): -1.8,
+            ("fast_pick", "overflow"): 2.2,
+            ("reserve", "fast_pick"): 1.6,
+            ("reserve", "reserve"): -3.6,
+            ("reserve", "overflow"): 0.8,
+        }
+        target_class = profile["targetLocationClass"]
+        location_class = rack["locationClass"]
+        score = class_penalties.get((target_class, location_class), 4.0)
+        score += self._rack_pick_distance(rack) * 0.24
+        score += self._rack_stow_distance(rack) * 0.08
+        score += self._rack_congestion_penalty(rack) * 0.9
+        score -= min(3.0, profile["replenishmentPressure"] * (1.2 if location_class == "fast_pick" else 0.2))
+        score -= 0.9 if rack.get("homeItemType") == item_type else 0.0
+        score -= self._rack_affinity_bonus(item_type, rack, profile) * 0.35
+        score += rack["stockLevel"] * (0.12 if location_class == "fast_pick" else 0.05)
+        return score
+
+    def _retrieval_slot_score(self, rack: dict) -> float:
+        class_bias = {"fast_pick": -2.0, "reserve": 0.0, "overflow": 1.5}.get(rack["locationClass"], 3.0)
+        return self._rack_pick_distance(rack) + self._rack_congestion_penalty(rack) * 0.7 + class_bias
+
+    def _rack_pick_distance(self, rack: dict) -> int:
+        pick_cells = self._station("pick").service_cells
+        return self._distance_to_options(rack["slots"][0]["accessCells"][0], pick_cells)
+
+    def _rack_stow_distance(self, rack: dict) -> int:
+        stow_cells = self._station("stow").service_cells
+        return self._distance_to_options(rack["slots"][0]["accessCells"][0], stow_cells)
+
+    def _rack_congestion_penalty(self, rack: dict) -> float:
+        accesses = rack["slots"][0]["accessCells"]
+        penalty = 0.0
+        zone_load = self._active_zone_load()
+        for access in accesses:
+            penalty += self._cell_congestion_cost(access, access, 0, zone_load=zone_load)
+            penalty += self.traffic_heat.get((access["col"], access["row"]), 0.0) * 0.06
+        return penalty / max(1, len(accesses))
+
+    def _rack_affinity_bonus(self, item_type: str, rack: dict, profile: dict[str, Any]) -> float:
+        anchor = profile.get("coPickAnchor") or ""
+        if not anchor:
+            return 0.0
+        bonus = 0.0
+        for other in [*self.primary_racks, *self.buffer_racks]:
+            if other["id"] == rack["id"]:
+                continue
+            if abs(other["colStart"] - rack["colStart"]) > 8 or abs(other["rowStart"] - rack["rowStart"]) > 7:
+                continue
+            if other.get("itemType") == anchor or other.get("homeItemType") == anchor:
+                bonus += 1.0
+        return bonus
 
     def _reserve_slot(self, slot: dict, package_id: str) -> None:
         slot["reserved"] = True
@@ -849,10 +2124,22 @@ class WarehouseSimulation:
         slot["itemType"] = package.item_type
         slot["reserved"] = False
         slot["reservedPackageId"] = ""
-        self._update_rack_stock_level(self._rack_by_slot_id[slot_id])
+        rack = self._rack_by_slot_id[slot_id]
+        package.storage_class = rack["locationClass"]
+        self._update_rack_stock_level(rack)
 
     def _update_rack_stock_level(self, rack: dict) -> None:
         rack["stockLevel"] = sum(1 for slot in rack["slots"] if slot["packageId"])
+        item_counts: dict[str, int] = {}
+        for slot in rack["slots"]:
+            if slot["packageId"] and slot["itemType"]:
+                item_counts[slot["itemType"]] = item_counts.get(slot["itemType"], 0) + 1
+        if item_counts:
+            rack["itemType"] = max(item_counts, key=item_counts.get)
+        elif rack["locationClass"] in NORMAL_STORAGE_CLASSES:
+            rack["itemType"] = rack.get("homeItemType", "")
+        else:
+            rack["itemType"] = ""
 
     # ── Metrics ──────────────────────────────────────────────────────────────
 
@@ -865,7 +2152,15 @@ class WarehouseSimulation:
         self.metrics["robotsActive"] = sum(1 for robot in self.robots if robot.task_id)
         self.metrics["queueDepth"] = {
             "inbound": len(self.inbound_queue),
+            "stagedInbound": len(self.staged_inbound),
+            "stowQueue": len(self.stow_queue),
+            "stowReady": len(self.stow_ready_queue),
             "outbound": len(self.outbound_queue),
+            "pickQueue": len(self.pick_queue),
+            "packQueue": len(self.pack_queue),
+            "shippingQueue": len(self.shipping_queue),
+            "shippingReady": len(self.shipping_ready_queue),
+            "exceptionQueue": len(self.exception_queue),
             "waitingInbound": len(self.waiting_inbound),
             "waitingOutbound": len(self.waiting_outbound),
         }
@@ -876,11 +2171,49 @@ class WarehouseSimulation:
         self.metrics["racksAtThreshold"] = sum(1 for rack in self.primary_racks if rack["stockLevel"] <= REPLENISHMENT_THRESHOLD)
         horizon = max(1, self.current_tick)
         utilization = []
+        worker_utilization = []
+        dispatchable_count = 0
+        charging_count = 0
+        health_summary = {
+            "ok": 0,
+            "low_battery": 0,
+            "charging": 0,
+            "blocked": 0,
+            "degraded": 0,
+            "offline": 0,
+            "maintenance": 0,
+            "stuck": 0,
+        }
         for robot in self.robots:
             value = 100.0 * robot.busy_ticks / horizon
             utilization.append({"id": robot.id, "utilization": round(value, 1)})
+            if self._robot_dispatchable(robot):
+                dispatchable_count += 1
+            if robot.state == "CHARGING":
+                charging_count += 1
+            health_key = robot.health_status if robot.health_status in health_summary else "ok"
+            health_summary[health_key] += 1
+        for worker in self.workers:
+            value = 100.0 * worker.busy_ticks / horizon
+            worker_utilization.append({"id": worker.id, "utilization": round(value, 1)})
         self.metrics["robotUtilization"] = utilization
+        self.metrics["workerUtilization"] = worker_utilization
         self.metrics["avgRobotUtilization"] = round(sum(entry["utilization"] for entry in utilization) / len(utilization), 1)
+        self.metrics["avgWorkerUtilization"] = round(sum(entry["utilization"] for entry in worker_utilization) / max(1, len(worker_utilization)), 1)
+        shipped_orders = [order for order in self.orders.values() if order.shipped_at >= 0]
+        if shipped_orders:
+            on_time = sum(1 for order in shipped_orders if order.shipped_at <= order.sla_tick)
+            self.metrics["onTimeCompletionRate"] = round(100.0 * on_time / len(shipped_orders), 1)
+        else:
+            self.metrics["onTimeCompletionRate"] = 0.0
+        self.metrics["chargingUptime"] = round(100.0 * dispatchable_count / max(1, len(self.robots)), 1)
+        self.metrics["failureRecoveryTime"] = round(
+            sum(self.failure_recovery_durations) / max(1, len(self.failure_recovery_durations)) / TICK_RATE,
+            1,
+        ) if self.failure_recovery_durations else 0.0
+        self.metrics["chargingQueueDepth"] = sum(1 for robot in self.robots if robot.state == "TO_CHARGE")
+        self.metrics["fleetHealthSummary"] = health_summary
+        self.metrics["manualExceptionsHandled"] = sum(worker.manual_exceptions_handled for worker in self.workers)
 
     def _update_history(self) -> None:
         time_seconds = round(self.current_tick / TICK_RATE, 1)
@@ -892,6 +2225,287 @@ class WarehouseSimulation:
         buffer_fill = self.metrics["stockSummary"]["buffer"] / buffer_capacity
         self.metrics["bufferUtilizationHistory"].append({"time": time_seconds, "value": round(buffer_fill * 100, 1)})
         self.metrics["bufferUtilizationHistory"] = self.metrics["bufferUtilizationHistory"][-20:]
+
+    # ── Station processing ───────────────────────────────────────────────────
+
+    def _enqueue_package(self, queue: list[str], package_id: str) -> None:
+        package = self.packages.get(package_id)
+        if package is None:
+            return
+        package.queue_entered_at = self.current_tick
+        if package_id not in queue:
+            queue.append(package_id)
+
+    def _process_stations(self) -> None:
+        self._sync_station_queues()
+        for station in self.stations:
+            worker = self._station_worker(station)
+            station.shared_area_blocked = self._station_handoff_blocked(station)
+            if worker is None:
+                station.labor_blocked_ticks += 1
+                self.metrics["workerBottleneckTicks"] += 1
+                continue
+
+            if worker.break_remaining_ticks > 0:
+                worker.state = "on_break"
+                station.labor_blocked_ticks += 1
+                self.metrics["workerBottleneckTicks"] += 1
+                continue
+
+            if station.shared_area_blocked:
+                worker.state = "waiting_handoff"
+                station.labor_blocked_ticks += 1
+                self.metrics["workerBottleneckTicks"] += 1
+                continue
+
+            if not station.active_work_id and station.queue_ids:
+                station.active_work_id = station.queue_ids.pop(0)
+                station.remaining_service_ticks = self._service_ticks_for_station_work(station, worker, station.active_work_id)
+                worker.current_work_id = station.active_work_id
+                worker.state = "working"
+
+            if station.active_work_id:
+                worker.state = "working"
+                worker.busy_ticks += 1
+                station.remaining_service_ticks -= 1
+                if station.remaining_service_ticks <= 0:
+                    self._complete_station_work(station, worker)
+            else:
+                worker.current_work_id = ""
+                worker.state = "available"
+        self._sync_station_queues()
+
+    def _sync_station_queues(self) -> None:
+        queue_sources = {
+            "receiving": self.staged_inbound,
+            "stow": self.stow_queue,
+            "pick": self.pick_queue,
+            "pack": self.pack_queue,
+            "shipping": self.shipping_queue,
+            "exception": self.exception_queue,
+        }
+        for station in self.stations:
+            source = queue_sources[station.type]
+            station.queue_ids = [
+                work_id for work_id in source
+                if work_id in self.packages and work_id != station.active_work_id
+            ]
+
+    def _update_workers(self) -> None:
+        for index, worker in enumerate(self.workers):
+            if worker.break_remaining_ticks > 0:
+                worker.break_remaining_ticks -= 1
+                if worker.break_remaining_ticks <= 0:
+                    worker.break_remaining_ticks = 0
+                    worker.state = "available"
+                continue
+
+            if worker.current_work_id:
+                continue
+
+            if (self.current_tick + index * 5) % self.worker_break_check_interval != 0:
+                continue
+
+            chance = self.worker_break_chance if worker.station_type not in {"pack", "shipping"} else self.pack_shipping_break_chance
+            if self.generator.random() < chance:
+                worker.state = "on_break"
+                worker.break_remaining_ticks = self.worker_break_duration_ticks + (4 if worker.station_type == "pack" else 0)
+                self._push_event("info", "labor", f"{worker.name} stepped away from {worker.station_type} for a short break")
+
+    def _update_worker_crossings(self) -> None:
+        if self.active_worker_crossing_id and self.current_tick >= self.active_worker_crossing_until:
+            self._push_event("info", "safety", f"{self._active_crossing_label()} cleared")
+            self.active_worker_crossing_id = ""
+            self.active_worker_crossing_until = -1
+
+        if self.active_worker_crossing_id:
+            return
+
+        if self.current_tick < self.next_worker_crossing_tick:
+            return
+
+        crossings = self.warehouse.get("workerPriorityCrossings", [])
+        if not crossings:
+            return
+        crossing = self.generator.choice(crossings)
+        self.active_worker_crossing_id = crossing["id"]
+        self.active_worker_crossing_until = self.current_tick + self.worker_priority_crossing_duration
+        self.next_worker_crossing_tick = self.current_tick + self.worker_priority_crossing_interval + self.generator.randint(0, 10)
+        self._push_event("warning", "safety", f"{crossing['label']} is active; robots yield to worker movement")
+
+    def _station_worker(self, station: StationRecord) -> Optional[WorkerRecord]:
+        return next((worker for worker in self.workers if worker.station_id == station.id), None)
+
+    def _station_handoff_blocked(self, station: StationRecord) -> bool:
+        occupied = {(robot.cell["col"], robot.cell["row"]) for robot in self.robots}
+        station_cells = {
+            *((cell["col"], cell["row"]) for cell in station.service_cells),
+            *((cell["col"], cell["row"]) for cell in station.queue_cells),
+        }
+        return bool(occupied & station_cells)
+
+    def _service_ticks_for_station_work(self, station: StationRecord, worker: WorkerRecord, work_id: str) -> int:
+        ticks = max(1, int(round(station.service_time_ticks / max(worker.efficiency, 0.65))))
+        if station.type == "pack" and self.generator.random() < self.pack_delay_probability:
+            ticks += self.pack_delay_ticks
+            self._push_event("warning", "labor", f"Packing delay at {station.label} for {work_id}")
+        return ticks
+
+    def _maybe_raise_manual_exception(
+        self,
+        station: StationRecord,
+        worker: WorkerRecord,
+        package: Optional[PackageRecord],
+        *,
+        force: bool = False,
+    ) -> bool:
+        if package is None or station.type not in {"receiving", "pick", "pack"}:
+            return False
+        if not force and self.generator.random() >= self.worker_exception_probability:
+            return False
+
+        if station.type == "receiving":
+            return_queue = "stow"
+        elif station.type == "pick":
+            return_queue = "pack"
+        else:
+            return_queue = "shipping"
+
+        package.location = "EXCEPTION_QUEUE"
+        package.exception_return_queue = return_queue
+        self._set_package_inventory_state(package, "awaiting_inspection")
+        self._enqueue_package(self.exception_queue, package.id)
+        self.control_system.exception_handling_service.record_manual_exception(
+            self,
+            station=station,
+            worker=worker,
+            package=package,
+            return_queue=return_queue,
+            reason="manual_inspection",
+        )
+        self.metrics["manualExceptionsHandled"] += 1
+        self.metrics["workflowCounts"]["exception"] += 1
+        worker.manual_exceptions_handled += 1
+        if package.order_id:
+            self._mark_order_status(package.order_id, "exception")
+        self._push_event("warning", "exception", f"{worker.name} flagged {package.id} for manual inspection at {station.label}")
+        return True
+
+    def _resolve_exception_package(self, package: PackageRecord) -> None:
+        if package.id in self.exception_queue:
+            self.exception_queue.remove(package.id)
+
+        return_queue = package.exception_return_queue or "stow"
+        resolved_by = self._station_worker(self._station("exception"))
+        self.control_system.exception_handling_service.resolve_exception(
+            self,
+            package=package,
+            resolved_by=resolved_by,
+        )
+        package.exception_return_queue = ""
+        if return_queue == "stow":
+            package.location = "STOW_QUEUE"
+            self._set_package_inventory_state(package, "staged")
+            self._enqueue_package(self.stow_queue, package.id)
+        elif return_queue == "pack":
+            package.location = "PACK_QUEUE"
+            self._set_package_inventory_state(package, "picked")
+            self._enqueue_package(self.pack_queue, package.id)
+            if package.order_id:
+                self._mark_order_status(package.order_id, "packing")
+        else:
+            package.location = "SHIPPING_QUEUE"
+            self._set_package_inventory_state(package, "packed")
+            self._enqueue_package(self.shipping_queue, package.id)
+            if package.order_id:
+                self._mark_order_status(package.order_id, "ready_to_ship")
+
+    def _complete_station_work(self, station: StationRecord, worker: Optional[WorkerRecord] = None) -> None:
+        worker = worker or self._station_worker(station)
+        if worker is None:
+            return
+        work_id = station.active_work_id
+        station.active_work_id = ""
+        station.remaining_service_ticks = 0
+        station.processed_count += 1
+        worker.current_work_id = ""
+        worker.state = "available"
+
+        if station.type == "receiving":
+            package = self.packages.get(work_id)
+            if package is None:
+                return
+            if package.id in self.staged_inbound:
+                self.staged_inbound.remove(package.id)
+            if self._maybe_raise_manual_exception(station, worker, package):
+                return
+            package.location = "STOW_QUEUE"
+            self._enqueue_package(self.stow_queue, package.id)
+            self._push_event("info", "receiving", f"Item {package.item_type} ({package.id}) cleared receiving and entered stow queue")
+            return
+
+        if station.type == "stow":
+            package = self.packages.get(work_id)
+            if package is None:
+                return
+            if package.id in self.stow_queue:
+                self.stow_queue.remove(package.id)
+            package.location = "STOW_READY"
+            self._enqueue_package(self.stow_ready_queue, package.id)
+            self.metrics["workflowCounts"]["stowReady"] += 1
+            self._push_event("info", "stow", f"Item {package.item_type} ({package.id}) is ready for robot stow transport")
+            return
+
+        if station.type == "pick":
+            package = self.packages.get(work_id)
+            if package is None:
+                return
+            if package.id in self.pick_queue:
+                self.pick_queue.remove(package.id)
+            if self._maybe_raise_manual_exception(station, worker, package):
+                return
+            package.location = "PACK_QUEUE"
+            self._enqueue_package(self.pack_queue, package.id)
+            if package.order_id:
+                self._mark_order_status(package.order_id, "packing")
+            self._push_event("info", "pick", f"Item {package.item_type} ({package.id}) cleared pick and entered pack queue")
+            return
+
+        if station.type == "pack":
+            package = self.packages.get(work_id)
+            if package is None:
+                return
+            if package.id in self.pack_queue:
+                self.pack_queue.remove(package.id)
+            if self._maybe_raise_manual_exception(station, worker, package):
+                return
+            package.location = "SHIPPING_QUEUE"
+            self._set_package_inventory_state(package, "packed")
+            self._enqueue_package(self.shipping_queue, package.id)
+            self.metrics["workflowCounts"]["packed"] += 1
+            if package.order_id:
+                self._mark_order_status(package.order_id, "ready_to_ship")
+            self._push_event("info", "pack", f"Item {package.item_type} ({package.id}) packed and queued for shipping")
+            return
+
+        if station.type == "shipping":
+            package = self.packages.get(work_id)
+            if package is None:
+                return
+            if package.id in self.shipping_queue:
+                self.shipping_queue.remove(package.id)
+            package.location = "SHIPPING_READY"
+            self._enqueue_package(self.shipping_ready_queue, package.id)
+            self.metrics["workflowCounts"]["readyToShip"] += 1
+            self._push_event("info", "shipping", f"Item {package.item_type} ({package.id}) is ready for truck shipment")
+            return
+
+        if station.type == "exception":
+            package = self.packages.get(work_id)
+            if package is None:
+                return
+            self._resolve_exception_package(package)
+            self._push_event("success", "exception", f"{worker.name} resolved exception on {package.id}")
 
     # ── Utilities ────────────────────────────────────────────────────────────
 
@@ -909,16 +2523,38 @@ class WarehouseSimulation:
         seconds = max(0.5, self.generator.expovariate(1 / mean_seconds))
         return max(4, int(round(seconds * TICK_RATE)))
 
-    def _new_package(self, item_type: str, location: str, slot_id: str = "") -> PackageRecord:
+    def _new_package(self, item_type: str, location: str, slot_id: str = "", inventory_state: str = "received") -> PackageRecord:
+        storage_class = ""
+        if slot_id:
+            slot = self._slot_by_id.get(slot_id)
+            storage_class = slot["locationClass"] if slot else ""
         package = PackageRecord(
             id=self._next_package_id(),
             item_type=item_type,
             location=location,
+            inventory_state=inventory_state,
             slot_id=slot_id,
             created_at=self.current_tick,
+            queue_entered_at=self.current_tick,
+            storage_class=storage_class,
         )
         self.packages[package.id] = package
         return package
+
+    def _new_order(self, item_type: str) -> OrderRecord:
+        priority = "rush" if self.generator.random() < 0.15 else "normal"
+        sla_seconds = 18 if priority == "rush" else 32
+        order = OrderRecord(
+            id=self._next_order_id(),
+            priority=priority,
+            created_at=self.current_tick,
+            status="queued",
+            line_items=[OrderLineRecord(item_type=item_type, quantity=1)],
+            sla_tick=self.current_tick + max(TICK_RATE * 4, int(round(sla_seconds * TICK_RATE))),
+            queue_entered_at=self.current_tick,
+        )
+        self.orders[order.id] = order
+        return order
 
     def _next_package_id(self) -> str:
         self.package_counter += 1
@@ -931,6 +2567,155 @@ class WarehouseSimulation:
     def _next_task_id(self) -> str:
         self.task_counter += 1
         return f"task_{self.task_counter:04d}"
+
+    def _record_demand_signal(self, item_type: str) -> None:
+        self.demand_history.append((self.current_tick, item_type))
+        cutoff = self.current_tick - DEMAND_HISTORY_WINDOW_TICKS
+        self.demand_history = [entry for entry in self.demand_history if entry[0] >= cutoff]
+
+    def _set_package_inventory_state(self, package: PackageRecord, state: str) -> None:
+        if state in INVENTORY_STATES:
+            package.inventory_state = state
+
+    def _mark_order_allocated(self, order: OrderRecord) -> None:
+        if order.status == "queued":
+            order.allocated_at = self.current_tick
+        self._mark_order_status(order.id, "allocated")
+        for line in order.line_items:
+            line.allocated_quantity = line.quantity
+
+    def _mark_order_status(self, order_id: str, status: str) -> None:
+        if status not in ORDER_STATUSES:
+            return
+        order = self.orders.get(order_id)
+        if order is None:
+            return
+        order.status = status
+        if status == "picking" and order.picking_at < 0:
+            order.picking_at = self.current_tick
+            for line in order.line_items:
+                line.picked_quantity = line.quantity
+        if status == "packing" and order.packing_at < 0:
+            order.packing_at = self.current_tick
+        if status == "ready_to_ship" and order.ready_to_ship_at < 0:
+            order.ready_to_ship_at = self.current_tick
+        if status == "shipped" and order.shipped_at < 0:
+            order.shipped_at = self.current_tick
+
+    def _orders_summary_snapshot(self) -> dict[str, int]:
+        counts = {
+            "total": len(self.orders),
+            "queued": 0,
+            "allocated": 0,
+            "picking": 0,
+            "packing": 0,
+            "readyToShip": 0,
+            "shipped": 0,
+            "exception": 0,
+            "overdue": 0,
+        }
+        for order in self.orders.values():
+            if order.status == "ready_to_ship":
+                counts["readyToShip"] += 1
+            elif order.status in counts:
+                counts[order.status] += 1
+            if order.shipped_at >= 0:
+                if order.shipped_at > order.sla_tick:
+                    counts["overdue"] += 1
+            elif self.current_tick > order.sla_tick and order.status != "exception":
+                counts["overdue"] += 1
+        return counts
+
+    def _inventory_state_summary_snapshot(self) -> dict[str, int]:
+        counts = {state: 0 for state in INVENTORY_STATES}
+        for package in self.packages.values():
+            if package.inventory_state in counts:
+                counts[package.inventory_state] += 1
+        counts["shipped"] += self.metrics["outboundCompleted"]
+        return counts
+
+    def _station_snapshot(self, station: StationRecord) -> dict[str, Any]:
+        queue_preview = [self._station_queue_item(work_id) for work_id in station.queue_ids[:4]]
+        active_item_type = ""
+        if station.active_work_id:
+            active_item_type = self._work_item_type(station.active_work_id)
+        return {
+            "id": station.id,
+            "label": station.label,
+            "type": station.type,
+            "queueCells": [dict(cell) for cell in station.queue_cells],
+            "serviceCells": [dict(cell) for cell in station.service_cells],
+            "queueDepth": len(station.queue_ids),
+            "serviceTimeTicks": station.service_time_ticks,
+            "remainingServiceTicks": station.remaining_service_ticks,
+            "activeWorkId": station.active_work_id or None,
+            "activeItemType": active_item_type,
+            "processedCount": station.processed_count,
+            "queuePreview": queue_preview,
+            "assignedWorkerId": station.assigned_worker_id or None,
+            "assignedWorkerName": self._worker_name(station.assigned_worker_id),
+            "laborState": self._station_worker_state(station),
+            "queueBlockedByWorker": station.shared_area_blocked,
+        }
+
+    def _queue_age_snapshot(self) -> dict[str, float]:
+        return {
+            "truckInbound": self._queue_age_seconds(self.inbound_queue),
+            "receiving": self._queue_age_seconds(self.staged_inbound),
+            "stow": self._queue_age_seconds(self.stow_queue),
+            "stowReady": self._queue_age_seconds(self.stow_ready_queue),
+            "outboundOrders": self._queue_age_seconds(self.outbound_queue),
+            "pick": self._queue_age_seconds(self.pick_queue),
+            "pack": self._queue_age_seconds(self.pack_queue),
+            "shipping": self._queue_age_seconds(self.shipping_queue),
+            "shippingReady": self._queue_age_seconds(self.shipping_ready_queue),
+            "exception": self._queue_age_seconds(self.exception_queue),
+        }
+
+    def _queue_age_seconds(self, queue: list[Any]) -> float:
+        if not queue:
+            return 0.0
+        ages: list[float] = []
+        for entry in queue:
+            if isinstance(entry, OrderRecord):
+                entered = entry.queue_entered_at or entry.created_at
+            elif isinstance(entry, str):
+                package = self.packages.get(entry)
+                entered = package.queue_entered_at if package else self.current_tick
+            else:
+                continue
+            ages.append((self.current_tick - entered) / TICK_RATE)
+        return round(sum(ages) / len(ages), 1) if ages else 0.0
+
+    def _station_queue_item(self, work_id: str) -> dict[str, str]:
+        package = self.packages.get(work_id)
+        if package is not None:
+            return {"id": package.id, "itemType": package.item_type}
+        order = self.orders.get(work_id)
+        if order is not None:
+            return {"id": order.id, "itemType": order.item_type}
+        return {"id": work_id, "itemType": "?"}
+
+    def _work_item_type(self, work_id: str) -> str:
+        package = self.packages.get(work_id)
+        if package is not None:
+            return package.item_type
+        order = self.orders.get(work_id)
+        if order is not None:
+            return order.item_type
+        return ""
+
+    def _worker_name(self, worker_id: str) -> str:
+        worker = next((entry for entry in self.workers if entry.id == worker_id), None)
+        return worker.name if worker else ""
+
+    def _station_worker_state(self, station: StationRecord) -> str:
+        worker = self._station_worker(station)
+        if worker is None:
+            return "unassigned"
+        if station.shared_area_blocked:
+            return "waiting_handoff"
+        return worker.state
 
     def _push_event(self, level: str, category: str, message: str) -> None:
         event = {
@@ -949,13 +2734,15 @@ class WarehouseSimulation:
         return {"id": package.id, "itemType": package.item_type}
 
     def _order_queue_item(self, order: OrderRecord) -> dict:
-        return {"id": order.id, "itemType": order.item_type}
+        return {"id": order.id, "itemType": order.item_type, "status": order.status, "priority": order.priority}
 
     def _rack_snapshot(self, rack: dict) -> dict:
         return {
             "id": rack["id"],
             "label": rack["label"],
             "itemType": rack["itemType"],
+            "homeItemType": rack.get("homeItemType", ""),
+            "locationClass": rack.get("locationClass", ""),
             "colStart": rack["colStart"],
             "rowStart": rack["rowStart"],
             "colEnd": rack["colEnd"],
@@ -967,6 +2754,7 @@ class WarehouseSimulation:
                     "index": slot["index"],
                     "itemType": slot["itemType"],
                     "packageId": slot["packageId"],
+                    "locationClass": slot.get("locationClass", ""),
                 }
                 for slot in rack["slots"]
             ],
@@ -975,22 +2763,43 @@ class WarehouseSimulation:
     def _compact_rack_snapshot(self, rack: dict) -> dict:
         return {
             "id": rack["id"],
+            "itemType": rack["itemType"],
+            "homeItemType": rack.get("homeItemType", ""),
+            "locationClass": rack.get("locationClass", ""),
             "stockLevel": rack["stockLevel"],
             "slots": [
                 {
                     "index": slot["index"],
                     "itemType": slot["itemType"],
                     "packageId": slot["packageId"],
+                    "locationClass": slot.get("locationClass", ""),
                 }
                 for slot in rack["slots"]
             ],
+        }
+
+    def _battery_snapshot(self, robot: RobotRecord) -> dict[str, Any]:
+        return {
+            "levelPercent": round(robot.battery_level, 1),
+            "status": robot.battery_status,
+            "dispatchable": self._robot_dispatchable(robot),
+            "charging": robot.state == "CHARGING",
+        }
+
+    def _health_snapshot(self, robot: RobotRecord) -> dict[str, Any]:
+        return {
+            "status": robot.health_status,
+            "fault": robot.health_fault,
+            "blockedTicks": robot.blocked_ticks,
+            "maintenanceRemainingTicks": max(0, robot.recovery_tick - self.current_tick) if robot.recovery_tick >= 0 else 0,
+            "degraded": robot.health_status == "degraded",
         }
 
     def _robot_snapshot(self, robot: RobotRecord) -> dict:
         path = robot.planned_path or [dict(robot.cell)]
         current = robot.cell
         target = path[1] if len(path) > 1 else current
-        progress = robot.move_timer / TICKS_PER_CELL if len(path) > 1 else 0.0
+        progress = robot.move_timer / self._ticks_per_cell_for_robot(robot) if len(path) > 1 else 0.0
         pixel = self._cell_to_pixel(current)
         target_pixel = self._cell_to_pixel(target)
         position = {
@@ -1012,6 +2821,93 @@ class WarehouseSimulation:
             "targetPixelPos": target_pixel,
             "task": {"type": task.type} if task else None,
             "carryingPackage": carrying,
+            "batteryState": self._battery_snapshot(robot),
+            "health": self._health_snapshot(robot),
+        }
+
+    def _worker_snapshot(self, worker: WorkerRecord) -> dict[str, Any]:
+        utilization = round(100.0 * worker.busy_ticks / max(1, self.current_tick), 1)
+        return {
+            "id": worker.id,
+            "name": worker.name,
+            "role": worker.role,
+            "stationId": worker.station_id or None,
+            "stationType": worker.station_type,
+            "cell": dict(worker.cell),
+            "state": worker.state,
+            "currentWorkId": worker.current_work_id or None,
+            "efficiency": round(worker.efficiency, 2),
+            "utilization": utilization,
+            "breakRemainingTicks": worker.break_remaining_ticks,
+            "manualExceptionsHandled": worker.manual_exceptions_handled,
+        }
+
+    def _safety_summary_snapshot(self) -> dict[str, Any]:
+        return {
+            "activeCrossingId": self.active_worker_crossing_id or None,
+            "activeCrossingLabel": self._active_crossing_label(),
+            "slowZoneLoad": sum(1 for robot in self.robots if self._is_slow_zone(robot.cell)),
+            "sharedAreaBlocks": sum(1 for station in self.stations if station.shared_area_blocked),
+            "workerPriorityStops": self.metrics["workerPriorityStops"],
+        }
+
+    def _exception_summary_snapshot(self) -> dict[str, Any]:
+        return {
+            "activePackages": len(self.exception_queue),
+            "activeOrders": sum(1 for order in self.orders.values() if order.status == "exception"),
+            "manualExceptionsHandled": self.metrics["manualExceptionsHandled"],
+            "queueDepth": len(self.exception_queue),
+        }
+
+    def _analytics_summary_snapshot(self) -> dict[str, Any]:
+        elapsed_hours = max(self.current_tick / TICK_RATE / 3600, 1 / 3600)
+        workflow_rates = {
+            stage: round(count / elapsed_hours, 2)
+            for stage, count in self.metrics["workflowCounts"].items()
+        }
+        station_performance = []
+        for station in self.stations:
+            queue = {
+                "receiving": self.staged_inbound,
+                "stow": self.stow_queue,
+                "pick": self.pick_queue,
+                "pack": self.pack_queue,
+                "shipping": self.shipping_queue,
+                "exception": self.exception_queue,
+            }.get(station.type, [])
+            utilization = round(
+                100.0
+                * (
+                    station.processed_count * station.service_time_ticks
+                    + station.remaining_service_ticks
+                    + station.labor_blocked_ticks
+                )
+                / max(1, self.current_tick),
+                1,
+            )
+            station_performance.append(
+                {
+                    "stationId": station.id,
+                    "label": station.label,
+                    "type": station.type,
+                    "processedCount": station.processed_count,
+                    "queueDepth": len(queue),
+                    "queueAgeSeconds": self._queue_age_seconds(queue),
+                    "utilizationPercent": min(100.0, utilization),
+                    "laborState": self._station_worker_state(station),
+                }
+            )
+
+        dock_utilization = {
+            dock["id"]: round(100.0 * self.dock_busy_ticks.get(dock["id"], 0) / max(1, self.current_tick), 1)
+            for dock in self.warehouse["truckDocks"]
+        }
+        return {
+            "dockUtilization": dock_utilization,
+            "workflowThroughputPerHour": workflow_rates,
+            "stationPerformance": station_performance,
+            "activeExceptionEvents": sum(1 for event in self.exception_events if event.status == "open"),
+            "resolvedExceptionEvents": sum(1 for event in self.exception_events if event.status == "resolved"),
         }
 
     def _cell_to_pixel(self, cell: dict) -> dict:
@@ -1029,8 +2925,12 @@ class WarehouseSimulation:
         if cached is not None:
             return cached
 
-        path = a_star(start, goal, self.navigability, max_horizon=GRID_WIDTH * GRID_HEIGHT)
-        cost = max(0, len(path) - 1)
+        cost = self.planner.estimate_path_cost(
+            start,
+            goal,
+            self._planner_environment(),
+            max_horizon=GRID_WIDTH * GRID_HEIGHT,
+        )
         reverse_key = (goal["col"], goal["row"], start["col"], start["row"])
         self._travel_cost_cache[key] = cost
         self._travel_cost_cache[reverse_key] = cost
@@ -1050,6 +2950,97 @@ class WarehouseSimulation:
     def _distance(self, a: dict, b: dict) -> float:
         return abs(a["col"] - b["col"]) + abs(a["row"] - b["row"])
 
+    def _ticks_per_cell_for_robot(self, robot: RobotRecord) -> int:
+        if len(robot.path) <= 1:
+            return TICKS_PER_CELL
+        ticks = TICKS_PER_CELL
+        next_cell = robot.path[1]
+        if robot.carrying_package_id:
+            ticks += CARRYING_MOVE_TICKS
+        if robot.health_status == "degraded":
+            ticks += DEGRADED_MOVE_TICKS
+        if self._is_slow_zone(next_cell):
+            ticks += SLOW_ZONE_MOVE_TICKS
+        if len(robot.path) > 2:
+            first = robot.path[0]
+            second = robot.path[1]
+            third = robot.path[2]
+            first_vector = (second["col"] - first["col"], second["row"] - first["row"])
+            second_vector = (third["col"] - second["col"], third["row"] - second["row"])
+            if first_vector != second_vector:
+                ticks += TURN_PENALTY_TICKS
+        return ticks
+
+    def _is_slow_zone(self, cell: dict) -> bool:
+        charging = {(entry["col"], entry["row"]) for entry in self._charging_area()["cells"]}
+        maintenance = {(entry["col"], entry["row"]) for entry in self._maintenance_area()["cells"]}
+        dock_service = {
+            (entry["col"], entry["row"])
+            for dock in self.warehouse["truckDocks"]
+            for entry in [*dock["serviceCells"], *dock["handoffCells"]]
+        }
+        receiving_service = {(entry["col"], entry["row"]) for entry in self.warehouse["receivingStaging"]["serviceCells"]}
+        configured = {
+            (entry["col"], entry["row"])
+            for zone in self.warehouse.get("slowZones", [])
+            for entry in zone.get("cells", [])
+        }
+        return (cell["col"], cell["row"]) in charging | maintenance | dock_service | receiving_service | configured
+
+    def _dynamic_safety_cost(self, cell: dict) -> float:
+        key = (cell["col"], cell["row"])
+        cost = 0.0
+        if key in self._active_crossing_cells() or key in self._active_crossing_buffer_cells():
+            cost += 4.0
+        if key in self._worker_cells():
+            cost += 3.0
+        if key in self._shared_area_cells():
+            cost += 0.4
+        return cost
+
+    def _active_crossing(self) -> Optional[dict]:
+        if not self.active_worker_crossing_id:
+            return None
+        return next((crossing for crossing in self.warehouse.get("workerPriorityCrossings", []) if crossing["id"] == self.active_worker_crossing_id), None)
+
+    def _active_crossing_label(self) -> str:
+        crossing = self._active_crossing()
+        return crossing["label"] if crossing else ""
+
+    def _active_crossing_cells(self) -> set[tuple[int, int]]:
+        crossing = self._active_crossing()
+        if not crossing:
+            return set()
+        return {(cell["col"], cell["row"]) for cell in crossing.get("cells", [])}
+
+    def _active_crossing_buffer_cells(self) -> set[tuple[int, int]]:
+        crossing = self._active_crossing()
+        if not crossing:
+            return set()
+        return {(cell["col"], cell["row"]) for cell in crossing.get("bufferCells", [])}
+
+    def _shared_area_cells(self) -> set[tuple[int, int]]:
+        return {
+            (cell["col"], cell["row"])
+            for area in self.warehouse.get("sharedAreas", [])
+            for cell in area.get("cells", [])
+        }
+
+    def _worker_cells(self) -> set[tuple[int, int]]:
+        return {(worker.cell["col"], worker.cell["row"]) for worker in self.workers if worker.state != "off_shift"}
+
+    def _is_worker_priority_stop(self, robot: RobotRecord, next_cell: dict) -> bool:
+        key = (next_cell["col"], next_cell["row"])
+        goal = self._goal_for_robot(robot)
+        goal_key = (goal["col"], goal["row"]) if goal else None
+        if goal_key == key:
+            return False
+        if key in self._worker_cells():
+            return True
+        if key in self._active_crossing_cells() or key in self._active_crossing_buffer_cells():
+            return True
+        return False
+
     def _dock_mode_snapshot(self) -> dict[str, str]:
         return {dock["id"]: self.dock_modes.get(dock["id"], "idle") for dock in self.warehouse["truckDocks"]}
 
@@ -1060,7 +3051,7 @@ class WarehouseSimulation:
 
         capacity = max(1, len(docks[0]["serviceCells"]))
         delivery_needed = min(len(docks), (len(self.inbound_queue) + capacity - 1) // capacity) if self.inbound_queue else 0
-        pickup_needed = min(len(docks), (len(self.outbound_queue) + capacity - 1) // capacity) if self.outbound_queue else 0
+        pickup_needed = min(len(docks), (len(self.shipping_ready_queue) + capacity - 1) // capacity) if self.shipping_ready_queue else 0
 
         self._trim_dock_modes("delivery", delivery_needed)
         self._trim_dock_modes("pickup", pickup_needed)
@@ -1099,14 +3090,39 @@ class WarehouseSimulation:
             return None
         return dict(delivery_cells[index])
 
-    def _truck_pickup_cell_for_order(self, order_id: str) -> Optional[dict]:
+    def _truck_pickup_cell_for_package(self, package_id: str) -> Optional[dict]:
         pickup_cells = self._dock_cells_for_mode("pickup", "serviceCells")
-        for index, order in enumerate(self.outbound_queue):
-            if order.id != order_id:
+        for index, queued_package_id in enumerate(self.shipping_ready_queue):
+            if queued_package_id != package_id:
                 continue
             if index >= len(pickup_cells):
                 return None
             return dict(pickup_cells[index])
+        return None
+
+    def _receiving_stage_service_cell_for_package(self, package_id: str) -> Optional[dict]:
+        service_cells = self.warehouse["receivingStaging"]["serviceCells"]
+        if package_id not in self.staged_inbound:
+            return None
+        index = self.staged_inbound.index(package_id)
+        if index >= len(service_cells):
+            return None
+        return dict(service_cells[index])
+
+    def _receiving_stage_service_cell_for_task(self, task: TaskRecord) -> Optional[dict]:
+        service_cells = self.warehouse["receivingStaging"]["serviceCells"]
+        active_stage_tasks = [
+            entry for entry in self.tasks
+            if entry.type == "STAGE" and entry.status != "DONE"
+        ]
+        active_stage_tasks.sort(key=lambda entry: (entry.created_at, entry.id))
+        offset = len(self.staged_inbound)
+        for index, entry in enumerate(active_stage_tasks):
+            if entry.id == task.id:
+                slot_index = offset + index
+                if slot_index >= len(service_cells):
+                    return None
+                return dict(service_cells[slot_index])
         return None
 
     def _claimed_task_cells(self) -> set[tuple[int, int]]:
