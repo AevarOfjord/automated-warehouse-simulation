@@ -18,6 +18,14 @@ export const COLORS = {
   truckDock: '#4b5a67',
   truckLaneDelivery: '#2e7043',
   truckLanePickup: '#0c447c',
+  conveyor: '#8C7B5E',
+  loopConveyor: '#6F7E63',
+  bin: '#AD8B56',
+  transferLane: '#6A7F9A',
+  humanZone: '#D8C59A',
+  robotZone: '#A3B8CC',
+  exceptionArea: '#C47A5A',
+  stationInterface: '#9E8EC2',
   robot0: '#D85A30',
   robot1: '#1D9E75',
   robot2: '#534AB7',
@@ -26,8 +34,6 @@ export const COLORS = {
   robot5: '#CC7A22',
   robot6: '#2277A3',
   robot7: '#7B4DB3',
-  robot8: '#2F8C4F',
-  robot9: '#A34258',
 };
 
 export const ITEM_COLORS = {
@@ -52,8 +58,6 @@ export const ROBOT_COLORS = [
   COLORS.robot5,
   COLORS.robot6,
   COLORS.robot7,
-  COLORS.robot8,
-  COLORS.robot9,
 ];
 
 export function darken(hexColor, amount = 0.2) {

@@ -9,6 +9,7 @@ from .control import WarehouseControlSystem
 from .layout import (
     CELL_SIZE, PARKING_SPOTS, GRID_HEIGHT, GRID_WIDTH,
     RECEIVING_STATION, STOW_STATION, PICK_STATION, PACK_STATION, SHIPPING_STATION,
+    EXCEPTION_STATION,
     build_buffer_racks, build_navigability_grid, build_primary_racks, build_warehouse,
 )
 from .planner import PlanPathsRequest, PlannerConfig, PlannerEnvironment, PlannerTrafficState, RollingHorizonPlanner
@@ -61,8 +62,8 @@ TASK_PRUNE_INTERVAL = 200
 BATTERY_LOW_THRESHOLD = 35.0
 BATTERY_CRITICAL_THRESHOLD = 20.0
 BATTERY_RESUME_THRESHOLD = 85.0
-BATTERY_MOVE_DRAIN = 1.1
-BATTERY_CARRYING_DRAIN = 0.35
+BATTERY_MOVE_DRAIN = 0.55
+BATTERY_CARRYING_DRAIN = 0.18
 BATTERY_BUSY_DRAIN = 0.04
 BATTERY_IDLE_DRAIN = 0.01
 BATTERY_CHARGE_RATE = 1.25
@@ -484,8 +485,8 @@ class WarehouseSimulation:
                 "station-exception",
                 "Exception",
                 "exception",
-                [dict(cell) for cell in self._maintenance_area()["queueCells"]],
-                [dict(cell) for cell in self._maintenance_area()["serviceCells"]],
+                EXCEPTION_STATION["queueCells"],
+                EXCEPTION_STATION["serviceCells"],
                 EXCEPTION_SERVICE_DURATION,
             ),
         ]
@@ -618,7 +619,7 @@ class WarehouseSimulation:
     def _dock_approach_load(self) -> dict[str, int]:
         load = {dock["id"]: 0 for dock in self.warehouse["truckDocks"]}
         for task in self.tasks:
-            if task.status == "DONE":
+            if task.status not in ("ASSIGNED",):
                 continue
             relevant_cells = [cell for cell in (task.pickup_cell, task.deposit_cell) if cell]
             for cell in relevant_cells:
@@ -879,10 +880,11 @@ class WarehouseSimulation:
 
     def _seed_initial_state(self) -> None:
         for rack in self.primary_racks:
+            item_type = rack["itemType"] or self._weighted_random_item()
             for slot in rack["slots"][:INITIAL_STOCK_PER_RACK]:
-                package = self._new_package(rack["itemType"], "SLOT", slot["id"], inventory_state="stored")
+                package = self._new_package(item_type, "SLOT", slot["id"], inventory_state="stored")
                 slot["packageId"] = package.id
-                slot["itemType"] = rack["itemType"]
+                slot["itemType"] = item_type
             self._update_rack_stock_level(rack)
 
         for _ in range(INITIAL_INBOUND_QUEUE):
@@ -3129,29 +3131,38 @@ class WarehouseSimulation:
     def _dock_mode_snapshot(self) -> dict[str, str]:
         return {dock["id"]: self.dock_modes.get(dock["id"], "idle") for dock in self.warehouse["truckDocks"]}
 
+    def _docks_for_role(self, role: str) -> list[dict]:
+        return [d for d in self.warehouse["truckDocks"] if d.get("dockType", role) == role]
+
     def _refresh_dock_modes(self) -> None:
         docks = self.warehouse["truckDocks"]
         if not docks:
             return
 
-        capacity = max(1, len(docks[0]["serviceCells"]))
-        delivery_needed = min(len(docks), (len(self.inbound_queue) + capacity - 1) // capacity) if self.inbound_queue else 0
-        pickup_needed = min(len(docks), (len(self.shipping_ready_queue) + capacity - 1) // capacity) if self.shipping_ready_queue else 0
+        recv_docks = self._docks_for_role("receiving")
+        ship_docks = self._docks_for_role("shipping")
 
-        self._trim_dock_modes("delivery", delivery_needed)
-        self._trim_dock_modes("pickup", pickup_needed)
-        self._assign_idle_docks("delivery", delivery_needed)
-        self._assign_idle_docks("pickup", pickup_needed)
+        recv_capacity = max(1, len(recv_docks[0]["serviceCells"])) if recv_docks else 4
+        ship_capacity = max(1, len(ship_docks[0]["serviceCells"])) if ship_docks else 4
+        delivery_needed = min(len(recv_docks), (len(self.inbound_queue) + recv_capacity - 1) // recv_capacity) if self.inbound_queue else 0
+        pickup_needed = min(len(ship_docks), (len(self.shipping_ready_queue) + ship_capacity - 1) // ship_capacity) if self.shipping_ready_queue else 0
 
-    def _trim_dock_modes(self, mode: str, needed: int) -> None:
-        assigned = [dock for dock in self.warehouse["truckDocks"] if self.dock_modes.get(dock["id"]) == mode]
+        self._trim_dock_modes("delivery", delivery_needed, recv_docks)
+        self._trim_dock_modes("pickup", pickup_needed, ship_docks)
+        self._assign_idle_docks("delivery", delivery_needed, recv_docks)
+        self._assign_idle_docks("pickup", pickup_needed, ship_docks)
+
+    def _trim_dock_modes(self, mode: str, needed: int, pool: list[dict] | None = None) -> None:
+        candidates = pool if pool is not None else self.warehouse["truckDocks"]
+        assigned = [dock for dock in candidates if self.dock_modes.get(dock["id"]) == mode]
         while len(assigned) > needed:
             released = assigned.pop()
             self.dock_modes[released["id"]] = "idle"
 
-    def _assign_idle_docks(self, mode: str, needed: int) -> None:
-        assigned = [dock for dock in self.warehouse["truckDocks"] if self.dock_modes.get(dock["id"]) == mode]
-        idle = [dock for dock in self.warehouse["truckDocks"] if self.dock_modes.get(dock["id"], "idle") == "idle"]
+    def _assign_idle_docks(self, mode: str, needed: int, pool: list[dict] | None = None) -> None:
+        candidates = pool if pool is not None else self.warehouse["truckDocks"]
+        assigned = [dock for dock in candidates if self.dock_modes.get(dock["id"]) == mode]
+        idle = [dock for dock in candidates if self.dock_modes.get(dock["id"], "idle") == "idle"]
         while len(assigned) < needed and idle:
             dock = idle.pop(0)
             self.dock_modes[dock["id"]] = mode

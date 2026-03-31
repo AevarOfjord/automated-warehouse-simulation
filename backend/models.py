@@ -105,6 +105,57 @@ class TrafficSummaryModel(BaseModel):
     congestionHotspots: list[HeatmapCellModel] = Field(default_factory=list)
 
 
+class ConveyorLaneModel(BaseModel):
+    row: int
+    colStart: int
+    colEnd: int
+    direction: Literal["east", "west"]
+
+
+class TransferLanePairModel(BaseModel):
+    id: str
+    label: str
+    lanes: list[ConveyorLaneModel] = Field(default_factory=list)
+
+
+class ConveyorModel(BaseModel):
+    id: str
+    label: str
+    type: str
+    cells: list[CellModel] = Field(default_factory=list)
+    direction: Optional[str] = None
+    scanGateCell: Optional[CellModel] = None
+    labelGateCell: Optional[CellModel] = None
+
+
+class BinModel(BaseModel):
+    id: str
+    label: str
+    cell: CellModel
+    capacity: int
+    conveyorFace: CellModel
+    pickupFace: CellModel
+
+
+class StationInterfaceModel(BaseModel):
+    id: str
+    label: str
+    humanSide: list[CellModel] = Field(default_factory=list)
+    robotSide: list[CellModel] = Field(default_factory=list)
+
+
+class ZoneRegionModel(BaseModel):
+    id: str
+    label: str
+    cells: list[CellModel] = Field(default_factory=list)
+
+
+class ExceptionAreaModel(BaseModel):
+    id: str
+    label: str
+    cells: list[CellModel] = Field(default_factory=list)
+
+
 class WarehouseModel(BaseModel):
     width: int
     height: int
@@ -112,6 +163,8 @@ class WarehouseModel(BaseModel):
     canvasWidth: int
     canvasHeight: int
     truckDocks: list[TruckDockModel]
+    receivingDocks: list[TruckDockModel] = Field(default_factory=list)
+    shippingDocks: list[TruckDockModel] = Field(default_factory=list)
     receivingStaging: StagingZoneModel
     chargingArea: SupportZoneModel
     maintenanceArea: SupportZoneModel
@@ -122,6 +175,13 @@ class WarehouseModel(BaseModel):
     workerPriorityCrossings: list[CellZoneModel] = Field(default_factory=list)
     slowZones: list[CellZoneModel] = Field(default_factory=list)
     sharedAreas: list[CellZoneModel] = Field(default_factory=list)
+    conveyors: list[ConveyorModel] = Field(default_factory=list)
+    bins: list[BinModel] = Field(default_factory=list)
+    transferLanes: list[TransferLanePairModel] = Field(default_factory=list)
+    humanZones: list[ZoneRegionModel] = Field(default_factory=list)
+    robotZones: list[ZoneRegionModel] = Field(default_factory=list)
+    stationInterfaces: list[StationInterfaceModel] = Field(default_factory=list)
+    exceptionArea: Optional[ExceptionAreaModel] = None
 
 
 class QueuePackageModel(BaseModel):

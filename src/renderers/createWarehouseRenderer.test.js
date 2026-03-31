@@ -52,48 +52,61 @@ function createCanvas() {
 function createDashboardState() {
   return {
     warehouse: {
-      width: 46,
-      height: 19,
+      width: 38,
+      height: 33,
       cellSize: 24,
-      canvasWidth: 1104,
-      canvasHeight: 456,
+      canvasWidth: 912,
+      canvasHeight: 792,
       truckDocks: [
         {
-          id: 'DOCK-1',
-          label: 'D1',
-          colStart: 5,
-          rowStart: 16,
+          id: 'RECV-1',
+          label: 'R1',
+          dockType: 'receiving',
+          colStart: 1,
+          rowStart: 30,
           width: 4,
           height: 3,
-          handoffCells: [{ col: 5, row: 15 }, { col: 6, row: 15 }, { col: 7, row: 15 }, { col: 8, row: 15 }],
-          serviceCells: [{ col: 5, row: 14 }, { col: 6, row: 14 }, { col: 7, row: 14 }, { col: 8, row: 14 }],
+          handoffCells: [{ col: 1, row: 29 }, { col: 2, row: 29 }, { col: 3, row: 29 }, { col: 4, row: 29 }],
+          serviceCells: [{ col: 1, row: 28 }, { col: 2, row: 28 }, { col: 3, row: 28 }, { col: 4, row: 28 }],
         },
       ],
+      receivingDocks: [],
+      shippingDocks: [],
       receivingStaging: {
         label: 'Receiving staging',
-        cells: [{ col: 5, row: 13 }, { col: 6, row: 13 }, { col: 7, row: 13 }, { col: 8, row: 13 }],
-        serviceCells: [{ col: 5, row: 12 }, { col: 6, row: 12 }, { col: 7, row: 12 }, { col: 8, row: 12 }],
+        cells: [{ col: 1, row: 27 }],
+        serviceCells: [{ col: 1, row: 26 }],
       },
       chargingArea: {
         label: 'Charging',
-        cells: [{ col: 45, row: 4 }, { col: 45, row: 5 }, { col: 45, row: 6 }, { col: 45, row: 7 }],
-        serviceCells: [{ col: 45, row: 4 }, { col: 45, row: 5 }],
-        queueCells: [{ col: 45, row: 6 }, { col: 45, row: 7 }],
+        cells: [{ col: 13, row: 32 }, { col: 14, row: 32 }],
+        serviceCells: [{ col: 13, row: 32 }],
+        queueCells: [{ col: 13, row: 31 }],
       },
       maintenanceArea: {
         label: 'Maintenance',
-        cells: [{ col: 0, row: 7 }, { col: 0, row: 8 }, { col: 0, row: 9 }, { col: 0, row: 10 }, { col: 0, row: 11 }],
-        serviceCells: [{ col: 0, row: 7 }, { col: 0, row: 8 }, { col: 0, row: 9 }],
-        queueCells: [{ col: 0, row: 10 }, { col: 0, row: 11 }],
+        cells: [{ col: 23, row: 32 }, { col: 24, row: 32 }],
+        serviceCells: [{ col: 23, row: 32 }],
+        queueCells: [{ col: 23, row: 31 }],
       },
-      oneWayAisles: [{ row: 5, colStart: 4, colEnd: 41, direction: 'east' }],
-      chokePoints: [{ col: 18, row: 5 }],
-      workerPriorityCrossings: [{ id: 'CROSS-1', label: 'West crossing', cells: [{ col: 10, row: 11 }], bufferCells: [{ col: 9, row: 11 }] }],
-      slowZones: [{ id: 'ZONE-STATION', label: 'Station apron', cells: [{ col: 5, row: 12 }] }],
-      sharedAreas: [{ id: 'AREA-STATIONS', label: 'Worker handoff corridor', cells: [{ col: 5, row: 12 }] }],
-      parkingSpots: [{ col: 1, row: 0 }, { col: 44, row: 14 }],
+      oneWayAisles: [{ row: 6, colStart: 3, colEnd: 20, direction: 'west' }],
+      chokePoints: [{ col: 3, row: 6 }],
+      workerPriorityCrossings: [{ id: 'CROSS-RECV', label: 'Receiving crossing', cells: [{ col: 1, row: 26 }], bufferCells: [{ col: 1, row: 25 }] }],
+      slowZones: [{ id: 'ZONE-PACK', label: 'Pack area', cells: [{ col: 33, row: 18 }] }],
+      sharedAreas: [{ id: 'AREA-RECV-INTERFACE', label: 'Receiving interface', cells: [{ col: 1, row: 26 }] }],
+      parkingSpots: [{ col: 13, row: 32 }, { col: 14, row: 32 }],
+      conveyors: [
+        { id: 'CONV-INBOUND', label: 'Inbound Conveyor', type: 'straight', cells: [{ col: 10, row: 23 }], direction: 'north', scanGateCell: { col: 10, row: 25 } },
+        { id: 'CONV-LOOP', label: 'Loop Conveyor', type: 'loop', cells: [{ col: 2, row: 22 }] },
+      ],
+      bins: [{ id: 'BIN-1', label: 'Bin 1', cell: { col: 3, row: 21 }, capacity: 5, conveyorFace: { col: 3, row: 22 }, pickupFace: { col: 3, row: 20 } }],
+      transferLanes: [{ id: 'LANE-PAIR-1', label: 'Transfer Lane Pair 1', lanes: [{ row: 6, colStart: 3, colEnd: 20, direction: 'west' }] }],
+      humanZones: [{ id: 'HUMAN-RECV', label: 'Receiving dock zone', cells: [{ col: 1, row: 27 }] }],
+      robotZones: [{ id: 'ROBOT-RACK', label: 'Rack field', cells: [{ col: 4, row: 1 }] }],
+      stationInterfaces: [{ id: 'IF-RECV-CONV', label: 'Receiving → Conveyor', humanSide: [{ col: 2, row: 27 }], robotSide: [{ col: 2, row: 26 }] }],
+      exceptionArea: { id: 'EXCEPTION', label: 'Exception area', cells: [{ col: 34, row: 26 }] },
     },
-    dockModes: { 'DOCK-1': 'idle' },
+    dockModes: { 'RECV-1': 'idle' },
     primaryRacks: [],
     bufferRacks: [],
     stagedInbound: [],
@@ -151,17 +164,17 @@ function withGlobals(overrides, callback) {
 test('interpolateRobots blends robot positions between snapshots', () => {
   const previousSnapshot = {
     snapshotId: 1,
-    dockModes: { 'DOCK-1': 'delivery' },
+    dockModes: { 'RECV-1': 'delivery' },
     robots: [createRobot(0, 12, 12)],
     workers: [],
     safetySummary: { activeCrossingId: null, activeCrossingLabel: '', slowZoneLoad: 0, sharedAreaBlocks: 0, workerPriorityStops: 0 },
   };
   const currentSnapshot = {
     snapshotId: 2,
-    dockModes: { 'DOCK-1': 'pickup' },
+    dockModes: { 'RECV-1': 'delivery' },
     robots: [createRobot(0, 36, 24)],
     workers: [],
-    safetySummary: { activeCrossingId: 'CROSS-1', activeCrossingLabel: 'West crossing', slowZoneLoad: 1, sharedAreaBlocks: 0, workerPriorityStops: 1 },
+    safetySummary: { activeCrossingId: 'CROSS-RECV', activeCrossingLabel: 'Receiving crossing', slowZoneLoad: 1, sharedAreaBlocks: 0, workerPriorityStops: 1 },
   };
 
   assert.deepEqual(interpolateRobots(previousSnapshot, currentSnapshot, 0.5)[0].pixelPos, {
@@ -174,7 +187,7 @@ test('selectInterpolatedRenderState uses snapshot timing for interpolation', () 
   const renderState = selectInterpolatedRenderState(
     {
       previousSnapshot: { snapshotId: 1, robots: [createRobot(0, 12, 12)], currentTick: 5, simulationSeconds: 0.5, inboundQueue: [], stagedInbound: [], outboundQueue: [] },
-      currentSnapshot: { snapshotId: 2, dockModes: { 'DOCK-1': 'delivery' }, robots: [createRobot(0, 36, 12)], workers: [], safetySummary: { activeCrossingId: null, activeCrossingLabel: '', slowZoneLoad: 0, sharedAreaBlocks: 0, workerPriorityStops: 0 }, currentTick: 10, simulationSeconds: 1.0, inboundQueue: [], stagedInbound: [], outboundQueue: [] },
+      currentSnapshot: { snapshotId: 2, dockModes: { 'RECV-1': 'delivery' }, robots: [createRobot(0, 36, 12)], workers: [], safetySummary: { activeCrossingId: null, activeCrossingLabel: '', slowZoneLoad: 0, sharedAreaBlocks: 0, workerPriorityStops: 0 }, currentTick: 10, simulationSeconds: 1.0, inboundQueue: [], stagedInbound: [], outboundQueue: [] },
       previousReceivedAtMs: 100,
       currentReceivedAtMs: 200,
     },
@@ -183,7 +196,7 @@ test('selectInterpolatedRenderState uses snapshot timing for interpolation', () 
   );
 
   assert.equal(renderState.currentTick, 10);
-  assert.equal(renderState.dockModes['DOCK-1'], 'delivery');
+  assert.equal(renderState.dockModes['RECV-1'], 'delivery');
   assert.deepEqual(renderState.robots[0].pixelPos, { x: 24, y: 12 });
 });
 
@@ -215,8 +228,8 @@ test('renderer seam and factory api expose draw stats', () => {
       backgroundCanvas,
       foregroundCanvas,
       frameState: {
-        previousSnapshot: { snapshotId: 1, dockModes: { 'DOCK-1': 'idle' }, robots: [createRobot(0, 12, 12)], currentTick: 5, simulationSeconds: 0.5, inboundQueue: [], stagedInbound: [], outboundQueue: [] },
-        currentSnapshot: { snapshotId: 2, dockModes: { 'DOCK-1': 'delivery' }, robots: [createRobot(0, 36, 12)], workers: [], safetySummary: { activeCrossingId: null, activeCrossingLabel: '', slowZoneLoad: 0, sharedAreaBlocks: 0, workerPriorityStops: 0 }, currentTick: 10, simulationSeconds: 1.0, inboundQueue: [], stagedInbound: [], outboundQueue: [] },
+        previousSnapshot: { snapshotId: 1, dockModes: { 'RECV-1': 'idle' }, robots: [createRobot(0, 12, 12)], currentTick: 5, simulationSeconds: 0.5, inboundQueue: [], stagedInbound: [], outboundQueue: [] },
+        currentSnapshot: { snapshotId: 2, dockModes: { 'RECV-1': 'delivery' }, robots: [createRobot(0, 36, 12)], workers: [], safetySummary: { activeCrossingId: null, activeCrossingLabel: '', slowZoneLoad: 0, sharedAreaBlocks: 0, workerPriorityStops: 0 }, currentTick: 10, simulationSeconds: 1.0, inboundQueue: [], stagedInbound: [], outboundQueue: [] },
         previousReceivedAtMs: 100,
         currentReceivedAtMs: 200,
       },
@@ -241,8 +254,8 @@ test('renderer seam and factory api expose draw stats', () => {
   const store = {
     getFrame() {
       return {
-        previousSnapshot: { snapshotId: 1, dockModes: { 'DOCK-1': 'idle' }, robots: [createRobot(0, 12, 12)], currentTick: 5, simulationSeconds: 0.5, inboundQueue: [], stagedInbound: [], outboundQueue: [] },
-        currentSnapshot: { snapshotId: 2, dockModes: { 'DOCK-1': 'delivery' }, robots: [createRobot(0, 36, 12)], workers: [], safetySummary: { activeCrossingId: null, activeCrossingLabel: '', slowZoneLoad: 0, sharedAreaBlocks: 0, workerPriorityStops: 0 }, currentTick: 10, simulationSeconds: 1.0, inboundQueue: [], stagedInbound: [], outboundQueue: [] },
+        previousSnapshot: { snapshotId: 1, dockModes: { 'RECV-1': 'idle' }, robots: [createRobot(0, 12, 12)], currentTick: 5, simulationSeconds: 0.5, inboundQueue: [], stagedInbound: [], outboundQueue: [] },
+        currentSnapshot: { snapshotId: 2, dockModes: { 'RECV-1': 'delivery' }, robots: [createRobot(0, 36, 12)], workers: [], safetySummary: { activeCrossingId: null, activeCrossingLabel: '', slowZoneLoad: 0, sharedAreaBlocks: 0, workerPriorityStops: 0 }, currentTick: 10, simulationSeconds: 1.0, inboundQueue: [], stagedInbound: [], outboundQueue: [] },
         previousReceivedAtMs: 100,
         currentReceivedAtMs: 200,
         lastAppliedSnapshotId: 2,
