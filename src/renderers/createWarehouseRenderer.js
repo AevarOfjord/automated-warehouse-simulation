@@ -3,11 +3,7 @@ import { COLORS, ITEM_COLORS, darken, withAlpha } from '../utils/colors.js';
 
 const FRAME_BUDGET_MS = 1000 / 60;
 const LOCATION_CLASS_COLORS = {
-  fast_pick: '#D8A32C',
   reserve: '#7A7A73',
-  overflow: '#5F5E5A',
-  quarantine: '#A44E2F',
-  exception_inventory: '#7E3F74',
 };
 
 function drawGrid(ctx) {
@@ -42,17 +38,148 @@ function drawGrid(ctx) {
 
 function drawAisleBands(ctx) {
   ctx.save();
-  ctx.fillStyle = withAlpha('#ffffff', 0.34);
-  for (const row of [5, 6, 12]) {
-    ctx.fillRect(0, row * GRID.CELL_SIZE, GRID.CANVAS_WIDTH, GRID.CELL_SIZE);
+  ctx.fillStyle = withAlpha(COLORS.transferLane, 0.10);
+  for (const row of [6, 7, 13, 14]) {
+    ctx.fillRect(3 * GRID.CELL_SIZE, row * GRID.CELL_SIZE, 18 * GRID.CELL_SIZE, GRID.CELL_SIZE);
   }
-  ctx.fillStyle = withAlpha(COLORS.truckLaneDelivery, 0.08);
-  ctx.fillRect(0, 14 * GRID.CELL_SIZE, GRID.CANVAS_WIDTH, GRID.CELL_SIZE);
-  ctx.fillStyle = withAlpha(COLORS.truckDock, 0.08);
-  ctx.fillRect(0, 15 * GRID.CELL_SIZE, GRID.CANVAS_WIDTH, GRID.CELL_SIZE);
-  ctx.fillStyle = withAlpha('#0c447c', 0.06);
-  ctx.fillRect(44 * GRID.CELL_SIZE, 4 * GRID.CELL_SIZE, 2 * GRID.CELL_SIZE, 10 * GRID.CELL_SIZE);
-  ctx.fillRect(0, 7 * GRID.CELL_SIZE, 2 * GRID.CELL_SIZE, 5 * GRID.CELL_SIZE);
+  ctx.restore();
+}
+
+function drawConveyors(ctx, conveyors = []) {
+  ctx.save();
+  for (const conveyor of conveyors) {
+    const color = conveyor.type === 'loop' ? COLORS.loopConveyor : COLORS.conveyor;
+    for (const cell of conveyor.cells ?? []) {
+      ctx.fillStyle = withAlpha(color, 0.22);
+      ctx.fillRect(cell.col * GRID.CELL_SIZE, cell.row * GRID.CELL_SIZE, GRID.CELL_SIZE, GRID.CELL_SIZE);
+      ctx.strokeStyle = withAlpha(color, 0.45);
+      ctx.lineWidth = 1;
+      ctx.strokeRect(cell.col * GRID.CELL_SIZE + 1, cell.row * GRID.CELL_SIZE + 1, GRID.CELL_SIZE - 2, GRID.CELL_SIZE - 2);
+    }
+    if (conveyor.scanGateCell) {
+      const sc = conveyor.scanGateCell;
+      ctx.strokeStyle = withAlpha(COLORS.inbound, 0.7);
+      ctx.lineWidth = 2;
+      ctx.strokeRect(sc.col * GRID.CELL_SIZE + 2, sc.row * GRID.CELL_SIZE + 2, GRID.CELL_SIZE - 4, GRID.CELL_SIZE - 4);
+    }
+
+    const labelCell = conveyor.cells?.[0];
+    if (labelCell) {
+      ctx.fillStyle = withAlpha(COLORS.textPrimary, 0.65);
+      ctx.font = '700 9px "Avenir Next", "Trebuchet MS", sans-serif';
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'top';
+      ctx.fillText(conveyor.label, labelCell.col * GRID.CELL_SIZE + 3, labelCell.row * GRID.CELL_SIZE + 3);
+    }
+  }
+  ctx.restore();
+}
+
+function drawBins(ctx, bins = []) {
+  ctx.save();
+  for (const bin of bins) {
+    const cell = bin.cell;
+    ctx.fillStyle = withAlpha(COLORS.bin, 0.28);
+    ctx.fillRect(cell.col * GRID.CELL_SIZE, cell.row * GRID.CELL_SIZE, GRID.CELL_SIZE, GRID.CELL_SIZE);
+    ctx.strokeStyle = withAlpha(COLORS.bin, 0.6);
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(cell.col * GRID.CELL_SIZE + 1, cell.row * GRID.CELL_SIZE + 1, GRID.CELL_SIZE - 2, GRID.CELL_SIZE - 2);
+
+    ctx.fillStyle = withAlpha(COLORS.textPrimary, 0.55);
+    ctx.font = '600 8px "Avenir Next", "Trebuchet MS", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(bin.label.replace('Bin ', 'B'), cell.col * GRID.CELL_SIZE + GRID.CELL_SIZE / 2, cell.row * GRID.CELL_SIZE + GRID.CELL_SIZE / 2);
+  }
+  ctx.restore();
+}
+
+function drawTransferLanes(ctx, transferLanes = []) {
+  ctx.save();
+  for (const pair of transferLanes) {
+    for (const lane of pair.lanes ?? []) {
+      const y = (lane.row + 0.5) * GRID.CELL_SIZE;
+      ctx.strokeStyle = withAlpha(COLORS.transferLane, 0.35);
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.moveTo((lane.colStart + 0.5) * GRID.CELL_SIZE, y);
+      ctx.lineTo((lane.colEnd + 0.5) * GRID.CELL_SIZE, y);
+      ctx.stroke();
+
+      const arrowCol = lane.direction === 'east' ? lane.colEnd : lane.colStart;
+      const direction = lane.direction === 'east' ? 1 : -1;
+      const ax = (arrowCol + 0.5) * GRID.CELL_SIZE;
+      ctx.beginPath();
+      ctx.moveTo(ax, y);
+      ctx.lineTo(ax - 6 * direction, y - 4);
+      ctx.lineTo(ax - 6 * direction, y + 4);
+      ctx.closePath();
+      ctx.fillStyle = withAlpha(COLORS.transferLane, 0.45);
+      ctx.fill();
+    }
+  }
+  ctx.restore();
+}
+
+function drawZoneOverlays(ctx, humanZones = [], robotZones = []) {
+  ctx.save();
+  for (const zone of humanZones) {
+    for (const cell of zone.cells ?? []) {
+      ctx.fillStyle = withAlpha(COLORS.humanZone, 0.10);
+      ctx.fillRect(cell.col * GRID.CELL_SIZE, cell.row * GRID.CELL_SIZE, GRID.CELL_SIZE, GRID.CELL_SIZE);
+    }
+  }
+  for (const zone of robotZones) {
+    for (const cell of zone.cells ?? []) {
+      ctx.fillStyle = withAlpha(COLORS.robotZone, 0.06);
+      ctx.fillRect(cell.col * GRID.CELL_SIZE, cell.row * GRID.CELL_SIZE, GRID.CELL_SIZE, GRID.CELL_SIZE);
+    }
+  }
+  ctx.restore();
+}
+
+function drawStationInterfaces(ctx, interfaces = []) {
+  ctx.save();
+  for (const iface of interfaces) {
+    for (const cell of [...(iface.humanSide ?? []), ...(iface.robotSide ?? [])]) {
+      ctx.strokeStyle = withAlpha(COLORS.stationInterface, 0.45);
+      ctx.lineWidth = 2;
+      ctx.setLineDash([4, 3]);
+      ctx.strokeRect(cell.col * GRID.CELL_SIZE + 2, cell.row * GRID.CELL_SIZE + 2, GRID.CELL_SIZE - 4, GRID.CELL_SIZE - 4);
+    }
+    const labelCell = iface.humanSide?.[0] ?? iface.robotSide?.[0];
+    if (labelCell) {
+      ctx.fillStyle = withAlpha(COLORS.textSecondary, 0.6);
+      ctx.font = '600 7px "Avenir Next", "Trebuchet MS", sans-serif';
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'bottom';
+      ctx.fillText(iface.label, labelCell.col * GRID.CELL_SIZE + 2, labelCell.row * GRID.CELL_SIZE - 1);
+    }
+  }
+  ctx.setLineDash([]);
+  ctx.restore();
+}
+
+function drawExceptionArea(ctx, area) {
+  if (!area) {
+    return;
+  }
+  ctx.save();
+  for (const cell of area.cells ?? []) {
+    ctx.fillStyle = withAlpha(COLORS.exceptionArea, 0.14);
+    ctx.fillRect(cell.col * GRID.CELL_SIZE, cell.row * GRID.CELL_SIZE, GRID.CELL_SIZE, GRID.CELL_SIZE);
+    ctx.strokeStyle = withAlpha(COLORS.exceptionArea, 0.35);
+    ctx.lineWidth = 1;
+    ctx.strokeRect(cell.col * GRID.CELL_SIZE + 1, cell.row * GRID.CELL_SIZE + 1, GRID.CELL_SIZE - 2, GRID.CELL_SIZE - 2);
+  }
+  const labelCell = area.cells?.[0];
+  if (labelCell) {
+    ctx.fillStyle = withAlpha(COLORS.textPrimary, 0.65);
+    ctx.font = '700 9px "Avenir Next", "Trebuchet MS", sans-serif';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'top';
+    ctx.fillText(area.label, labelCell.col * GRID.CELL_SIZE + 3, labelCell.row * GRID.CELL_SIZE + 3);
+  }
   ctx.restore();
 }
 
@@ -491,8 +618,12 @@ export function drawStaticScene(ctx, state) {
   ctx.clearRect(0, 0, width, height);
   ctx.fillStyle = COLORS.floor;
   ctx.fillRect(0, 0, width, height);
+  drawZoneOverlays(ctx, state.warehouse.humanZones ?? [], state.warehouse.robotZones ?? []);
   drawAisleBands(ctx);
   drawGrid(ctx);
+  drawConveyors(ctx, state.warehouse.conveyors);
+  drawBins(ctx, state.warehouse.bins);
+  drawTransferLanes(ctx, state.warehouse.transferLanes);
   drawReceivingStaging(ctx, state.warehouse.receivingStaging);
   drawSupportZone(ctx, state.warehouse.chargingArea, COLORS.inbound, COLORS.inbound);
   drawSupportZone(ctx, state.warehouse.maintenanceArea, COLORS.outbound, COLORS.outbound);
@@ -500,6 +631,8 @@ export function drawStaticScene(ctx, state) {
   const dockModes = state.dockModes ?? {};
   state.warehouse.truckDocks.forEach((dock) => drawTruckDock(ctx, dock, dockModes[dock.id] ?? 'idle'));
   drawParkingSpots(ctx, state.warehouse.parkingSpots);
+  drawStationInterfaces(ctx, state.warehouse.stationInterfaces);
+  drawExceptionArea(ctx, state.warehouse.exceptionArea);
   [...state.primaryRacks, ...state.bufferRacks].forEach((rack) => drawRack(ctx, rack));
 }
 

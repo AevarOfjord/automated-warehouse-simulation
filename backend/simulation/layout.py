@@ -2,182 +2,367 @@ from __future__ import annotations
 
 from copy import deepcopy
 
-GRID_WIDTH = 46
-GRID_HEIGHT = 19
+GRID_WIDTH = 38
+GRID_HEIGHT = 33
 CELL_SIZE = 24
 CANVAS_WIDTH = GRID_WIDTH * CELL_SIZE
 CANVAS_HEIGHT = GRID_HEIGHT * CELL_SIZE
 
-PRIMARY_LAYOUT = [
-    ("A1", "A-1", "A", 4, 0, 1, "reserve"),
-    ("B1", "B-1", "B", 8, 0, 2, "reserve"),
-    ("C1", "C-1", "C", 12, 0, 3, "reserve"),
-    ("D1", "D-1", "D", 16, 0, 4, "reserve"),
-    ("E1", "E-1", "E", 20, 0, 5, "reserve"),
-    ("F1", "F-1", "F", 24, 0, 6, "reserve"),
-    ("G1", "G-1", "G", 28, 0, 7, "reserve"),
-    ("H1", "H-1", "H", 32, 0, 8, "reserve"),
-    ("A2", "A-2", "I", 4, 7, 9, "fast_pick"),
-    ("B2", "B-2", "J", 8, 7, 10, "fast_pick"),
-    ("C2", "C-2", "A", 12, 7, 11, "fast_pick"),
-    ("D2", "D-2", "B", 16, 7, 12, "fast_pick"),
-    ("E2", "E-2", "D", 20, 7, 13, "fast_pick"),
-    ("F2", "F-2", "E", 24, 7, 14, "fast_pick"),
-    ("G2", "G-2", "F", 28, 7, 15, "fast_pick"),
-    ("H2", "H-2", "G", 32, 7, 16, "fast_pick"),
+# ---------------------------------------------------------------------------
+# Rack field: 18 racks total — 3 levels x 6 racks per level.
+# Each rack is 1 column wide and 5 rows tall.
+# Two empty columns separate neighbouring racks within a level.
+# ---------------------------------------------------------------------------
+
+RACK_COLS = [4, 7, 10, 13, 16, 19]
+
+LEVEL_1_ROW_START = 1
+LEVEL_2_ROW_START = 8
+LEVEL_3_ROW_START = 15
+
+_LEVEL_ROW_STARTS = [LEVEL_1_ROW_START, LEVEL_2_ROW_START, LEVEL_3_ROW_START]
+
+PRIMARY_LAYOUT: list[tuple[str, str, str, int, int, int, str]] = []
+_rack_index = 0
+for _level_num, _row_start in enumerate(_LEVEL_ROW_STARTS, 1):
+    for _rack_num, _col in enumerate(RACK_COLS, 1):
+        _rack_index += 1
+        PRIMARY_LAYOUT.append(
+            (f"L{_level_num}R{_rack_num}", f"L{_level_num}-R{_rack_num}", "", _col, _row_start, _rack_index, "reserve")
+        )
+
+BUFFER_LAYOUT: list[tuple[str, str, int, int, str]] = []
+
+# ---------------------------------------------------------------------------
+# Transfer-lane pairs — two 2-row directional separators between rack levels.
+# Row pattern: first row moves west, second moves east.
+# ---------------------------------------------------------------------------
+
+TRANSFER_LANES = [
+    {
+        "id": "LANE-PAIR-1",
+        "label": "Transfer Lane Pair 1",
+        "lanes": [
+            {"row": 6, "colStart": 3, "colEnd": 20, "direction": "west"},
+            {"row": 7, "colStart": 3, "colEnd": 20, "direction": "east"},
+        ],
+    },
+    {
+        "id": "LANE-PAIR-2",
+        "label": "Transfer Lane Pair 2",
+        "lanes": [
+            {"row": 13, "colStart": 3, "colEnd": 20, "direction": "west"},
+            {"row": 14, "colStart": 3, "colEnd": 20, "direction": "east"},
+        ],
+    },
 ]
 
-BUFFER_LAYOUT = [
-    ("BUF1", "BUF-1", 36, 0, "overflow"),
-    ("BUF2", "BUF-2", 40, 0, "quarantine"),
-    ("BUF3", "BUF-3", 36, 7, "overflow"),
-    ("BUF4", "BUF-4", 40, 7, "exception_inventory"),
+# ---------------------------------------------------------------------------
+# Conveyors
+# ---------------------------------------------------------------------------
+
+STRAIGHT_INBOUND_CONVEYOR = {
+    "id": "CONV-INBOUND",
+    "label": "Inbound Conveyor",
+    "type": "straight",
+    "cells": [{"col": 10, "row": r} for r in range(23, 27)],
+    "direction": "north",
+    "scanGateCell": {"col": 10, "row": 25},
+    "labelGateCell": {"col": 10, "row": 26},
+}
+
+LOOP_CONVEYOR = {
+    "id": "CONV-LOOP",
+    "label": "Loop Conveyor",
+    "type": "loop",
+    "cells": (
+        [{"col": c, "row": 22} for c in range(2, 19)]
+        + [{"col": c, "row": 23} for c in range(18, 1, -1)]
+    ),
+}
+
+# ---------------------------------------------------------------------------
+# 15 generic bins attached along the top inner side of the loop.
+# Bins sit at row 21 (between rack corridor and loop track).
+# Conveyor face = row 22 (top track); robot pickup face = row 20 (corridor).
+# ---------------------------------------------------------------------------
+
+BINS = [
+    {
+        "id": f"BIN-{i + 1}",
+        "label": f"Bin {i + 1}",
+        "cell": {"col": 3 + i, "row": 21},
+        "capacity": 5,
+        "conveyorFace": {"col": 3 + i, "row": 22},
+        "pickupFace": {"col": 3 + i, "row": 20},
+    }
+    for i in range(15)
 ]
 
+# ---------------------------------------------------------------------------
+# Docks — 2 receiving (left) + 2 shipping (right), all at the bottom edge.
+# ---------------------------------------------------------------------------
 
-def _truck_dock_template(index: int, col_start: int) -> dict:
+
+def _dock_template(dock_id: str, label: str, dock_type: str, col_start: int) -> dict:
     return {
-        "id": f"DOCK-{index}",
-        "label": f"D{index}",
+        "id": dock_id,
+        "label": label,
+        "dockType": dock_type,
         "colStart": col_start,
-        "rowStart": 16,
+        "rowStart": 30,
         "width": 4,
         "height": 3,
-        "handoffCells": [{"col": col_start + offset, "row": 15} for offset in range(4)],
-        "serviceCells": [{"col": col_start + offset, "row": 14} for offset in range(4)],
+        "handoffCells": [{"col": col_start + offset, "row": 29} for offset in range(4)],
+        "serviceCells": [{"col": col_start + offset, "row": 28} for offset in range(4)],
     }
 
 
-TRUCK_DOCKS = [
-    _truck_dock_template(1, 5),
-    _truck_dock_template(2, 13),
-    _truck_dock_template(3, 21),
-    _truck_dock_template(4, 29),
-    _truck_dock_template(5, 37),
+RECEIVING_DOCKS = [
+    _dock_template("RECV-1", "R1", "receiving", 1),
+    _dock_template("RECV-2", "R2", "receiving", 6),
 ]
 
-PARKING_SPOTS = (
-    [{"col": 1, "row": row} for row in range(0, 5)]
-    + [{"col": 44, "row": row} for row in range(1, 6)]
-)
+SHIPPING_DOCKS = [
+    _dock_template("SHIP-1", "S1", "shipping", 26),
+    _dock_template("SHIP-2", "S2", "shipping", 31),
+]
 
-RECEIVING_STAGING = {
-    "label": "Receiving staging",
-    "cells": [{"col": dock["colStart"] + offset, "row": 13} for dock in TRUCK_DOCKS for offset in range(4)],
-    "serviceCells": [{"col": dock["colStart"] + offset, "row": 12} for dock in TRUCK_DOCKS for offset in range(4)],
-}
+TRUCK_DOCKS = RECEIVING_DOCKS + SHIPPING_DOCKS
+
+# ---------------------------------------------------------------------------
+# Charging / home row — 8 spots between receiving and shipping docks.
+# ---------------------------------------------------------------------------
 
 CHARGING_AREA = {
     "label": "Charging",
-    "cells": [{"col": 45, "row": row} for row in range(4, 14)],
-    "serviceCells": [{"col": 45, "row": row} for row in range(4, 9)],
-    "queueCells": [{"col": 45, "row": row} for row in range(9, 14)],
+    "cells": [{"col": c, "row": r} for r in (31, 32) for c in range(13, 21)],
+    "serviceCells": [{"col": c, "row": 32} for c in range(13, 21)],
+    "queueCells": [{"col": c, "row": 31} for c in range(13, 21)],
 }
+
+# ---------------------------------------------------------------------------
+# Maintenance — 2 spots to the right of the charging row, 2-column gap.
+# ---------------------------------------------------------------------------
 
 MAINTENANCE_AREA = {
     "label": "Maintenance",
-    "cells": [{"col": 0, "row": row} for row in range(7, 12)],
-    "serviceCells": [{"col": 0, "row": row} for row in range(7, 10)],
-    "queueCells": [{"col": 0, "row": row} for row in range(10, 12)],
+    "cells": [{"col": c, "row": r} for r in (31, 32) for c in range(23, 25)],
+    "serviceCells": [{"col": c, "row": 32} for c in range(23, 25)],
+    "queueCells": [{"col": c, "row": 31} for c in range(23, 25)],
 }
 
+# ---------------------------------------------------------------------------
+# Parking / robot home spots — aligned with charging service cells.
+# ---------------------------------------------------------------------------
+
+PARKING_SPOTS = [{"col": c, "row": 32} for c in range(13, 21)]
+
+# ---------------------------------------------------------------------------
+# Receiving staging — above the receiving docks, below the inbound conveyor.
+# ---------------------------------------------------------------------------
+
+RECEIVING_STAGING = {
+    "label": "Receiving staging",
+    "cells": [{"col": c, "row": 27} for c in range(1, 10)],
+    "serviceCells": [{"col": c, "row": 26} for c in range(1, 10)],
+}
+
+# ---------------------------------------------------------------------------
+# One-way aisles (transfer lanes are the only one-way corridors).
+# ---------------------------------------------------------------------------
+
 ONE_WAY_AISLES = [
-    {"row": 5, "colStart": 4, "colEnd": 41, "direction": "east"},
-    {"row": 6, "colStart": 4, "colEnd": 41, "direction": "west"},
+    {"row": 6, "colStart": 3, "colEnd": 20, "direction": "west"},
+    {"row": 7, "colStart": 3, "colEnd": 20, "direction": "east"},
+    {"row": 13, "colStart": 3, "colEnd": 20, "direction": "west"},
+    {"row": 14, "colStart": 3, "colEnd": 20, "direction": "east"},
 ]
 
+# ---------------------------------------------------------------------------
+# Choke points — transfer-lane entry/exit edges.
+# ---------------------------------------------------------------------------
+
 CHOKE_POINTS = [
-    {"col": 18, "row": 5},
-    {"col": 18, "row": 6},
-    {"col": 26, "row": 5},
-    {"col": 26, "row": 6},
-    {"col": 34, "row": 5},
-    {"col": 34, "row": 6},
+    {"col": 3, "row": 6},
+    {"col": 3, "row": 7},
+    {"col": 20, "row": 6},
+    {"col": 20, "row": 7},
+    {"col": 3, "row": 13},
+    {"col": 3, "row": 14},
+    {"col": 20, "row": 13},
+    {"col": 20, "row": 14},
 ]
+
+# ---------------------------------------------------------------------------
+# Worker-priority crossings — human/robot interface boundaries.
+# ---------------------------------------------------------------------------
 
 WORKER_PRIORITY_CROSSINGS = [
     {
-        "id": "CROSS-1",
-        "label": "West crossing",
-        "cells": [{"col": 10, "row": row} for row in range(11, 15)],
-        "bufferCells": [{"col": col, "row": row} for row in range(11, 15) for col in (9, 11)],
+        "id": "CROSS-RECV",
+        "label": "Receiving crossing",
+        "cells": [{"col": c, "row": 26} for c in range(1, 10)],
+        "bufferCells": (
+            [{"col": c, "row": 25} for c in range(1, 10)]
+            + [{"col": c, "row": 27} for c in range(1, 10)]
+        ),
     },
     {
-        "id": "CROSS-2",
-        "label": "Central-west crossing",
-        "cells": [{"col": 18, "row": row} for row in range(11, 15)],
-        "bufferCells": [{"col": col, "row": row} for row in range(11, 15) for col in (17, 19)],
-    },
-    {
-        "id": "CROSS-3",
-        "label": "Central-east crossing",
-        "cells": [{"col": 26, "row": row} for row in range(11, 15)],
-        "bufferCells": [{"col": col, "row": row} for row in range(11, 15) for col in (25, 27)],
-    },
-    {
-        "id": "CROSS-4",
-        "label": "East crossing",
-        "cells": [{"col": 34, "row": row} for row in range(11, 15)],
-        "bufferCells": [{"col": col, "row": row} for row in range(11, 15) for col in (33, 35)],
+        "id": "CROSS-SHIP",
+        "label": "Shipping crossing",
+        "cells": [{"col": c, "row": 26} for c in range(26, 35)],
+        "bufferCells": (
+            [{"col": c, "row": 25} for c in range(26, 35)]
+            + [{"col": c, "row": 27} for c in range(26, 35)]
+        ),
     },
 ]
 
+# ---------------------------------------------------------------------------
+# Slow zones / shared areas
+# ---------------------------------------------------------------------------
+
 SLOW_ZONES = [
     {
-        "id": "ZONE-STATION",
-        "label": "Station apron",
-        "cells": [{"col": col, "row": row} for row in range(11, 15) for col in range(4, 41)],
+        "id": "ZONE-PACK",
+        "label": "Pack area",
+        "cells": [{"col": c, "row": r} for r in range(18, 22) for c in range(33, 37)],
     },
 ]
 
 SHARED_AREAS = [
     {
-        "id": "AREA-STATIONS",
-        "label": "Worker handoff corridor",
-        "cells": [{"col": col, "row": row} for row in range(11, 15) for col in range(4, 41)],
+        "id": "AREA-RECV-INTERFACE",
+        "label": "Receiving interface",
+        "cells": [{"col": c, "row": 26} for c in range(1, 10)],
+    },
+    {
+        "id": "AREA-SHIP-INTERFACE",
+        "label": "Shipping interface",
+        "cells": [{"col": c, "row": 26} for c in range(26, 35)],
     },
 ]
 
+# ---------------------------------------------------------------------------
+# Stations — queue cells face the robot side; service cells face the worker.
+# ---------------------------------------------------------------------------
 
-# Station constants — each station occupies one dock block's column range.
-# Queue cells are at row 13 (staging row), service cells at row 12.
-# All five stations sit in the dock approach corridor. Moving them out of this
-# zone requires the grid expansion in A3 (46×19 is too tight: rows 7-11 are
-# occupied by the lower rack group, leaving only this corridor with contiguous space).
 RECEIVING_STATION = {
-    "queueCells": [{"col": col, "row": 13} for col in range(5, 9)],
-    "serviceCells": [{"col": col, "row": 12} for col in range(5, 9)],
+    "queueCells": [{"col": c, "row": 27} for c in range(2, 6)],
+    "serviceCells": [{"col": c, "row": 26} for c in range(2, 6)],
 }
+
 STOW_STATION = {
-    "queueCells": [{"col": col, "row": 13} for col in range(13, 17)],
-    "serviceCells": [{"col": col, "row": 12} for col in range(13, 17)],
+    "queueCells": [{"col": c, "row": 21} for c in range(22, 26)],
+    "serviceCells": [{"col": c, "row": 20} for c in range(22, 26)],
 }
+
 PICK_STATION = {
-    "queueCells": [{"col": col, "row": 13} for col in range(21, 25)],
-    "serviceCells": [{"col": col, "row": 12} for col in range(21, 25)],
+    "queueCells": [{"col": 34, "row": r} for r in range(14, 18)],
+    "serviceCells": [{"col": 35, "row": r} for r in range(14, 18)],
 }
+
 PACK_STATION = {
-    "queueCells": [{"col": col, "row": 13} for col in range(29, 33)],
-    "serviceCells": [{"col": col, "row": 12} for col in range(29, 33)],
+    "queueCells": [{"col": 34, "row": r} for r in range(18, 22)],
+    "serviceCells": [{"col": 35, "row": r} for r in range(18, 22)],
 }
+
 SHIPPING_STATION = {
-    "queueCells": [{"col": col, "row": 13} for col in range(37, 41)],
-    "serviceCells": [{"col": col, "row": 12} for col in range(37, 41)],
+    "queueCells": [{"col": 34, "row": r} for r in range(22, 26)],
+    "serviceCells": [{"col": 35, "row": r} for r in range(22, 26)],
+}
+
+EXCEPTION_STATION = {
+    "queueCells": [{"col": 34, "row": r} for r in range(26, 29)],
+    "serviceCells": [{"col": 35, "row": r} for r in range(26, 29)],
+}
+
+# ---------------------------------------------------------------------------
+# Zone ownership — explicit human-only and robot-owned zones.
+# ---------------------------------------------------------------------------
+
+HUMAN_ZONES = [
+    {
+        "id": "HUMAN-RECV",
+        "label": "Receiving dock zone",
+        "cells": [{"col": c, "row": r} for r in range(27, 33) for c in range(0, 11)],
+    },
+    {
+        "id": "HUMAN-PACK",
+        "label": "Pack zone",
+        "cells": [{"col": c, "row": r} for r in range(18, 22) for c in range(35, 37)],
+    },
+    {
+        "id": "HUMAN-SHIP",
+        "label": "Shipping dock zone",
+        "cells": [{"col": c, "row": r} for r in range(27, 33) for c in range(25, 36)],
+    },
+]
+
+ROBOT_ZONES = [
+    {
+        "id": "ROBOT-RACK",
+        "label": "Rack field",
+        "cells": [{"col": c, "row": r} for r in range(0, 20) for c in range(0, 22)],
+    },
+    {
+        "id": "ROBOT-LOOP",
+        "label": "Loop and bin area",
+        "cells": [{"col": c, "row": r} for r in range(20, 25) for c in range(1, 20)],
+    },
+    {
+        "id": "ROBOT-CORRIDOR",
+        "label": "Robot travel corridor",
+        "cells": [{"col": c, "row": r} for r in range(0, 27) for c in range(22, 34)],
+    },
+]
+
+# ---------------------------------------------------------------------------
+# Station interfaces — explicit boundary cells between human and robot zones.
+# ---------------------------------------------------------------------------
+
+STATION_INTERFACES = [
+    {
+        "id": "IF-RECV-CONV",
+        "label": "Receiving \u2192 Conveyor",
+        "humanSide": [{"col": c, "row": 27} for c in range(2, 6)],
+        "robotSide": [{"col": c, "row": 26} for c in range(2, 6)],
+    },
+    {
+        "id": "IF-PICK-DROP",
+        "label": "Pick drop-off",
+        "humanSide": [{"col": 35, "row": r} for r in range(14, 18)],
+        "robotSide": [{"col": 33, "row": r} for r in range(14, 18)],
+    },
+    {
+        "id": "IF-PACK-DROP",
+        "label": "Pack drop-off",
+        "humanSide": [{"col": 35, "row": r} for r in range(18, 22)],
+        "robotSide": [{"col": 33, "row": r} for r in range(18, 22)],
+    },
+    {
+        "id": "IF-SHIP-LOAD",
+        "label": "Ship \u2192 Dock",
+        "humanSide": [{"col": c, "row": 27} for c in range(26, 30)],
+        "robotSide": [{"col": c, "row": 26} for c in range(26, 30)],
+    },
+]
+
+# ---------------------------------------------------------------------------
+# Exception area — lower-right, near pack/ship band.
+# ---------------------------------------------------------------------------
+
+EXCEPTION_AREA = {
+    "id": "EXCEPTION",
+    "label": "Exception area",
+    "cells": [{"col": c, "row": r} for r in range(26, 29) for c in range(34, 37)],
 }
 
 
-def _flatten_dock_cells(key: str, slot_order: list[int]) -> list[dict]:
-    cells: list[dict] = []
-    for index in slot_order:
-        for dock in TRUCK_DOCKS:
-            cells.append(dict(dock[key][index]))
-    return cells
-
-
-DELIVERY_HANDOFF_CELLS = _flatten_dock_cells("handoffCells", [0, 1, 2, 3])
-PICKUP_HANDOFF_CELLS = _flatten_dock_cells("handoffCells", [3, 2, 1, 0])
-DELIVERY_SERVICE_CELLS = _flatten_dock_cells("serviceCells", [0, 1, 2, 3])
-PICKUP_SERVICE_CELLS = _flatten_dock_cells("serviceCells", [3, 2, 1, 0])
+# ---------------------------------------------------------------------------
+# Rack / slot builder helpers
+# ---------------------------------------------------------------------------
 
 
 def _slot_template(
@@ -201,7 +386,7 @@ def _slot_template(
         "reservedPackageId": "",
         "visualCell": {"col": col_start, "row": row},
         "cell": {"col": col_start, "row": row},
-        "accessCells": [{"col": col_start - 1, "row": row}, {"col": col_start + 2, "row": row}],
+        "accessCells": [{"col": col_start - 1, "row": row}, {"col": col_start + 1, "row": row}],
         "locationClass": location_class,
     }
 
@@ -228,7 +413,7 @@ def _rack_template(
         "index": popularity_rank,
         "colStart": col_start,
         "rowStart": row_start,
-        "colEnd": col_start + 1,
+        "colEnd": col_start,
         "rowEnd": row_start + 4,
         "distanceToTruckDock": 0,
         "isBuffer": is_buffer,
@@ -246,10 +431,7 @@ def build_primary_racks() -> list[dict]:
 
 
 def build_buffer_racks() -> list[dict]:
-    return [
-        _rack_template(rack_id, label, "", col, row, 0, location_class, is_buffer=True)
-        for rack_id, label, col, row, location_class in BUFFER_LAYOUT
-    ]
+    return []
 
 
 def build_warehouse() -> dict:
@@ -260,6 +442,8 @@ def build_warehouse() -> dict:
         "canvasWidth": CANVAS_WIDTH,
         "canvasHeight": CANVAS_HEIGHT,
         "truckDocks": deepcopy(TRUCK_DOCKS),
+        "receivingDocks": deepcopy(RECEIVING_DOCKS),
+        "shippingDocks": deepcopy(SHIPPING_DOCKS),
         "receivingStaging": deepcopy(RECEIVING_STAGING),
         "chargingArea": deepcopy(CHARGING_AREA),
         "maintenanceArea": deepcopy(MAINTENANCE_AREA),
@@ -267,22 +451,25 @@ def build_warehouse() -> dict:
         "chokePoints": deepcopy(CHOKE_POINTS),
         "parkingSpots": deepcopy(PARKING_SPOTS),
         "storageLocationClasses": [
-            {"id": "fast_pick", "label": "Fast pick"},
             {"id": "reserve", "label": "Reserve"},
-            {"id": "overflow", "label": "Overflow"},
-            {"id": "quarantine", "label": "Quarantine"},
-            {"id": "exception_inventory", "label": "Exception inventory"},
         ],
         "workerPriorityCrossings": deepcopy(WORKER_PRIORITY_CROSSINGS),
         "slowZones": deepcopy(SLOW_ZONES),
         "sharedAreas": deepcopy(SHARED_AREAS),
+        "conveyors": [deepcopy(STRAIGHT_INBOUND_CONVEYOR), deepcopy(LOOP_CONVEYOR)],
+        "bins": deepcopy(BINS),
+        "transferLanes": deepcopy(TRANSFER_LANES),
+        "humanZones": deepcopy(HUMAN_ZONES),
+        "robotZones": deepcopy(ROBOT_ZONES),
+        "stationInterfaces": deepcopy(STATION_INTERFACES),
+        "exceptionArea": deepcopy(EXCEPTION_AREA),
     }
 
 
 def build_navigability_grid() -> list[list[bool]]:
     grid = [[True for _ in range(GRID_WIDTH)] for _ in range(GRID_HEIGHT)]
 
-    for rack in [*build_primary_racks(), *build_buffer_racks()]:
+    for rack in build_primary_racks():
         for row in range(rack["rowStart"], rack["rowEnd"] + 1):
             for col in range(rack["colStart"], rack["colEnd"] + 1):
                 grid[row][col] = False
@@ -295,6 +482,16 @@ def build_navigability_grid() -> list[list[bool]]:
             grid[cell["row"]][cell["col"]] = False
 
     for cell in RECEIVING_STAGING["cells"]:
+        grid[cell["row"]][cell["col"]] = False
+
+    for bin_def in BINS:
+        cell = bin_def["cell"]
+        grid[cell["row"]][cell["col"]] = False
+
+    for cell in LOOP_CONVEYOR["cells"]:
+        grid[cell["row"]][cell["col"]] = False
+
+    for cell in STRAIGHT_INBOUND_CONVEYOR["cells"]:
         grid[cell["row"]][cell["col"]] = False
 
     return grid

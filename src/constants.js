@@ -1,16 +1,16 @@
 export const GRID = {
-  WIDTH: 46,
-  HEIGHT: 19,
+  WIDTH: 38,
+  HEIGHT: 33,
   CELL_SIZE: 24,
-  CANVAS_WIDTH: 1104,
-  CANVAS_HEIGHT: 456,
+  CANVAS_WIDTH: 912,
+  CANVAS_HEIGHT: 792,
 };
 
 export const STORAGE = {
   SLOTS_PER_PRIMARY_RACK: 5,
   SLOTS_PER_BUFFER_RACK: 5,
-  PRIMARY_RACK_COUNT: 16,
-  BUFFER_RACK_COUNT: 4,
+  PRIMARY_RACK_COUNT: 18,
+  BUFFER_RACK_COUNT: 0,
   REPLENISHMENT_THRESHOLD: 2,
   ITEM_TYPES: ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J'],
 };
@@ -27,7 +27,7 @@ export const EVENTS = {
 };
 
 export const FLEET = {
-  ROBOT_COUNT: 10,
+  ROBOT_COUNT: 8,
   REPLAN_ON_CONFLICT: true,
   MAX_TASKS_IN_FLIGHT: 18,
   ASSIGNMENT_INTERVAL_TICKS: 5,
@@ -39,16 +39,14 @@ export const ROBOT = {
   DEPOSIT_DURATION_TICKS: EVENTS.DEPOSIT_DURATION_TICKS,
   PIXEL_LERP_SPEED: 0.25,
   HOME_CELLS: [
-    { col: 1, row: 0 },
-    { col: 1, row: 1 },
-    { col: 1, row: 2 },
-    { col: 1, row: 3 },
-    { col: 1, row: 4 },
-    { col: 44, row: 14 },
-    { col: 44, row: 15 },
-    { col: 44, row: 16 },
-    { col: 44, row: 17 },
-    { col: 44, row: 18 },
+    { col: 13, row: 32 },
+    { col: 14, row: 32 },
+    { col: 15, row: 32 },
+    { col: 16, row: 32 },
+    { col: 17, row: 32 },
+    { col: 18, row: 32 },
+    { col: 19, row: 32 },
+    { col: 20, row: 32 },
   ],
 };
 
