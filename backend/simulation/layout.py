@@ -110,7 +110,7 @@ OUTBOUND_CONVEYOR = {
     "id": "CONV-OUTBOUND",
     "label": "Outbound Conveyor",
     "type": "outbound",
-    "cells": [{"col": 35, "row": r} for r in range(6, 28)] + [{"col": c, "row": 27} for c in range(26, 36)],
+    "cells": [{"col": 35, "row": r} for r in range(6, 28)] + [{"col": c, "row": 27} for c in range(26, 35)],
     "placementCells": [{"col": 34, "row": r} for r in range(6, 23)],
     "direction": "south",
     "checkoutGateCell": {"col": 35, "row": 26},

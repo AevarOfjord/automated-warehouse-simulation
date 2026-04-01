@@ -1,16 +1,26 @@
 # Conveyor-First Warehouse Rebuild Plan
 
-> **Purpose:** This document is the target template for rebuilding the warehouse simulation from a known-good git base. It defines the desired layout, operating model, inventory truth, control logic, and phased rebuild sequence for a conveyor-first split-flow warehouse.
+> **Purpose:** This document is the working rebuild template for the warehouse simulation. It records the target layout, operating model, phase boundaries, and the current implementation status so the next work can proceed without re-deciding the floorplan.
 
-**Goal:** Rebuild the simulator around a simpler warehouse where inbound handling is conveyor-driven on the left, storage is robot-managed in the middle, and outbound flow is conveyor-driven on the right with dock workers completing final handoff at the outbound docks.
+**Goal:** Rebuild the simulator around a conveyor-first warehouse where inbound handling is on the left, storage is robot-managed in the middle, and outbound flow is conveyor-driven on the right with dock workers completing final handoff at the outbound docks.
 
-**Architecture:** Use a split-flow hall with bottom-edge docks only. Inbound workers unload to receiving staging and a straight inbound conveyor. Packages pass through a label gate and inbound scan gate, enter a left-wall loop conveyor, and are assigned into generic bins. Robots pick from bins, scan and store packages into the central rack field, and later retrieve packages from racks to a right-side outbound conveyor. A checkout gate scans packages out of the warehouse before outbound workers remove them from the conveyor and place them on the outbound docks. Predictive control should prevent jams before they form.
+**Architecture:** Use a split-flow hall with bottom-edge docks only. Inbound workers unload at the receiving docks, turn 180 degrees, and place packages onto an L-shaped inbound conveyor. Packages pass through a label gate and inbound scan gate, enter a clockwise left-wall loop conveyor, and are assigned into generic bins. Robots pick front-most packages from bins, confirm identity, and store them in the central rack field. Later, robots retrieve packages from racks and place them onto an outbound conveyor placement band. Packages travel through a checkout gate before outbound workers remove them from the conveyor, turn 180 degrees, and place them onto the outbound docks.
 
 **Tech Stack:** Python simulation engine, FastAPI backend, React/Vite frontend, renderer/store runtime
 
 ---
 
-## 1. Target Warehouse Shape
+## 1. Current Status
+
+**Status as of April 1, 2026**
+
+- Phase 1 static layout is complete in code and covered by tests.
+- Phase 2 is the next active implementation target.
+- Some Phase 2 and Phase 3 behavior exists in partial form in the simulator, but this document treats Phase 2 as the next formal milestone to complete end-to-end.
+
+---
+
+## 2. Target Warehouse Shape
 
 ### Hall Type
 
@@ -19,7 +29,6 @@
 - Inbound on the left
 - Main storage in the middle
 - Outbound on the right
-- Wide aisles and lower storage density
 - Two parallel transfer-lane pairs through the middle of the rack field
 
 ### Bottom Edge Layout
@@ -37,25 +46,38 @@ From left to right:
 ### Major Zones
 
 - Bottom-left: receiving docks and inbound worker unload zone
-- Above receiving docks: receiving staging
-- Left-side vertical run: straight inbound conveyor
-- Straight inbound conveyor gates:
+- Single worker row between receiving docks and inbound conveyor
+- Left-side L-shaped inbound conveyor
+- Inbound conveyor gates:
   - label gate first
   - inbound scan gate second
-- Left wall: loop conveyor
-- Immediately right of the loop conveyor: 15 generic bins
+- Left wall: clockwise loop conveyor
+- Immediately right of the loop conveyor: 18 generic bins
 - Middle: main storage rack field
 - Middle of the rack field: two directional transfer-lane pairs between rack levels
-- Right-side vertical band: outbound conveyor with one checkout gate near dock handoff
+- Right-side outbound conveyor:
+  - vertical leg at `AJ7-AJ28`
+  - bottom horizontal leg at `AA28-AJ28`
+- Adjacent outbound placement band:
+  - `AI7-AI23`
+- Checkout gate near dock handoff on the outbound conveyor
 - Bottom-right: outbound dock worker unload zone and outbound docks
+
+### Current Geometry Notes
+
+- The loop conveyor currently runs as a square from displayed `A26` up to `A7`, across to `D7`, down to `D26`, then back to `A26`.
+- The inbound conveyor is an L-shape ending at the loop merge on the left side.
+- The label gate is at displayed `A28`.
+- The inbound scan gate is at displayed `A27`.
+- The rack field has already been shifted down and right from the earlier draft and should now be treated as fixed Phase 1 geometry.
 
 ### Modeled Elements
 
-The rebuild baseline should explicitly model these elements:
+The baseline layout models these elements explicitly:
 
 - `receivingDocks`
 - `outboundDocks`
-- `receivingStaging`
+- `receivingStaging` as internal queue state only, not a dedicated painted floor strip
 - `inboundConveyor`
 - `labelGate`
 - `inboundScanGate`
@@ -64,6 +86,7 @@ The rebuild baseline should explicitly model these elements:
 - `racks`
 - `transferLanes`
 - `outboundConveyor`
+- `outboundPlacementBand`
 - `checkoutGate`
 - `chargingArea`
 - `maintenanceArea`
@@ -95,31 +118,28 @@ The following are not part of the rebuild baseline:
   - first row moves left
   - second row moves right
 - There are no internal vertical corridors through the rack field
-- Robots move between rack levels by traveling around the outer rack-field edges
-- The rack field should remain visually regular and symmetrical
+- The rack field remains visually regular and symmetrical
 
 ### ASCII Warehouse Map
-
-This is a high-level planning sketch, not a locked per-cell coordinate map:
 
 ```text
 TOP
 +--------------------------------------------------------------------------------------------------+
 |                                                                                                  |
-|  [ Loop Conveyor ] [ 15 Generic Bins ]      [ Rack Level 1: 6 racks ]                           |
+|  [ Loop Conveyor square ] [ 18 Generic Bins ]   [ Rack Level 1: 6 racks ]                       |
 |                                                                                                  |
-|                                                [ Left-moving lane ]                              |
-|                                                [ Right-moving lane ]                             |
+|                                                  [ Left-moving lane ]                            |
+|                                                  [ Right-moving lane ]                           |
 |                                                                                                  |
-|                                                [ Rack Level 2: 6 racks ]                         |
+|                                                  [ Rack Level 2: 6 racks ]                       |
 |                                                                                                  |
-|                                                [ Left-moving lane ]                              |
-|                                                [ Right-moving lane ]                             |
+|                                                  [ Left-moving lane ]                            |
+|                                                  [ Right-moving lane ]                           |
 |                                                                                                  |
-|  [ Straight Inbound Conveyor ]                [ Rack Level 3: 6 racks ]      [ Outbound Conv ]  |
-|  [ Label Gate ]                                                           [ Checkout Gate ]      |
-|  [ Inbound Scan Gate ]                                                                         |
-|  [ Receiving Staging ]                                                                         |
+|  [ Inbound conveyor up-leg ]                    [ Rack Level 3: 6 racks ]   [ Outbound Conv ]   |
+|  [ Inbound conveyor bottom leg ]                                         [ Placement band ]      |
+|  [ Label gate at A28 ]                                                   [ Checkout gate ]       |
+|  [ Scan gate at A27 ]                                                                           |
 +--------------------------------------------------------------------------------------------------+
 | Receiving 1 | Receiving 2 | C C C C C C C C | _ _ | M M | Outbound 1 | Outbound 2              |
 +--------------------------------------------------------------------------------------------------+
@@ -136,16 +156,16 @@ Legend:
 
 ```text
 Receiving docks
-  -> receiving staging
-  -> straight inbound conveyor
+  -> worker row
+  -> inbound conveyor
   -> label gate
   -> inbound scan gate
   -> left-wall loop conveyor
   -> generic bins
   -> robots
   -> storage racks
-  -> outbound retrieval
-  -> right-side outbound conveyor
+  -> outbound placement band
+  -> outbound conveyor
   -> checkout gate
   -> outbound workers
   -> outbound docks
@@ -153,66 +173,76 @@ Receiving docks
 
 ---
 
-## 2. Physical Operating Model
+## 3. Physical Operating Model
 
 ### Inbound Flow
 
-1. Inbound workers unload packages from receiving docks.
-2. Packages are placed into receiving staging and then onto the straight inbound conveyor.
-3. Every package passes through a label gate on the straight inbound conveyor.
-4. Every package then passes through an inbound scan gate that records it in system state.
-5. The straight conveyor feeds into the left-wall loop conveyor.
-6. Loop injection is smart:
-   - packages are only injected when the target section is clear
-   - if the path is blocked, the feeder waits
-7. The controller chooses which free bin a passing package should enter.
-8. There are 15 generic bins, each with capacity 5.
-9. If no bin is available:
-   - packages may continue circulating temporarily on the loop
-   - if saturation persists, dock-side holding is allowed and should be used
+1. Package arrives at a receiving dock.
+2. A receiving worker picks up the package.
+3. The worker turns 180 degrees.
+4. The worker places the package on the inbound conveyor.
+5. The package passes through the label gate.
+6. The package passes through the inbound scan gate.
+7. The package waits at the loop merge if the loop entry is blocked.
+8. The package injects into the next open loop space when that space becomes available.
+9. The controller chooses the next available bin for the package.
+10. The package drops from the loop into that bin.
 
 ### Bin Behavior
 
-- All 15 bins behave the same
-- Bins are generic, not product-dedicated
-- Each bin holds up to 5 packages
-- Robots pick from bins using one pickup face per bin
-- Robots always take the package closest to the pickup position
-- When a package is removed, the remaining packages in the bin compact forward
+- There are 18 generic bins.
+- Each bin holds up to 3 packages.
+- The three visible package cells inside a bin are the three bin cells in that row.
+- The conveyor-facing side of the bin is on the left.
+- The robot pickup side is on the right.
+- The robot stands in the pickup face cell immediately to the right of the bin.
+- The robot only picks the front-most package.
+- After a pickup, the remaining packages compact toward the pickup side by one cell.
+
+Example:
+
+- If a bin row contains packages in `E`, `F`, and `G`
+- The robot stands in `H`
+- The robot picks the package in `G`
+- The package from `F` shifts to `G`
+- The package from `E` shifts to `F`
+- `E` becomes the next free inbound slot for loop drop-off
 
 ### Storage Flow
 
-1. Robot picks a package from a bin.
+1. Robot picks the front package from a bin.
 2. Robot performs a pickup confirmation scan before storage.
 3. The controller chooses a rack slot using workload-aware and schedule-aware slotting.
 4. Robot places the package into the selected rack slot.
-5. At storage time, the system records exact inventory truth as:
-   - package ID
-   - SKU / item type
-   - rack ID
-   - slot ID
-   - current inventory state
+5. At storage time, the system records:
+  - package ID
+  - SKU / item type
+  - rack ID
+  - slot ID
+  - current inventory state
 
 ### Outbound Flow
 
-1. The system receives outbound demand from stored inventory and shift planning.
+1. The system receives outbound demand from stored inventory.
 2. It locates matching packages in storage.
 3. It selects the best package using a combined score that includes:
-   - travel cost
-   - congestion
-   - slot quality
+  - travel cost
+  - congestion
+  - slot quality
 4. Robot retrieves the package from the rack.
-5. Robot places it onto the right-side outbound conveyor.
-6. The package passes through a checkout gate that scans it out of the warehouse.
-7. Outbound dock workers remove the package from the conveyor.
-8. Outbound dock workers place the package onto the outbound dock.
+5. Robot places it onto the outbound placement band.
+6. The package enters the outbound conveyor.
+7. The package passes through the checkout gate that scans it out of the warehouse.
+8. An outbound worker picks up the package at dock handoff.
+9. The worker turns 180 degrees.
+10. The worker places the package onto the outbound dock.
 
 ### Outbound Backpressure
 
-- Dock-end behavior is a hard stop
-- If the dock handoff point is occupied, the outbound conveyor must stop
-- Backpressure should propagate upstream
-- The controller is allowed to delay outbound rack retrieval if the outbound side is predicted to jam
+- Dock-end behavior is a hard stop.
+- If the dock handoff point is occupied, the outbound conveyor must stop.
+- Backpressure should propagate upstream.
+- The controller is allowed to delay outbound rack retrieval if the outbound side is predicted to jam.
 
 ### Scan Sequence
 
@@ -225,7 +255,7 @@ The baseline scan sequence is:
 
 ---
 
-## 3. Staffing Model
+## 4. Staffing Model
 
 ### Fixed Roles
 
@@ -234,17 +264,17 @@ The baseline scan sequence is:
 
 ### Human Role Boundaries
 
-- Human zones are strict fixed zones
+- Human zones are strict fixed zones.
 - Humans stay only in:
   - dock unload/load areas
-  - receiving staging handoff area
+  - the single worker row between dock faces and conveyors
   - outbound conveyor unload area
   - clearly fenced human walkways
-- Humans must never enter robot rack aisles, transfer lanes, or robot handoff corridors except at explicit interfaces
+- Humans must never enter robot rack aisles, transfer lanes, or robot handoff corridors except at explicit interfaces.
 
 ---
 
-## 4. Robot Model
+## 5. Robot Model
 
 - 8 robots total
 - Single shared robot pool
@@ -263,13 +293,13 @@ The baseline scan sequence is:
 
 ---
 
-## 5. Safety Model
+## 6. Safety Model
 
 ### Zone Ownership
 
 - Human areas are strict fixed zones
 - Robot areas occupy the rest of the floor
-- Robot territory includes fenced station interfaces
+- Robot territory includes fenced station interfaces in the model, even though those overlays are not currently rendered
 
 ### Station Interfaces
 
@@ -284,7 +314,7 @@ The baseline scan sequence is:
 
 ---
 
-## 6. Inventory Model
+## 7. Inventory Model
 
 ### Core Principle
 
@@ -296,14 +326,14 @@ The baseline scan sequence is:
 - SKU / item type
 - current inventory state
 - rack and slot location when stored
-- conveyor/bin location if not stored
+- conveyor or bin location if not stored
 - order assignment if allocated
 
 ### Storage Placement Policy
 
 - Workload-aware placement
 - Schedule-aware slotting
-- The system should place likely-soon-to-ship packages in easier/faster locations
+- The system should place likely-soon-to-ship packages in easier and faster locations
 - Later-needed packages can be stored deeper in storage
 - Current travel and congestion remain secondary factors
 
@@ -317,7 +347,7 @@ The baseline scan sequence is:
 
 ---
 
-## 7. Shift And Demand Model
+## 8. Shift And Demand Model
 
 ### Shift Concept
 
@@ -337,7 +367,7 @@ The baseline scan sequence is:
 
 ---
 
-## 8. Predictive Workload Controller
+## 9. Predictive Workload Controller
 
 ### Optimization Target
 
@@ -347,7 +377,6 @@ The baseline scan sequence is:
 ### Controller Inputs
 
 - dock queue depth
-- receiving staging occupancy
 - inbound conveyor occupancy
 - loop occupancy
 - available bin count
@@ -388,28 +417,6 @@ The baseline scan sequence is:
 
 ---
 
-## 9. Default Operational Priorities
-
-### Inbound Versus Outbound Robot Work
-
-- Outbound retrieval wins normally
-- Inbound stow may preempt when loop/bin pressure is too high
-
-### Loop Saturation Policy
-
-- Temporary loop recirculation is allowed
-- Persistent saturation should trigger dock-side holding
-
-### Generic Bin Assignment
-
-- The controller chooses the best free bin
-- The decision may use:
-  - local congestion
-  - robot accessibility
-  - expected downstream stow workload
-
----
-
 ## 10. What Is Explicitly Out Of Scope For V1
 
 - bad scans
@@ -429,30 +436,33 @@ These can be added later, but they should not block the rebuild baseline.
 
 ### Phase 1: Static Layout
 
-Build only the physical map:
+**Status:** Complete
+
+Current Phase 1 baseline implemented in code:
 
 - split-flow hall shape
 - receiving docks
 - outbound docks
-- receiving staging
-- straight inbound conveyor
+- internal receiving queue state
+- L-shaped inbound conveyor
 - label gate
 - inbound scan gate
-- left-wall loop conveyor
-- 15 bins
+- clockwise left-wall loop conveyor
+- 18 bins
 - rack field
 - 3 rack levels with 6 racks each
 - 2-cell spacing between racks
 - two 2-row directional transfer-lane pairs between rack levels
 - right-side outbound conveyor
+- outbound placement band
 - checkout gate
 - charging/home row
 - maintenance spots
 - human-only zones
 - robot-owned zones
-- station interfaces
+- axis labels on all 4 sides for coordinate discussion
 
-Explicitly exclude:
+Explicitly excluded:
 
 - pack table
 - separate shipping conveyor
@@ -460,16 +470,27 @@ Explicitly exclude:
 - exception station
 
 **Exit criteria:**
+
 - layout renders correctly
-- cells/zones are consistent
+- cells and zones are consistent
 - safety boundaries are explicit in the model
 
 ### Phase 2: Inbound Conveyor And Bin Mechanics
 
+**Status:** Next active phase
+
+What Phase 2 must formalize against the now-fixed Phase 1 geometry:
+
+- worker dock pickup, turn, and conveyor placement
+- label gate and inbound scan gate event order
+- loop merge timing and blocked-entry waiting
+- loop-to-bin assignment using the current 18-bin stack
+- bin occupancy and compaction behavior as visible `E/F/G -> F/G` shifts
+- dock-side hold when persistent loop/bin saturation occurs
+
 Add:
 
-- worker unload onto receiving staging
-- worker handoff from staging to straight inbound conveyor
+- worker unload from dock to conveyor
 - label gate behavior
 - inbound scan gate behavior
 - smart loop injection
@@ -478,9 +499,11 @@ Add:
 - dock-side hold on persistent saturation
 
 **Exit criteria:**
+
 - packages move correctly from receiving dock to bins
 - labeling occurs before inbound system scan
 - loop does not inject into blocked space
+- bins fill and compact according to the front-pick rule
 - saturation behavior is stable
 
 ### Phase 3: Robot Storage Flow
@@ -491,9 +514,10 @@ Add:
 - pickup confirmation scan
 - bin compaction after pickup
 - schedule-aware storage placement
-- rack/slot inventory truth
+- rack and slot inventory truth
 
 **Exit criteria:**
+
 - packages leave bins and enter storage correctly
 - exact location tracking is reliable
 - stored location truth is queryable by package ID
@@ -505,12 +529,13 @@ Add:
 - outbound demand from stored inventory
 - combined-score package selection
 - robot retrieval from racks
-- outbound conveyor placement
+- outbound placement band handoff
 - checkout gate scan-out
 - outbound worker unload from conveyor to dock
 - dock hard-stop behavior
 
 **Exit criteria:**
+
 - packages travel from storage to outbound docks correctly
 - checkout scan occurs before worker dock handoff
 - dock blockage propagates visible upstream backpressure
@@ -527,6 +552,7 @@ Add:
 - outbound retrieval delay logic
 
 **Exit criteria:**
+
 - the system slows or rebalances before jams form
 - critical-chain protection is visible and explainable
 
@@ -537,10 +563,13 @@ Add:
 The rebuild is not complete until the following are verifiable:
 
 - Static layout verification for left inbound, middle racks, right outbound, and bottom-edge dock placement
-- Verification that the straight inbound conveyor contains both a label gate and an inbound scan gate
-- Verification that the loop conveyor and 15 generic bins are positioned correctly and each bin has capacity 5
+- Verification that the inbound conveyor contains both a label gate and an inbound scan gate
+- Verification that the loop conveyor and 18 generic bins are positioned correctly
+- Verification that each bin has capacity 3
+- Verification that bins use front-pick behavior with compaction toward the pickup side
 - Verification that robots scan at bin pickup and log exact rack/slot storage location
 - Verification that outbound flow uses a single outbound conveyor with a checkout gate
+- Verification that robots place outbound packages onto the placement band adjacent to the conveyor
 - Verification that checkout scan occurs before worker unload to outbound dock
 - Verification that blocked outbound dock handoff creates upstream backpressure
 - Verification that no pack-table, shipping-conveyor, or exception-area behaviors remain in the baseline rebuild spec
