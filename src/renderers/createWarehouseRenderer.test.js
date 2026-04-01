@@ -140,6 +140,12 @@ function createDashboardState() {
       persistentHoldActive: false,
       saturationTicks: 0,
     },
+    outboundFlow: {
+      placementBand: [{ id: 'PKG-6', itemType: 'F', cell: { col: 34, row: 10 }, checkoutScanned: false }],
+      conveyor: [{ id: 'PKG-7', itemType: 'G', cell: { col: 35, row: 18 }, checkoutScanned: true }],
+      handoffBlocked: false,
+      unloadCooldownTicks: 0,
+    },
     dockModes: { 'RECV-1': 'idle' },
     primaryRacks: [],
     bufferRacks: [],
@@ -221,7 +227,7 @@ test('selectInterpolatedRenderState uses snapshot timing for interpolation', () 
   const renderState = selectInterpolatedRenderState(
     {
       previousSnapshot: { snapshotId: 1, robots: [createRobot(0, 12, 12)], currentTick: 5, simulationSeconds: 0.5, inboundQueue: [], stagedInbound: [], outboundQueue: [] },
-      currentSnapshot: { snapshotId: 2, dockModes: { 'RECV-1': 'delivery' }, robots: [createRobot(0, 36, 12)], workers: [], safetySummary: { slowZoneLoad: 0 }, currentTick: 10, simulationSeconds: 1.0, inboundQueue: [], inboundFlow: { straightConveyor: [{ id: 'PKG-5', itemType: 'E', cell: { col: 0, row: 26 }, labeled: false, scanned: true, loopCycles: 0 }], loopConveyor: [], bins: [], dockHold: [], persistentHoldActive: false, saturationTicks: 0 }, stagedInbound: [], outboundQueue: [] },
+      currentSnapshot: { snapshotId: 2, dockModes: { 'RECV-1': 'delivery' }, robots: [createRobot(0, 36, 12)], workers: [], safetySummary: { slowZoneLoad: 0 }, currentTick: 10, simulationSeconds: 1.0, inboundQueue: [], inboundFlow: { straightConveyor: [{ id: 'PKG-5', itemType: 'E', cell: { col: 0, row: 26 }, labeled: false, scanned: true, loopCycles: 0 }], loopConveyor: [], bins: [], dockHold: [], persistentHoldActive: false, saturationTicks: 0 }, outboundFlow: { placementBand: [{ id: 'PKG-8', itemType: 'H', cell: { col: 34, row: 12 }, checkoutScanned: false }], conveyor: [], handoffBlocked: false, unloadCooldownTicks: 0 }, stagedInbound: [], outboundQueue: [] },
       previousReceivedAtMs: 100,
       currentReceivedAtMs: 200,
     },
@@ -233,6 +239,7 @@ test('selectInterpolatedRenderState uses snapshot timing for interpolation', () 
   assert.equal(renderState.dockModes['RECV-1'], 'delivery');
   assert.deepEqual(renderState.robots[0].pixelPos, { x: 24, y: 12 });
   assert.equal(renderState.inboundFlow.straightConveyor[0].id, 'PKG-5');
+  assert.equal(renderState.outboundFlow.placementBand[0].id, 'PKG-8');
 });
 
 test('renderer seam and factory api expose draw stats', () => {
@@ -264,7 +271,7 @@ test('renderer seam and factory api expose draw stats', () => {
       foregroundCanvas,
       frameState: {
         previousSnapshot: { snapshotId: 1, dockModes: { 'RECV-1': 'idle' }, robots: [createRobot(0, 12, 12)], currentTick: 5, simulationSeconds: 0.5, inboundQueue: [], stagedInbound: [], outboundQueue: [] },
-        currentSnapshot: { snapshotId: 2, dockModes: { 'RECV-1': 'delivery' }, robots: [createRobot(0, 36, 12)], workers: [], safetySummary: { slowZoneLoad: 0 }, currentTick: 10, simulationSeconds: 1.0, inboundQueue: [], inboundFlow: createDashboardState().inboundFlow, stagedInbound: [], outboundQueue: [] },
+        currentSnapshot: { snapshotId: 2, dockModes: { 'RECV-1': 'delivery' }, robots: [createRobot(0, 36, 12)], workers: [], safetySummary: { slowZoneLoad: 0 }, currentTick: 10, simulationSeconds: 1.0, inboundQueue: [], inboundFlow: createDashboardState().inboundFlow, outboundFlow: createDashboardState().outboundFlow, stagedInbound: [], outboundQueue: [] },
         previousReceivedAtMs: 100,
         currentReceivedAtMs: 200,
       },
@@ -290,7 +297,7 @@ test('renderer seam and factory api expose draw stats', () => {
     getFrame() {
       return {
         previousSnapshot: { snapshotId: 1, dockModes: { 'RECV-1': 'idle' }, robots: [createRobot(0, 12, 12)], currentTick: 5, simulationSeconds: 0.5, inboundQueue: [], stagedInbound: [], outboundQueue: [] },
-        currentSnapshot: { snapshotId: 2, dockModes: { 'RECV-1': 'delivery' }, robots: [createRobot(0, 36, 12)], workers: [], safetySummary: { slowZoneLoad: 0 }, currentTick: 10, simulationSeconds: 1.0, inboundQueue: [], inboundFlow: createDashboardState().inboundFlow, stagedInbound: [], outboundQueue: [] },
+        currentSnapshot: { snapshotId: 2, dockModes: { 'RECV-1': 'delivery' }, robots: [createRobot(0, 36, 12)], workers: [], safetySummary: { slowZoneLoad: 0 }, currentTick: 10, simulationSeconds: 1.0, inboundQueue: [], inboundFlow: createDashboardState().inboundFlow, outboundFlow: createDashboardState().outboundFlow, stagedInbound: [], outboundQueue: [] },
         previousReceivedAtMs: 100,
         currentReceivedAtMs: 200,
         lastAppliedSnapshotId: 2,

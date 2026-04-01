@@ -588,6 +588,21 @@ function drawInboundFlow(ctx, inboundFlow, warehouse) {
   ctx.restore();
 }
 
+function drawOutboundFlow(ctx, outboundFlow) {
+  if (!outboundFlow) {
+    return;
+  }
+
+  ctx.save();
+  for (const pkg of outboundFlow.placementBand ?? []) {
+    drawPackageMarker(ctx, pkg.cell, pkg.itemType, { inset: 7 });
+  }
+  for (const pkg of outboundFlow.conveyor ?? []) {
+    drawPackageMarker(ctx, pkg.cell, pkg.itemType, { inset: 7, rounded: true });
+  }
+  ctx.restore();
+}
+
 function drawPaths(ctx, robots) {
   for (const robot of robots) {
     const path = robot.plannedPath;
@@ -772,6 +787,7 @@ export function drawDynamicScene(ctx, state) {
   drawDockQueue(ctx, state.inboundQueue, state.warehouse.truckDocks, state.dockModes ?? {});
   drawStagedInbound(ctx, state.stagedInbound ?? [], state.warehouse.receivingStaging);
   drawInboundFlow(ctx, state.inboundFlow, state.warehouse);
+  drawOutboundFlow(ctx, state.outboundFlow);
   drawOutboundOrders(ctx, state.outboundQueue, state.warehouse.truckDocks, state.dockModes ?? {});
   drawPaths(ctx, state.robots);
   drawGoalMarkers(ctx, state.robots);
@@ -818,6 +834,7 @@ export function selectInterpolatedRenderState(frameState, dashboardState, timest
     dockModes: currentSnapshot.dockModes ?? dashboardState.dockModes ?? {},
     warehouse: dashboardState.warehouse,
     inboundFlow: currentSnapshot.inboundFlow ?? dashboardState.inboundFlow ?? null,
+    outboundFlow: currentSnapshot.outboundFlow ?? dashboardState.outboundFlow ?? null,
     primaryRacks: dashboardState.primaryRacks,
     bufferRacks: dashboardState.bufferRacks,
     congestionHeatmap: dashboardState.congestionHeatmap ?? [],

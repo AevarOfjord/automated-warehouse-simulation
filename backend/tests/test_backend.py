@@ -75,6 +75,8 @@ def test_dashboard_endpoint_contains_metrics_and_events() -> None:
     assert "controlSummary" in payload
     assert "analyticsSummary" in payload
     assert "inboundFlow" in payload
+    assert "outboundFlow" in payload
+    assert "packageLocations" in payload
     assert "workers" in payload
     assert "safetySummary" in payload
     assert "exceptionSummary" in payload
@@ -97,10 +99,12 @@ def test_dashboard_endpoint_contains_metrics_and_events() -> None:
     assert len(payload["warehouse"]["receivingDocks"]) == 2
     assert len(payload["warehouse"]["shippingDocks"]) == 2
     assert payload["controlSummary"]["taskGenerationService"] == "task_generation_v1"
+    assert payload["controlSummary"]["predictiveFlowControlService"] == "predictive_flow_control_v1"
     assert payload["controlSummary"]["currentScenarioId"] == "normal_day"
     assert payload["controlSummary"]["currentPolicyId"] == "balanced"
     assert payload["controlSummary"]["zonePolicies"]
     assert payload["controlSummary"]["dockOccupancy"]
+    assert payload["controlSummary"]["predictiveFlowControl"]["actions"]["inboundReleaseIntervalTicks"] >= 1
     assert "dockUtilization" in payload["analyticsSummary"]
 
 
@@ -598,10 +602,10 @@ def test_shared_truck_dock_queue_positions_map_across_bottom_bays() -> None:
     assert delivery_cell is not None
     assert delivery_cell["row"] == 28
 
-    first_shipping = simulation._new_package("A", "SHIPPING_READY", inventory_state="packed")
-    second_shipping = simulation._new_package("B", "SHIPPING_READY", inventory_state="packed")
-    simulation._enqueue_package(simulation.shipping_ready_queue, first_shipping.id)
-    simulation._enqueue_package(simulation.shipping_ready_queue, second_shipping.id)
+    first_shipping = simulation._new_package("A", "OUTBOUND_CONVEYOR", inventory_state="packed")
+    second_shipping = simulation._new_package("B", "OUTBOUND_PLACEMENT", inventory_state="picked")
+    simulation.outbound_conveyor_slots[simulation.outbound_handoff_index] = first_shipping.id
+    simulation.outbound_placement_slots[0] = second_shipping.id
     pickup_cell = simulation._truck_pickup_cell_for_package(first_shipping.id)
     assert pickup_cell is not None
     assert pickup_cell["row"] == 28
@@ -720,6 +724,61 @@ def test_store_tasks_pick_from_bin_front_and_bin_compacts_after_pickup() -> None
     assert next_task.pickup_options == [{"col": 7, "row": 20}]
 
 
+def test_store_pickup_confirms_scan_before_storage() -> None:
+    simulation.reset()
+    simulation.tasks.clear()
+    simulation.stow_ready_queue.clear()
+
+    package = simulation._new_package("A", "BIN", inventory_state="staged")
+    package.bin_id = "BIN-1"
+    simulation.bin_queues["BIN-1"] = [package.id]
+    simulation.stow_ready_queue.append(package.id)
+    simulation._generate_store_tasks()
+
+    task = next(task for task in simulation.tasks if task.type == "STORE" and task.package_id == package.id)
+    robot = simulation.robots[0]
+    task.assigned_robot_id = robot.id
+    task.status = "ASSIGNED"
+    robot.task_id = task.id
+
+    simulation._claim_package(robot, task)
+
+    assert package.pickup_confirmed is True
+    assert package.location == "ROBOT"
+    assert any("confirmed pickup scan" in event["message"] for event in simulation.event_log)
+
+
+def test_dashboard_snapshot_exposes_queryable_stored_package_location() -> None:
+    simulation.reset()
+    simulation.tasks.clear()
+    simulation.stow_ready_queue.clear()
+
+    package = simulation._new_package("B", "BIN", inventory_state="staged")
+    package.bin_id = "BIN-1"
+    simulation.bin_queues["BIN-1"] = [package.id]
+    simulation.stow_ready_queue.append(package.id)
+    simulation._generate_store_tasks()
+
+    task = next(task for task in simulation.tasks if task.type == "STORE" and task.package_id == package.id)
+    robot = simulation.robots[0]
+    task.assigned_robot_id = robot.id
+    task.status = "ASSIGNED"
+    robot.task_id = task.id
+
+    simulation._claim_package(robot, task)
+    simulation._complete_task(robot, task)
+
+    payload = simulation.dashboard_snapshot()
+    package_location = payload["packageLocations"][package.id]
+
+    assert package_location["inventoryState"] == "stored"
+    assert package_location["location"] == "SLOT"
+    assert package_location["slotId"] == task.target_slot_id
+    assert package_location["rackId"] == task.target_rack_id
+    assert package_location["binId"] == ""
+    assert package_location["pickupConfirmed"] is True
+
+
 def test_persistent_saturation_holds_packages_at_dock() -> None:
     simulation.reset()
     for bin_id, bin_def in simulation.bin_definitions.items():
@@ -769,8 +828,8 @@ def test_dock_switches_mode_only_after_its_queue_clears() -> None:
     assert any(mode == "delivery" for mode in delivery_modes.values())
 
     simulation.inbound_queue.clear()
-    package = simulation._new_package("A", "SHIPPING_READY", inventory_state="packed")
-    simulation._enqueue_package(simulation.shipping_ready_queue, package.id)
+    package = simulation._new_package("A", "OUTBOUND_CONVEYOR", inventory_state="packed")
+    simulation.outbound_conveyor_slots[simulation.outbound_handoff_index] = package.id
 
     pickup_modes = simulation.frame_snapshot()["dockModes"]
     assert any(mode == "pickup" for mode in pickup_modes.values())
@@ -865,7 +924,33 @@ def test_retrieve_tasks_use_outbound_conveyor_placement_band() -> None:
     assert task.deposit_options[-1] == {"col": 34, "row": 22}
 
 
-def test_order_status_and_inventory_state_progress_from_queue_to_shipped() -> None:
+def test_dashboard_snapshot_exposes_phase4_outbound_flow_state() -> None:
+    simulation.reset()
+    package = simulation._new_package("A", "OUTBOUND_PLACEMENT", inventory_state="picked")
+    simulation.outbound_placement_slots[0] = package.id
+
+    payload = simulation.dashboard_snapshot()
+
+    assert "outboundFlow" in payload
+    assert payload["outboundFlow"]["placementBand"][0]["id"] == package.id
+    assert payload["outboundFlow"]["placementBand"][0]["cell"] == {"col": 34, "row": 6}
+
+
+def test_dashboard_snapshot_exposes_phase5_predictive_flow_control_state() -> None:
+    simulation.reset()
+
+    payload = simulation.dashboard_snapshot()
+    predictive = payload["controlSummary"]["predictiveFlowControl"]
+
+    assert predictive["serviceId"] == "predictive_flow_control_v1"
+    assert predictive["nearTermForecastConfidence"] > predictive["shiftForecastConfidence"]
+    assert predictive["currentCriticalChain"]
+    assert "inputs" in predictive
+    assert "pressures" in predictive
+    assert "actions" in predictive
+
+
+def test_order_status_and_inventory_state_progress_from_queue_to_shipped_via_outbound_conveyor() -> None:
     simulation.reset()
     simulation.tasks.clear()
     simulation.outbound_queue.clear()
@@ -890,7 +975,7 @@ def test_order_status_and_inventory_state_progress_from_queue_to_shipped() -> No
     assert order.line_items[0].allocated_quantity == 1
 
     task.pickup_cell = dict(robot.cell)
-    task.deposit_cell = {"col": 19, "row": 14}
+    task.deposit_cell = {"col": 34, "row": 6}
     task.assigned_robot_id = robot.id
     task.status = "ASSIGNED"
     robot.task_id = task.id
@@ -905,45 +990,147 @@ def test_order_status_and_inventory_state_progress_from_queue_to_shipped() -> No
     assert package.inventory_state == "picked"
 
     simulation._complete_task(robot, task)
-    assert order.status == "picking"
-    assert package.id in simulation.pick_queue
+    assert package.location == "OUTBOUND_PLACEMENT"
+    assert simulation.outbound_placement_slots[0] == package.id
 
-    pick_station = simulation._station("pick")
-    pack_station = simulation._station("pack")
-    shipping_station = simulation._station("shipping")
+    while package.id in simulation.packages and not package.checkout_scanned:
+        simulation._advance_outbound_flow()
 
-    pick_station.active_work_id = package.id
-    simulation._complete_station_work(pick_station)
-    assert order.status == "packing"
-    assert package.id in simulation.pack_queue
-
-    pack_station.active_work_id = package.id
-    simulation._complete_station_work(pack_station)
-    assert order.status == "ready_to_ship"
+    assert package.checkout_scanned is True
     assert package.inventory_state == "packed"
-    assert package.id in simulation.shipping_queue
+    assert order.status == "ready_to_ship"
 
-    shipping_station.active_work_id = package.id
-    simulation._complete_station_work(shipping_station)
-    assert package.id in simulation.shipping_ready_queue
+    while order.status != "shipped":
+        simulation._advance_outbound_flow()
 
-    simulation._generate_ship_tasks()
-    ship_task = next(task for task in simulation.tasks if task.type == "SHIP" and task.order_id == order.id)
-    ship_task.pickup_cell = dict(robot.cell)
-    ship_task.deposit_cell = {"col": 19, "row": 14}
-    ship_task.assigned_robot_id = robot.id
-    ship_task.status = "ASSIGNED"
-    robot.task_id = ship_task.id
-    robot.state = "TO_PICKUP"
-    robot.path = [dict(robot.cell)]
-    robot.planned_path = list(robot.path)
-
-    simulation._claim_package(robot, ship_task)
-    simulation._complete_task(robot, ship_task)
-
-    assert order.status == "shipped"
     assert order.shipped_at == simulation.current_tick
     assert order.id not in [entry.id for entry in simulation.outbound_queue]
+
+
+def test_outbound_dock_blockage_propagates_backpressure() -> None:
+    simulation.reset()
+    package_end = simulation._new_package("A", "OUTBOUND_CONVEYOR", inventory_state="packed")
+    package_prev = simulation._new_package("B", "OUTBOUND_CONVEYOR", inventory_state="picked")
+    simulation.outbound_conveyor_slots[simulation.outbound_handoff_index] = package_end.id
+    simulation.outbound_conveyor_slots[simulation.outbound_handoff_index - 1] = package_prev.id
+    simulation.outbound_unload_cooldown = 2
+
+    simulation._advance_outbound_flow()
+
+    assert simulation.outbound_conveyor_slots[simulation.outbound_handoff_index] == package_end.id
+    assert simulation.outbound_conveyor_slots[simulation.outbound_handoff_index - 1] == package_prev.id
+
+
+def test_checkout_scan_occurs_before_worker_dock_handoff() -> None:
+    simulation.reset()
+    package = simulation._new_package("A", "OUTBOUND_CONVEYOR", inventory_state="picked")
+    order = simulation._new_order("A")
+    package.order_id = order.id
+    simulation.orders[order.id] = order
+    simulation.outbound_queue.append(order)
+    simulation.outbound_conveyor_slots[simulation.outbound_checkout_index] = package.id
+    simulation.outbound_unload_cooldown = 1
+
+    simulation._advance_outbound_flow()
+
+    assert package.checkout_scanned is True
+    assert package.inventory_state == "packed"
+    assert package.id in simulation.packages
+
+
+def test_predictive_flow_control_proactively_holds_inbound_when_bins_are_full() -> None:
+    simulation.reset()
+    simulation.inbound_queue.clear()
+    simulation.straight_conveyor_slots = [""] * len(simulation.straight_conveyor_slots)
+    simulation.loop_conveyor_slots = [""] * len(simulation.loop_conveyor_slots)
+    package = simulation._new_package("A", "TRUCK_DELIVERY", inventory_state="received")
+    simulation.inbound_queue.append(package.id)
+
+    for bin_id, bin_def in simulation.bin_definitions.items():
+        simulation.bin_queues[bin_id].clear()
+        for _ in range(bin_def["capacity"]):
+            bin_package = simulation._new_package("B", "BIN", inventory_state="staged")
+            bin_package.bin_id = bin_id
+            simulation.bin_queues[bin_id].append(bin_package.id)
+
+    simulation.control_system.update_predictive_flow()
+    simulation._unload_inbound_package_to_conveyor()
+
+    assert simulation.controller_hold_inbound is True
+    assert simulation.inbound_queue == [package.id]
+    assert not any(simulation.straight_conveyor_slots)
+
+
+def test_predictive_flow_control_delays_retrieval_when_outbound_side_is_jammed() -> None:
+    simulation.reset()
+    simulation.tasks.clear()
+    simulation.outbound_queue.clear()
+    simulation.waiting_outbound.clear()
+    simulation.orders.clear()
+    for index in range(len(simulation.outbound_placement_slots)):
+        package = simulation._new_package("A", "OUTBOUND_PLACEMENT", inventory_state="picked")
+        simulation.outbound_placement_slots[index] = package.id
+    handoff_package = simulation._new_package("B", "OUTBOUND_CONVEYOR", inventory_state="packed")
+    simulation.outbound_conveyor_slots[simulation.outbound_handoff_index] = handoff_package.id
+    simulation.outbound_unload_cooldown = 3
+
+    stored_item = next(
+        (slot["itemType"] for rack in simulation.primary_racks for slot in rack["slots"] if slot["packageId"]),
+        "A",
+    )
+    order = simulation._new_order(stored_item)
+    simulation.outbound_queue.append(order)
+
+    simulation.control_system.update_predictive_flow()
+    simulation._generate_retrieve_tasks()
+
+    assert simulation.controller_delay_outbound_retrieval is True
+    assert not any(task.type == "RETRIEVE" and task.order_id == order.id for task in simulation.tasks)
+    assert simulation.dashboard_snapshot()["controlSummary"]["predictiveFlowControl"]["currentCriticalChain"] == "outbound_dock_handoff"
+
+
+def test_predictive_flow_control_prioritizes_store_tasks_when_storage_backlog_is_high() -> None:
+    simulation.reset()
+    simulation.tasks.clear()
+    simulation.outbound_queue.clear()
+    simulation.waiting_outbound.clear()
+    simulation.orders.clear()
+
+    for robot in simulation.robots[1:]:
+        robot.task_id = ""
+        robot.state = "CHARGING"
+        robot.battery_status = "charging"
+    lead_robot = simulation.robots[0]
+    lead_robot.task_id = ""
+    lead_robot.state = "IDLE"
+
+    first_bin_id = next(iter(simulation.bin_definitions))
+    package = simulation._new_package("A", "BIN", inventory_state="staged")
+    package.bin_id = first_bin_id
+    simulation.bin_queues[first_bin_id].clear()
+    simulation.bin_queues[first_bin_id].append(package.id)
+    simulation.stow_ready_queue = [package.id]
+
+    for item_type in ("B", "C", "D"):
+        waiting_package = simulation._new_package(item_type, "STOW_READY", inventory_state="staged")
+        simulation.waiting_inbound.append(waiting_package.id)
+
+    stored_item = next(
+        (slot["itemType"] for rack in simulation.primary_racks for slot in rack["slots"] if slot["packageId"]),
+        "A",
+    )
+    order = simulation._new_order(stored_item)
+    simulation.outbound_queue.append(order)
+
+    simulation.control_system.update_predictive_flow()
+    simulation._generate_store_tasks()
+    simulation._generate_retrieve_tasks()
+    simulation._assign_pending_tasks()
+
+    assert simulation.controller_prefer_store_tasks is True
+    assigned_task = simulation._get_task(lead_robot.task_id)
+    assert assigned_task is not None
+    assert assigned_task.type == "STORE"
 
 
 def test_dashboard_snapshot_reports_order_and_inventory_state_summaries() -> None:

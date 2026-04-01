@@ -16,12 +16,20 @@
 
 - Phase 1 static layout is complete in code and covered by tests.
 - Phase 2 inbound conveyor and bin mechanics are complete.
-- Phase 3 robot storage flow is the next active milestone.
+- Phase 3 robot storage flow is complete.
+- Phase 4 outbound retrieval and dock flow is complete.
+- Phase 5 predictive flow control is complete.
+- The conveyor-first rebuild baseline is now complete across all five phases.
 - The simulator now renders live Phase 2 inbound state on the floor:
   - package positions on the straight conveyor
   - package positions on the loop conveyor
   - visible `E/F/G` bin slot occupancy using the front-pick rule
 - The backend snapshot now exposes exact occupied bin cells, so visible `E/F/G` slot state is part of the runtime contract rather than renderer-only inference.
+- Store pickup confirmation scans are now modeled explicitly.
+- Dashboard snapshots now expose package-location truth keyed by package ID.
+- Dashboard and frame snapshots now expose outbound placement-band and conveyor state.
+- Checkout scanning, conveyor backpressure, and worker dock unload are now modeled on the outbound side.
+- The control summary now exposes predictive-flow inputs, pressure scores, critical-chain selection, and active throttling actions.
 
 ---
 
@@ -522,15 +530,16 @@ Add:
 
 ### Phase 3: Robot Storage Flow
 
-**Status:** Next active phase
+**Status:** Complete
 
-Add:
+Implemented:
 
 - robot pickup from bins
 - pickup confirmation scan
 - bin compaction after pickup
 - schedule-aware storage placement
 - rack and slot inventory truth
+- package-location lookup in dashboard snapshots keyed by package ID
 
 **Exit criteria:**
 
@@ -540,15 +549,20 @@ Add:
 
 ### Phase 4: Outbound Retrieval And Dock Flow
 
-Add:
+**Status:** Complete
+
+Implemented:
 
 - outbound demand from stored inventory
 - combined-score package selection
 - robot retrieval from racks
 - outbound placement band handoff
+- placement-band injection into the outbound conveyor
 - checkout gate scan-out
 - outbound worker unload from conveyor to dock
 - dock hard-stop behavior
+- upstream backpressure when dock-end unload is blocked
+- outbound flow visibility in dashboard/frame snapshots
 
 **Exit criteria:**
 
@@ -558,7 +572,9 @@ Add:
 
 ### Phase 5: Predictive Flow Control
 
-Add:
+**Status:** Complete
+
+Implemented:
 
 - full-shift demand model
 - near-term forecast weighting
@@ -566,6 +582,10 @@ Add:
 - critical-chain detection
 - conveyor release control
 - outbound retrieval delay logic
+- proactive dock hold before sustained loop/bin saturation
+- loop merge metering based on live outbound and loop pressure
+- dynamic store-vs-retrieve task prioritization
+- predictive-flow state exposed in control snapshots
 
 **Exit criteria:**
 

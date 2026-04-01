@@ -225,6 +225,36 @@ class InboundFlowModel(BaseModel):
     saturationTicks: int = 0
 
 
+class OutboundConveyorPackageModel(BaseModel):
+    id: str
+    itemType: str
+    cell: CellModel
+    checkoutScanned: bool = False
+
+
+class OutboundFlowModel(BaseModel):
+    placementBand: list[OutboundConveyorPackageModel] = Field(default_factory=list)
+    conveyor: list[OutboundConveyorPackageModel] = Field(default_factory=list)
+    handoffBlocked: bool = False
+    unloadCooldownTicks: int = 0
+
+
+class PackageLocationModel(BaseModel):
+    id: str
+    itemType: str
+    inventoryState: str
+    location: str
+    rackId: str = ""
+    slotId: str = ""
+    binId: str = ""
+    robotId: Optional[int] = None
+    storageClass: str = ""
+    labeled: bool = False
+    inboundScanned: bool = False
+    pickupConfirmed: bool = False
+    checkoutScanned: bool = False
+
+
 class QueueOrderModel(BaseModel):
     id: str
     itemType: str
@@ -363,6 +393,52 @@ class DockOccupancyStateModel(BaseModel):
     approachLoad: int
 
 
+class PredictiveFlowInputsModel(BaseModel):
+    dockQueueDepth: int = 0
+    inboundConveyorOccupancy: int = 0
+    loopOccupancy: int = 0
+    availableBinCount: int = 0
+    averageBinFillPercent: float = 0.0
+    robotAvailability: int = 0
+    storageBacklog: int = 0
+    outboundPlacementOccupancy: int = 0
+    outboundConveyorOccupancy: int = 0
+    checkoutToDockBlocked: bool = False
+    nearTermInboundForecastUnits: float = 0.0
+    nearTermOutboundForecastUnits: float = 0.0
+    shiftWeightedInboundForecastUnits: float = 0.0
+    shiftWeightedOutboundForecastUnits: float = 0.0
+
+
+class PredictiveFlowPressuresModel(BaseModel):
+    inboundPressure: float = 0.0
+    loopPressure: float = 0.0
+    storagePressure: float = 0.0
+    outboundPressure: float = 0.0
+    forecastMismatchScore: float = 0.0
+
+
+class PredictiveFlowActionsModel(BaseModel):
+    holdInboundAtDock: bool = False
+    inboundReleaseIntervalTicks: int = 0
+    loopMeteringGapCells: int = 1
+    preferStoreTasks: bool = False
+    preferRetrieveTasks: bool = False
+    delayOutboundRetrieval: bool = False
+
+
+class PredictiveFlowControlModel(BaseModel):
+    serviceId: str
+    lastEvaluatedTick: int = 0
+    currentCriticalChain: str = "balanced_flow"
+    criticalChainScore: float = 0.0
+    nearTermForecastConfidence: float = 0.0
+    shiftForecastConfidence: float = 0.0
+    inputs: PredictiveFlowInputsModel = Field(default_factory=PredictiveFlowInputsModel)
+    pressures: PredictiveFlowPressuresModel = Field(default_factory=PredictiveFlowPressuresModel)
+    actions: PredictiveFlowActionsModel = Field(default_factory=PredictiveFlowActionsModel)
+
+
 class ControlSummaryModel(BaseModel):
     inventoryTruthService: str
     taskGenerationService: str
@@ -370,6 +446,7 @@ class ControlSummaryModel(BaseModel):
     trafficManagementService: str
     stationSchedulingService: str
     exceptionHandlingService: str
+    predictiveFlowControlService: str = ""
     currentScenarioId: str = ""
     currentScenarioLabel: str = ""
     currentPolicyId: str = ""
@@ -381,6 +458,9 @@ class ControlSummaryModel(BaseModel):
     zonePolicies: list[ZonePolicyModel] = Field(default_factory=list)
     stationQueues: list[StationQueueStateModel] = Field(default_factory=list)
     dockOccupancy: list[DockOccupancyStateModel] = Field(default_factory=list)
+    predictiveFlowControl: PredictiveFlowControlModel = Field(
+        default_factory=lambda: PredictiveFlowControlModel(serviceId="predictive_flow_control_v1")
+    )
     openExceptions: int = 0
     resolvedExceptions: int = 0
 
@@ -410,6 +490,8 @@ class QueueDepthModel(BaseModel):
     stowQueue: int
     stowReady: int
     outbound: int
+    outboundPlacement: int = 0
+    outboundConveyor: int = 0
     pickQueue: int
     packQueue: int
     shippingQueue: int
@@ -538,6 +620,7 @@ class FrameResponse(BaseModel):
     workers: list[WorkerModel]
     inboundQueue: list[QueuePackageModel]
     inboundFlow: InboundFlowModel
+    outboundFlow: OutboundFlowModel
     stagedInbound: list[QueuePackageModel]
     outboundQueue: list[QueueOrderModel]
     primaryRacks: list[CompactRackModel]
@@ -554,6 +637,7 @@ class DashboardResponse(BaseModel):
     bufferRacks: list[RackModel]
     inboundQueue: list[QueuePackageModel]
     inboundFlow: InboundFlowModel
+    outboundFlow: OutboundFlowModel
     stagedInbound: list[QueuePackageModel]
     outboundQueue: list[QueueOrderModel]
     waitingInbound: list[QueuePackageModel]
@@ -570,6 +654,7 @@ class DashboardResponse(BaseModel):
     safetySummary: SafetySummaryModel
     exceptionSummary: ExceptionSummaryModel
     congestionHeatmap: list[HeatmapCellModel] = Field(default_factory=list)
+    packageLocations: dict[str, PackageLocationModel] = Field(default_factory=dict)
     popularity: dict[str, int]
     metrics: MetricsModel
     eventLog: list[EventModel] = Field(default_factory=list)
