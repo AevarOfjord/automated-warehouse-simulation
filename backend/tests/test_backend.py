@@ -1192,11 +1192,11 @@ def test_station_processing_and_queue_age_are_exposed_in_dashboard() -> None:
 def test_dispatch_prefers_lower_congestion_dropoff_option() -> None:
     simulation.reset()
     robot = simulation.robots[0]
-    robot.cell = {"col": 20, "row": 4}
-    pickup = {"col": 20, "row": 4}
-    hot_dropoff = {"col": 19, "row": 4}
-    cool_dropoff = {"col": 21, "row": 4}
-    simulation.traffic_heat[(19, 4)] = 8.0
+    robot.cell = {"col": 20, "row": 9}
+    pickup = {"col": 20, "row": 9}
+    hot_dropoff = {"col": 19, "row": 9}
+    cool_dropoff = {"col": 21, "row": 9}
+    simulation.traffic_heat[(19, 9)] = 8.0
 
     selected = simulation._select_assignment([robot], [pickup], [hot_dropoff, cool_dropoff], None)
 
@@ -1313,8 +1313,11 @@ def test_faulted_robot_releases_task_and_recovers() -> None:
 def test_robot_move_timing_accounts_for_payload_degradation_and_slow_zones() -> None:
     simulation.reset()
     robot = simulation.robots[0]
-    robot.path = [{"col": 33, "row": 18}, {"col": 34, "row": 18}, {"col": 35, "row": 18}]
+    robot.path = [{"col": 20, "row": 9}, {"col": 21, "row": 9}, {"col": 22, "row": 9}]
     robot.planned_path = list(robot.path)
+    simulation.warehouse["slowZones"] = [
+        {"id": "TEST-SLOW", "label": "Test slow zone", "cells": [{"col": 21, "row": 9}]}
+    ]
     base_ticks = simulation._ticks_per_cell_for_robot(robot)
 
     robot.carrying_package_id = "pkg-demo"
