@@ -189,6 +189,33 @@ class QueuePackageModel(BaseModel):
     itemType: str
 
 
+class InboundConveyorPackageModel(BaseModel):
+    id: str
+    itemType: str
+    cell: CellModel
+    labeled: bool = False
+    scanned: bool = False
+    loopCycles: int = 0
+
+
+class BinRuntimeModel(BaseModel):
+    id: str
+    label: str
+    cell: CellModel
+    capacity: int
+    load: int
+    queuePreview: list[QueuePackageModel] = Field(default_factory=list)
+
+
+class InboundFlowModel(BaseModel):
+    dockHold: list[QueuePackageModel] = Field(default_factory=list)
+    straightConveyor: list[InboundConveyorPackageModel] = Field(default_factory=list)
+    loopConveyor: list[InboundConveyorPackageModel] = Field(default_factory=list)
+    bins: list[BinRuntimeModel] = Field(default_factory=list)
+    persistentHoldActive: bool = False
+    saturationTicks: int = 0
+
+
 class QueueOrderModel(BaseModel):
     id: str
     itemType: str
@@ -506,6 +533,7 @@ class FrameResponse(BaseModel):
     robots: list[RobotModel]
     workers: list[WorkerModel]
     inboundQueue: list[QueuePackageModel]
+    inboundFlow: InboundFlowModel
     stagedInbound: list[QueuePackageModel]
     outboundQueue: list[QueueOrderModel]
     primaryRacks: list[CompactRackModel]
@@ -521,6 +549,7 @@ class DashboardResponse(BaseModel):
     primaryRacks: list[RackModel]
     bufferRacks: list[RackModel]
     inboundQueue: list[QueuePackageModel]
+    inboundFlow: InboundFlowModel
     stagedInbound: list[QueuePackageModel]
     outboundQueue: list[QueueOrderModel]
     waitingInbound: list[QueuePackageModel]

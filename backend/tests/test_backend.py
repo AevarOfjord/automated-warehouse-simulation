@@ -48,6 +48,7 @@ def test_frame_endpoint_advances_simulation() -> None:
     assert "dockModes" in payload
     assert payload["currentTick"] == 10
     assert len(payload["robots"]) == 8
+    assert "inboundFlow" in payload
     assert isinstance(payload["primaryRacks"], list)
     assert payload["primaryRacks"][0]["id"] == "L1R1"
 
@@ -73,6 +74,7 @@ def test_dashboard_endpoint_contains_metrics_and_events() -> None:
     assert "storagePolicy" in payload
     assert "controlSummary" in payload
     assert "analyticsSummary" in payload
+    assert "inboundFlow" in payload
     assert "workers" in payload
     assert "safetySummary" in payload
     assert "exceptionSummary" in payload
@@ -559,11 +561,19 @@ def test_ready_chain_moves_commit_together_without_false_blocking() -> None:
 
 def test_robot_must_reach_pickup_cell_before_picking() -> None:
     simulation.reset()
+    simulation.tasks.clear()
+    simulation.outbound_queue.clear()
+    simulation.waiting_outbound.clear()
+    simulation.orders.clear()
     robot = simulation.robots[0]
-    task = simulation.tasks[0] if simulation.tasks else None
-    if task is None:
-        simulation._generate_stage_tasks()
-        task = next(task for task in simulation.tasks if task.status == "PENDING")
+    stored_item = next(
+        (slot["itemType"] for rack in simulation.primary_racks for slot in rack["slots"] if slot["packageId"]),
+        "A",
+    )
+    order = simulation._new_order(stored_item)
+    simulation.outbound_queue.append(order)
+    simulation._generate_retrieve_tasks()
+    task = next(task for task in simulation.tasks if task.order_id == order.id)
 
     task.pickup_cell = {"col": 3, "row": 14}
     task.deposit_cell = {"col": 4, "row": 8}
@@ -578,7 +588,7 @@ def test_robot_must_reach_pickup_cell_before_picking() -> None:
 
     assert robot.state == "TO_PICKUP"
     assert robot.action_timer == 0
-    assert task.package_id in simulation.inbound_queue
+    assert task.package_id in simulation.packages
     assert robot.carrying_package_id == ""
 
 
@@ -598,64 +608,96 @@ def test_shared_truck_dock_queue_positions_map_across_bottom_bays() -> None:
     assert pickup_cell["row"] == 28
 
 
-def test_inbound_packages_stage_before_store_tasks_are_created() -> None:
+def test_inbound_worker_unloads_to_straight_conveyor_and_labels_package() -> None:
     simulation.reset()
-    simulation.tasks.clear()
-
     package_id = simulation.inbound_queue[0]
-    simulation._generate_stage_tasks()
-    stage_task = next(task for task in simulation.tasks if task.package_id == package_id)
-
-    assert stage_task.type == "STAGE"
-
-    simulation.tasks.clear()
-    simulation._generate_store_tasks()
-    assert all(task.package_id != package_id for task in simulation.tasks)
-
-
-def test_stage_task_completion_moves_package_into_receiving_staging_queue() -> None:
-    simulation.reset()
-    simulation.tasks.clear()
-    simulation.staged_inbound.clear()
-
-    package_id = simulation.inbound_queue[0]
+    simulation._advance_inbound_flow()
     package = simulation.packages[package_id]
-    robot = simulation.robots[0]
-    task = simulation._generate_stage_tasks() or next(task for task in simulation.tasks if task.package_id == package_id)
-    task = next(task for task in simulation.tasks if task.package_id == package_id)
-    task.pickup_cell = dict(robot.cell)
-    task.deposit_cell = {"col": 3, "row": 12}
-    task.assigned_robot_id = robot.id
-    task.status = "ASSIGNED"
-    robot.task_id = task.id
-    robot.state = "TO_PICKUP"
-    robot.path = [dict(robot.cell)]
-    robot.planned_path = list(robot.path)
 
-    simulation._claim_package(robot, task)
-    simulation._complete_task(robot, task)
-
-    assert package.id in simulation.staged_inbound
-    assert package.id not in simulation.inbound_queue
-    assert package.inventory_state == "staged"
-    assert package.location == "RECEIVING_STAGE"
+    assert package_id not in simulation.inbound_queue
+    assert simulation.straight_conveyor_slots[-1] == package_id
+    assert package.location == "STRAIGHT_CONVEYOR"
+    assert package.labeled is True
+    assert package.scanned is False
 
 
-def test_store_tasks_pick_from_receiving_staging_after_stage_completion() -> None:
+def test_straight_conveyor_scans_before_loop_injection() -> None:
     simulation.reset()
-    simulation.tasks.clear()
+    package_id = simulation.inbound_queue[0]
+    simulation._advance_inbound_flow()
+    simulation._advance_inbound_flow()
+    package = simulation.packages[package_id]
+
+    assert package.scanned is True
+    assert package.location == "STRAIGHT_CONVEYOR"
+    assert simulation.straight_conveyor_slots[-2] == package_id
+
+
+def test_loop_waits_when_injection_cell_is_blocked() -> None:
+    simulation.reset()
     simulation.inbound_queue.clear()
-    simulation.staged_inbound.clear()
-    simulation.stow_ready_queue.clear()
+    blocker = simulation._new_package("B", "LOOP_CONVEYOR")
+    candidate = simulation._new_package("A", "STRAIGHT_CONVEYOR")
+    simulation.loop_conveyor_slots[simulation.loop_entry_index] = blocker.id
+    simulation.straight_conveyor_slots[0] = candidate.id
 
-    package = simulation._new_package("A", "RECEIVING_STAGE", inventory_state="staged")
-    simulation._enqueue_package(simulation.stow_ready_queue, package.id)
+    simulation._advance_straight_conveyor()
 
-    simulation._generate_store_tasks()
+    assert simulation.straight_conveyor_slots[0] == candidate.id
+    assert simulation.loop_conveyor_slots[simulation.loop_entry_index] == blocker.id
 
-    task = next(task for task in simulation.tasks if task.package_id == package.id)
-    assert task.type == "STORE"
-    assert len(task.pickup_options) > 0
+
+def test_loop_package_drops_into_selected_generic_bin() -> None:
+    simulation.reset()
+    simulation.inbound_queue.clear()
+    package = simulation._new_package("A", "LOOP_CONVEYOR")
+    target_bin = next(bin_def for bin_def in simulation.warehouse["bins"] if bin_def["id"] == "BIN-1")
+    simulation.loop_conveyor_slots[simulation.bin_loop_index[target_bin["id"]]] = package.id
+
+    simulation._advance_loop_conveyor()
+
+    assert simulation.bin_queues[target_bin["id"]] == [package.id]
+    assert simulation.packages[package.id].location == "BIN"
+    assert simulation.packages[package.id].bin_id == target_bin["id"]
+
+
+def test_loop_recirculates_when_all_bins_are_full() -> None:
+    simulation.reset()
+    simulation.inbound_queue.clear()
+    for bin_id, bin_def in simulation.bin_definitions.items():
+        for _ in range(bin_def["capacity"]):
+            filler = simulation._new_package("A", "BIN")
+            filler.bin_id = bin_id
+            simulation.bin_queues[bin_id].append(filler.id)
+
+    package = simulation._new_package("B", "LOOP_CONVEYOR")
+    start_index = 0
+    simulation.loop_conveyor_slots[start_index] = package.id
+
+    simulation._advance_loop_conveyor()
+
+    assert package.id not in {pkg_id for queue in simulation.bin_queues.values() for pkg_id in queue}
+    assert package.id in simulation.loop_conveyor_slots
+    assert simulation.packages[package.id].location == "LOOP_CONVEYOR"
+
+
+def test_persistent_saturation_holds_packages_at_dock() -> None:
+    simulation.reset()
+    for bin_id, bin_def in simulation.bin_definitions.items():
+        for _ in range(bin_def["capacity"]):
+            filler = simulation._new_package("A", "BIN")
+            filler.bin_id = bin_id
+            simulation.bin_queues[bin_id].append(filler.id)
+
+    held_package_id = simulation.inbound_queue[0]
+    for _ in range(simulation.persistent_inbound_hold_threshold):
+        simulation._update_inbound_saturation_state()
+
+    simulation._unload_inbound_package_to_conveyor()
+
+    assert simulation.persistent_inbound_hold is True
+    assert held_package_id in simulation.inbound_queue
+    assert held_package_id not in simulation.straight_conveyor_slots
 
 
 def test_dock_switches_mode_only_after_its_queue_clears() -> None:
@@ -673,25 +715,6 @@ def test_dock_switches_mode_only_after_its_queue_clears() -> None:
     assert any(mode == "pickup" for mode in pickup_modes.values())
 
 
-def test_cross_dock_task_removes_package_from_waiting_inbound() -> None:
-    simulation.reset()
-    simulation.tasks.clear()
-    simulation.inbound_queue.clear()
-    simulation.outbound_queue.clear()
-    simulation.waiting_inbound.clear()
-
-    package = simulation._new_package("A", "TRUCK_DELIVERY")
-    simulation.inbound_queue.append(package.id)
-    simulation._ensure_waiting_inbound(package.id)
-    simulation.outbound_queue.append(simulation._new_order("A"))
-
-    simulation._generate_cross_dock_tasks()
-
-    cross_dock_task = next(task for task in simulation.tasks if task.type == "CROSS_DOCK")
-    assert cross_dock_task.package_id == package.id
-    assert package.id not in simulation.waiting_inbound
-
-
 def test_dashboard_snapshot_ignores_stale_waiting_inbound_ids() -> None:
     simulation.reset()
     stale_package_id = simulation.inbound_queue[0]
@@ -701,6 +724,18 @@ def test_dashboard_snapshot_ignores_stale_waiting_inbound_ids() -> None:
     payload = simulation.dashboard_snapshot()
 
     assert all(entry["id"] != stale_package_id for entry in payload["waitingInbound"])
+
+
+def test_dashboard_snapshot_exposes_phase2_inbound_flow_state() -> None:
+    simulation.reset()
+    simulation._advance_inbound_flow()
+
+    payload = simulation.dashboard_snapshot()
+
+    assert "inboundFlow" in payload
+    assert "straightConveyor" in payload["inboundFlow"]
+    assert "loopConveyor" in payload["inboundFlow"]
+    assert len(payload["inboundFlow"]["bins"]) == 15
 
 
 def test_outbound_demand_creates_structured_order_records() -> None:
@@ -943,9 +978,17 @@ def test_low_battery_robot_diverts_to_charge_and_recovers() -> None:
 def test_faulted_robot_releases_task_and_recovers() -> None:
     simulation.reset()
     simulation.tasks.clear()
+    simulation.outbound_queue.clear()
+    simulation.orders.clear()
     robot = simulation.robots[0]
-    simulation._generate_stage_tasks()
-    task = next(task for task in simulation.tasks if task.status == "PENDING")
+    stored_item = next(
+        (slot["itemType"] for rack in simulation.primary_racks for slot in rack["slots"] if slot["packageId"]),
+        "A",
+    )
+    order = simulation._new_order(stored_item)
+    simulation.outbound_queue.append(order)
+    simulation._generate_retrieve_tasks()
+    task = next(task for task in simulation.tasks if task.order_id == order.id)
     task.pickup_cell = {"col": 3, "row": 14}
     task.deposit_cell = {"col": 3, "row": 12}
     task.assigned_robot_id = robot.id

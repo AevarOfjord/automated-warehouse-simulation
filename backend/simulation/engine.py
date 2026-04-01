@@ -48,6 +48,7 @@ PICK_SERVICE_DURATION = 8
 PACK_SERVICE_DURATION = 10
 SHIPPING_SERVICE_DURATION = 6
 EXCEPTION_SERVICE_DURATION = 10
+INBOUND_UNLOAD_INTERVAL = 2
 INITIAL_STOCK_PER_RACK = 2
 INITIAL_INBOUND_QUEUE = 5
 REPLENISHMENT_THRESHOLD = 2
@@ -100,6 +101,10 @@ class PackageRecord:
     waiting_logged: bool = False
     storage_class: str = ""
     exception_return_queue: str = ""
+    labeled: bool = False
+    scanned: bool = False
+    bin_id: str = ""
+    loop_cycles: int = 0
 
 
 @dataclass
@@ -278,6 +283,37 @@ class WarehouseSimulation:
             "stockoutRisks": [],
         }
         self.inbound_queue: list[str] = []
+        straight_conveyor = next(conveyor for conveyor in self.warehouse["conveyors"] if conveyor["id"] == "CONV-INBOUND")
+        loop_conveyor = next(conveyor for conveyor in self.warehouse["conveyors"] if conveyor["id"] == "CONV-LOOP")
+        self.straight_conveyor_cells = [dict(cell) for cell in straight_conveyor["cells"]]
+        self.loop_conveyor_cells = [dict(cell) for cell in loop_conveyor["cells"]]
+        self.straight_conveyor_slots = [""] * len(self.straight_conveyor_cells)
+        self.loop_conveyor_slots = [""] * len(self.loop_conveyor_cells)
+        self.straight_label_gate = dict(straight_conveyor["labelGateCell"])
+        self.straight_scan_gate = dict(straight_conveyor["scanGateCell"])
+        self.loop_entry_index = next(
+            index
+            for index, cell in enumerate(self.loop_conveyor_cells)
+            if cell == self.straight_conveyor_cells[0]
+        )
+        self.bin_definitions = {bin_def["id"]: bin_def for bin_def in self.warehouse["bins"]}
+        self.bin_queues: dict[str, list[str]] = {bin_id: [] for bin_id in self.bin_definitions}
+        self.bin_id_by_face = {
+            (bin_def["conveyorFace"]["col"], bin_def["conveyorFace"]["row"]): bin_def["id"]
+            for bin_def in self.warehouse["bins"]
+        }
+        self.bin_loop_index = {
+            bin_def["id"]: next(
+                index
+                for index, cell in enumerate(self.loop_conveyor_cells)
+                if cell == bin_def["conveyorFace"]
+            )
+            for bin_def in self.warehouse["bins"]
+        }
+        self.inbound_unload_cooldown = 0
+        self.inbound_saturation_ticks = 0
+        self.persistent_inbound_hold = False
+        self.persistent_inbound_hold_threshold = max(8, len(self.loop_conveyor_cells))
         self.staged_inbound: list[str] = []
         self.stow_queue: list[str] = []
         self.stow_ready_queue: list[str] = []
@@ -827,6 +863,7 @@ class WarehouseSimulation:
             "robots": [self._robot_snapshot(robot) for robot in self.robots],
             "workers": [self._worker_snapshot(worker) for worker in self.workers],
             "inboundQueue": [self._package_queue_item(package_id) for package_id in self.inbound_queue],
+            "inboundFlow": self._inbound_flow_snapshot(),
             "stagedInbound": [self._package_queue_item(package_id) for package_id in self.staged_inbound if package_id in self.packages],
             "outboundQueue": [self._order_queue_item(order) for order in self.outbound_queue],
             "primaryRacks": [self._compact_rack_snapshot(rack) for rack in self.primary_racks],
@@ -847,6 +884,7 @@ class WarehouseSimulation:
             "primaryRacks": [self._rack_snapshot(rack) for rack in self.primary_racks],
             "bufferRacks": [self._rack_snapshot(rack) for rack in self.buffer_racks],
             "inboundQueue": [self._package_queue_item(package_id) for package_id in self.inbound_queue if package_id in self.packages],
+            "inboundFlow": self._inbound_flow_snapshot(),
             "stagedInbound": [self._package_queue_item(package_id) for package_id in self.staged_inbound if package_id in self.packages],
             "outboundQueue": [self._order_queue_item(order) for order in self.outbound_queue],
             "waitingInbound": [self._package_queue_item(package_id) for package_id in self.waiting_inbound if package_id in self.packages],
@@ -907,6 +945,7 @@ class WarehouseSimulation:
             outbound_mean = self.outbound_mean_seconds + (1.0 if self.degraded_throughput_mode else 0.0)
             self.next_outbound_tick = self.current_tick + self._next_interval_ticks(outbound_mean)
 
+        self._advance_inbound_flow()
         self._update_worker_crossings()
         self.control_system.pre_motion_step()
 
@@ -964,6 +1003,149 @@ class WarehouseSimulation:
         self.outbound_queue.append(order)
         self._push_event("info", "order", f"Multi-line outbound order queued: {n_lines} items ({order.id})")
 
+    def _advance_inbound_flow(self) -> None:
+        self._advance_loop_conveyor()
+        self._advance_straight_conveyor()
+        self._update_inbound_saturation_state()
+        self._unload_inbound_package_to_conveyor()
+        self._apply_straight_conveyor_gates()
+        self._update_inbound_saturation_state()
+
+    def _advance_straight_conveyor(self) -> None:
+        if not self.straight_conveyor_slots:
+            return
+
+        head_package_id = self.straight_conveyor_slots[0]
+        if head_package_id and not self.loop_conveyor_slots[self.loop_entry_index]:
+            self.straight_conveyor_slots[0] = ""
+            self.loop_conveyor_slots[self.loop_entry_index] = head_package_id
+            package = self.packages.get(head_package_id)
+            if package is not None:
+                package.location = "LOOP_CONVEYOR"
+            self._push_event("info", "inbound", f"Package {head_package_id} injected from straight conveyor onto the loop")
+
+        for index in range(1, len(self.straight_conveyor_slots)):
+            package_id = self.straight_conveyor_slots[index]
+            if not package_id or self.straight_conveyor_slots[index - 1]:
+                continue
+            self.straight_conveyor_slots[index - 1] = package_id
+            self.straight_conveyor_slots[index] = ""
+
+    def _advance_loop_conveyor(self) -> None:
+        if not self.loop_conveyor_slots:
+            return
+
+        for index, package_id in list(enumerate(self.loop_conveyor_slots)):
+            if not package_id:
+                continue
+            target_bin_id = self._selected_bin_for_loop_position(index)
+            current_bin_id = self._bin_id_for_loop_position(index)
+            if not target_bin_id or current_bin_id != target_bin_id:
+                continue
+            self.loop_conveyor_slots[index] = ""
+            self.bin_queues[current_bin_id].append(package_id)
+            package = self.packages.get(package_id)
+            if package is not None:
+                package.location = "BIN"
+                package.bin_id = current_bin_id
+                package.queue_entered_at = self.current_tick
+            self._push_event("info", "inbound", f"Package {package_id} dropped into {current_bin_id}")
+
+        if "" not in self.loop_conveyor_slots:
+            return
+
+        gap_index = self.loop_conveyor_slots.index("")
+        index = (gap_index - 1) % len(self.loop_conveyor_slots)
+        for _ in range(len(self.loop_conveyor_slots) - 1):
+            package_id = self.loop_conveyor_slots[index]
+            next_index = (index + 1) % len(self.loop_conveyor_slots)
+            if package_id and not self.loop_conveyor_slots[next_index]:
+                self.loop_conveyor_slots[next_index] = package_id
+                self.loop_conveyor_slots[index] = ""
+                package = self.packages.get(package_id)
+                if package is not None:
+                    package.location = "LOOP_CONVEYOR"
+                    if next_index == 0 and index == len(self.loop_conveyor_slots) - 1:
+                        package.loop_cycles += 1
+            index = (index - 1) % len(self.loop_conveyor_slots)
+
+    def _unload_inbound_package_to_conveyor(self) -> None:
+        if self.inbound_unload_cooldown > 0:
+            self.inbound_unload_cooldown -= 1
+            return
+        if self.persistent_inbound_hold or not self.inbound_queue or self.straight_conveyor_slots[-1]:
+            return
+
+        package_id = self.inbound_queue.pop(0)
+        self.straight_conveyor_slots[-1] = package_id
+        package = self.packages.get(package_id)
+        if package is not None:
+            package.location = "STRAIGHT_CONVEYOR"
+            package.queue_entered_at = self.current_tick
+        self.inbound_unload_cooldown = INBOUND_UNLOAD_INTERVAL
+        self._push_event("info", "inbound", f"Receiving worker placed {package_id} on the straight conveyor")
+
+    def _apply_straight_conveyor_gates(self) -> None:
+        for index, package_id in enumerate(self.straight_conveyor_slots):
+            if not package_id:
+                continue
+            package = self.packages.get(package_id)
+            if package is None:
+                continue
+            cell = self.straight_conveyor_cells[index]
+            if cell == self.straight_label_gate and not package.labeled:
+                package.labeled = True
+                self._push_event("info", "inbound", f"Package {package.id} received its inbound label")
+            if cell == self.straight_scan_gate and not package.scanned:
+                package.scanned = True
+                self._push_event("info", "inbound", f"Package {package.id} was scanned into the system")
+
+    def _update_inbound_saturation_state(self) -> None:
+        has_free_bin = any(self._bin_has_capacity(bin_id) for bin_id in self.bin_queues)
+        saturation_active = (not has_free_bin) and any(
+            [
+                *[bool(package_id) for package_id in self.straight_conveyor_slots],
+                *[bool(package_id) for package_id in self.loop_conveyor_slots],
+                bool(self.inbound_queue),
+            ]
+        )
+        if saturation_active:
+            self.inbound_saturation_ticks += 1
+        else:
+            self.inbound_saturation_ticks = 0
+
+        hold_active = self.inbound_saturation_ticks >= self.persistent_inbound_hold_threshold
+        if hold_active == self.persistent_inbound_hold:
+            return
+        self.persistent_inbound_hold = hold_active
+        if hold_active:
+            self._push_event("warning", "inbound", "Inbound saturation persisted; workers are holding packages at the dock")
+        else:
+            self._push_event("success", "inbound", "Inbound saturation cleared; dock unloading resumed")
+
+    def _bin_id_for_loop_position(self, loop_index: int) -> str:
+        cell = self.loop_conveyor_cells[loop_index]
+        return self.bin_id_by_face.get((cell["col"], cell["row"]), "")
+
+    def _selected_bin_for_loop_position(self, loop_index: int) -> str:
+        available_bins = [bin_id for bin_id in self.bin_queues if self._bin_has_capacity(bin_id)]
+        if not available_bins:
+            return ""
+        return min(
+            available_bins,
+            key=lambda bin_id: (
+                len(self.bin_queues[bin_id]),
+                self._loop_forward_distance(loop_index, self.bin_loop_index[bin_id]),
+                bin_id,
+            ),
+        )
+
+    def _loop_forward_distance(self, start_index: int, end_index: int) -> int:
+        return (end_index - start_index) % len(self.loop_conveyor_slots)
+
+    def _bin_has_capacity(self, bin_id: str) -> bool:
+        return len(self.bin_queues[bin_id]) < self.bin_definitions[bin_id]["capacity"]
+
     def _generate_store_tasks(self) -> None:
         stow_station = self._station("stow")
         for package_id in list(self.stow_ready_queue):
@@ -993,69 +1175,10 @@ class WarehouseSimulation:
             self._request_replan()
 
     def _generate_stage_tasks(self) -> None:
-        service_cells = self.warehouse["receivingStaging"]["serviceCells"]
-        next_stage_slot = len(self.staged_inbound) + sum(1 for task in self.tasks if task.type == "STAGE" and task.status != "DONE")
-
-        for package_id in list(self.inbound_queue):
-            if self._task_exists_for_package(package_id):
-                continue
-            if next_stage_slot >= len(service_cells):
-                break
-            package = self.packages[package_id]
-            pickup_cell = self._truck_delivery_cell_for_package(package.id)
-            if pickup_cell is None:
-                continue
-            deposit_cell = dict(service_cells[next_stage_slot])
-            self._register_task(
-                TaskRecord(
-                    id=self._next_task_id(),
-                    type="STAGE",
-                    item_type=package.item_type,
-                    package_id=package.id,
-                    pickup_options=[dict(pickup_cell)],
-                    deposit_options=[deposit_cell],
-                    created_at=self.current_tick,
-                )
-            )
-            next_stage_slot += 1
-            self._request_replan()
+        return
 
     def _generate_cross_dock_tasks(self) -> None:
-        pick_station = self._station("pick")
-        for order in list(self.outbound_queue):
-            if order.status not in {"queued", "allocated"}:
-                continue
-            if self._task_exists_for_order(order.id):
-                continue
-            package = next(
-                (
-                    self.packages[package_id]
-                    for package_id in self.inbound_queue
-                    if self.packages[package_id].item_type == order.item_type and not self._task_exists_for_package(package_id)
-                ),
-                None,
-            )
-            if not package:
-                continue
-            pickup_cell = self._truck_delivery_cell_for_package(package.id)
-            if pickup_cell is None:
-                continue
-            self._mark_order_allocated(order)
-            self._set_package_inventory_state(package, "reserved")
-            self._register_task(
-                TaskRecord(
-                    id=self._next_task_id(),
-                    type="CROSS_DOCK",
-                    item_type=order.item_type,
-                    package_id=package.id,
-                    order_id=order.id,
-                    pickup_options=[dict(pickup_cell)],
-                    deposit_options=[dict(cell) for cell in pick_station.service_cells],
-                    created_at=self.current_tick,
-                )
-            )
-            self._remove_waiting_inbound(package.id)
-            self._request_replan()
+        return
 
     def _generate_retrieve_tasks(self) -> None:
         pick_station = self._station("pick")
@@ -2819,6 +2942,50 @@ class WarehouseSimulation:
     def _package_queue_item(self, package_id: str) -> dict:
         package = self.packages[package_id]
         return {"id": package.id, "itemType": package.item_type}
+
+    def _conveyor_occupancy_snapshot(self, cells: list[dict], slots: list[str]) -> list[dict[str, Any]]:
+        occupancy: list[dict[str, Any]] = []
+        for index, package_id in enumerate(slots):
+            if not package_id or package_id not in self.packages:
+                continue
+            package = self.packages[package_id]
+            occupancy.append(
+                {
+                    "id": package.id,
+                    "itemType": package.item_type,
+                    "cell": dict(cells[index]),
+                    "labeled": package.labeled,
+                    "scanned": package.scanned,
+                    "loopCycles": package.loop_cycles,
+                }
+            )
+        return occupancy
+
+    def _bin_snapshot(self) -> list[dict[str, Any]]:
+        snapshots: list[dict[str, Any]] = []
+        for bin_id, bin_def in self.bin_definitions.items():
+            queue = self.bin_queues[bin_id]
+            snapshots.append(
+                {
+                    "id": bin_id,
+                    "label": bin_def["label"],
+                    "cell": dict(bin_def["cell"]),
+                    "capacity": bin_def["capacity"],
+                    "load": len(queue),
+                    "queuePreview": [self._package_queue_item(package_id) for package_id in queue if package_id in self.packages],
+                }
+            )
+        return snapshots
+
+    def _inbound_flow_snapshot(self) -> dict[str, Any]:
+        return {
+            "dockHold": [self._package_queue_item(package_id) for package_id in self.inbound_queue if package_id in self.packages],
+            "straightConveyor": self._conveyor_occupancy_snapshot(self.straight_conveyor_cells, self.straight_conveyor_slots),
+            "loopConveyor": self._conveyor_occupancy_snapshot(self.loop_conveyor_cells, self.loop_conveyor_slots),
+            "bins": self._bin_snapshot(),
+            "persistentHoldActive": self.persistent_inbound_hold,
+            "saturationTicks": self.inbound_saturation_ticks,
+        }
 
     def _order_queue_item(self, order: OrderRecord) -> dict:
         return {"id": order.id, "itemType": order.item_type, "status": order.status, "priority": order.priority}

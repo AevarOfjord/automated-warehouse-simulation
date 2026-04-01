@@ -160,7 +160,14 @@ button {
   padding: 12px;
 }
 
+.canvas-viewport {
+  width: 100%;
+  display: flex;
+  justify-content: center;
+}
+
 .canvas-wrapper {
+  box-sizing: border-box;
   overflow: hidden;
   border-radius: 16px;
   background: linear-gradient(180deg, rgba(255, 255, 255, 0.78), rgba(255, 248, 238, 0.62));
@@ -168,8 +175,8 @@ button {
   border: 1px solid rgba(211, 200, 181, 0.9);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.7);
   display: grid;
-  width: 100%;
-  aspect-ratio: 1104 / 456;
+  max-width: 100%;
+  flex: 0 0 auto;
 }
 
 canvas {
