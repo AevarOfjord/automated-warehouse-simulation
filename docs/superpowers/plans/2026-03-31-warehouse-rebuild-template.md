@@ -15,8 +15,13 @@
 **Status as of April 1, 2026**
 
 - Phase 1 static layout is complete in code and covered by tests.
-- Phase 2 is the next active implementation target.
-- Some Phase 2 and Phase 3 behavior exists in partial form in the simulator, but this document treats Phase 2 as the next formal milestone to complete end-to-end.
+- Phase 2 inbound conveyor and bin mechanics are complete.
+- Phase 3 robot storage flow is the next active milestone.
+- The simulator now renders live Phase 2 inbound state on the floor:
+  - package positions on the straight conveyor
+  - package positions on the loop conveyor
+  - visible `E/F/G` bin slot occupancy using the front-pick rule
+- The backend snapshot now exposes exact occupied bin cells, so visible `E/F/G` slot state is part of the runtime contract rather than renderer-only inference.
 
 ---
 
@@ -477,16 +482,25 @@ Explicitly excluded:
 
 ### Phase 2: Inbound Conveyor And Bin Mechanics
 
-**Status:** Next active phase
+**Status:** Complete
 
-What Phase 2 must formalize against the now-fixed Phase 1 geometry:
+What Phase 2 formalized against the fixed Phase 1 geometry:
 
-- worker dock pickup, turn, and conveyor placement
+- worker dock pickup, turn, and conveyor placement at the event/model layer
 - label gate and inbound scan gate event order
 - loop merge timing and blocked-entry waiting
 - loop-to-bin assignment using the current 18-bin stack
 - bin occupancy and compaction behavior as visible `E/F/G -> F/G` shifts
 - dock-side hold when persistent loop/bin saturation occurs
+
+Implemented inside Phase 2:
+
+- inbound packages render on the straight conveyor
+- inbound packages render on the loop conveyor
+- bins render per-slot occupancy using the queue order and front-pick rule
+- visible bin compaction now matches the backend queue state
+- backend snapshots expose exact occupied bin cells
+- persistent inbound hold clears when bin capacity returns
 
 Add:
 
@@ -507,6 +521,8 @@ Add:
 - saturation behavior is stable
 
 ### Phase 3: Robot Storage Flow
+
+**Status:** Next active phase
 
 Add:
 

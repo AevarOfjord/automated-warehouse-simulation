@@ -521,6 +521,73 @@ function drawStagedInbound(ctx, items, receivingStaging) {
   });
 }
 
+function drawPackageMarker(ctx, cell, itemType, { inset = 6, rounded = false } = {}) {
+  if (!cell || !itemType) {
+    return;
+  }
+
+  const size = GRID.CELL_SIZE - inset * 2;
+  const x = cell.col * GRID.CELL_SIZE + inset;
+  const y = cell.row * GRID.CELL_SIZE + inset;
+
+  ctx.fillStyle = ITEM_COLORS[itemType] ?? COLORS.textSecondary;
+  if (rounded) {
+    ctx.beginPath();
+    ctx.arc(cell.col * GRID.CELL_SIZE + GRID.CELL_SIZE / 2, cell.row * GRID.CELL_SIZE + GRID.CELL_SIZE / 2, size / 2, 0, Math.PI * 2);
+    ctx.fill();
+  } else {
+    ctx.fillRect(x, y, size, size);
+  }
+  ctx.strokeStyle = withAlpha('#000000', 0.25);
+  ctx.lineWidth = 1;
+  if (rounded) {
+    ctx.beginPath();
+    ctx.arc(cell.col * GRID.CELL_SIZE + GRID.CELL_SIZE / 2, cell.row * GRID.CELL_SIZE + GRID.CELL_SIZE / 2, size / 2, 0, Math.PI * 2);
+    ctx.stroke();
+  } else {
+    ctx.strokeRect(x, y, size, size);
+  }
+}
+
+function drawInboundFlow(ctx, inboundFlow, warehouse) {
+  if (!inboundFlow || !warehouse) {
+    return;
+  }
+
+  ctx.save();
+
+  for (const pkg of inboundFlow.straightConveyor ?? []) {
+    drawPackageMarker(ctx, pkg.cell, pkg.itemType, { inset: 6 });
+  }
+
+  for (const pkg of inboundFlow.loopConveyor ?? []) {
+    drawPackageMarker(ctx, pkg.cell, pkg.itemType, { inset: 7, rounded: true });
+  }
+
+  const runtimeBinsById = new Map((inboundFlow.bins ?? []).map((bin) => [bin.id, bin]));
+  for (const binDef of warehouse.bins ?? []) {
+    const runtime = runtimeBinsById.get(binDef.id);
+    if (!runtime) {
+      continue;
+    }
+    const occupiedSlots = runtime.occupiedSlots?.length
+      ? runtime.occupiedSlots
+      : (runtime.queuePreview ?? []).map((item, index) => ({
+          ...item,
+          cell: (binDef.cells ?? [])[Math.max(0, (binDef.cells ?? []).length - 1 - index)],
+        }));
+    for (const item of occupiedSlots) {
+      const cell = item.cell;
+      if (!cell || !item) {
+        continue;
+      }
+      drawPackageMarker(ctx, cell, item.itemType, { inset: 7 });
+    }
+  }
+
+  ctx.restore();
+}
+
 function drawPaths(ctx, robots) {
   for (const robot of robots) {
     const path = robot.plannedPath;
@@ -704,6 +771,7 @@ export function drawDynamicScene(ctx, state) {
   drawCongestionHeatmap(ctx, state.congestionHeatmap ?? []);
   drawDockQueue(ctx, state.inboundQueue, state.warehouse.truckDocks, state.dockModes ?? {});
   drawStagedInbound(ctx, state.stagedInbound ?? [], state.warehouse.receivingStaging);
+  drawInboundFlow(ctx, state.inboundFlow, state.warehouse);
   drawOutboundOrders(ctx, state.outboundQueue, state.warehouse.truckDocks, state.dockModes ?? {});
   drawPaths(ctx, state.robots);
   drawGoalMarkers(ctx, state.robots);
@@ -749,6 +817,7 @@ export function selectInterpolatedRenderState(frameState, dashboardState, timest
     simulationSeconds: currentSnapshot.simulationSeconds,
     dockModes: currentSnapshot.dockModes ?? dashboardState.dockModes ?? {},
     warehouse: dashboardState.warehouse,
+    inboundFlow: currentSnapshot.inboundFlow ?? dashboardState.inboundFlow ?? null,
     primaryRacks: dashboardState.primaryRacks,
     bufferRacks: dashboardState.bufferRacks,
     congestionHeatmap: dashboardState.congestionHeatmap ?? [],

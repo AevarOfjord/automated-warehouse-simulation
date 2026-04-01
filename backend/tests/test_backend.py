@@ -739,6 +739,28 @@ def test_persistent_saturation_holds_packages_at_dock() -> None:
     assert held_package_id not in simulation.straight_conveyor_slots
 
 
+def test_persistent_saturation_hold_clears_after_capacity_returns() -> None:
+    simulation.reset()
+    for bin_id, bin_def in simulation.bin_definitions.items():
+        for _ in range(bin_def["capacity"]):
+            filler = simulation._new_package("A", "BIN")
+            filler.bin_id = bin_id
+            simulation.bin_queues[bin_id].append(filler.id)
+
+    for _ in range(simulation.persistent_inbound_hold_threshold):
+        simulation._update_inbound_saturation_state()
+
+    assert simulation.persistent_inbound_hold is True
+
+    freed_bin = "BIN-1"
+    freed_package_id = simulation.bin_queues[freed_bin].pop()
+    simulation.packages[freed_package_id].bin_id = ""
+    simulation._update_inbound_saturation_state()
+
+    assert simulation.persistent_inbound_hold is False
+    assert simulation.inbound_saturation_ticks == 0
+
+
 def test_dock_switches_mode_only_after_its_queue_clears() -> None:
     simulation.reset()
     simulation.inbound_queue[:] = [simulation.inbound_queue[0]]
@@ -775,6 +797,32 @@ def test_dashboard_snapshot_exposes_phase2_inbound_flow_state() -> None:
     assert "straightConveyor" in payload["inboundFlow"]
     assert "loopConveyor" in payload["inboundFlow"]
     assert len(payload["inboundFlow"]["bins"]) == 18
+
+
+def test_dashboard_snapshot_exposes_bin_slot_occupancy_cells() -> None:
+    simulation.reset()
+    simulation.bin_queues["BIN-1"].clear()
+
+    front = simulation._new_package("A", "BIN", inventory_state="staged")
+    mid = simulation._new_package("B", "BIN", inventory_state="staged")
+    rear = simulation._new_package("C", "BIN", inventory_state="staged")
+    for package in (front, mid, rear):
+        package.bin_id = "BIN-1"
+    simulation.bin_queues["BIN-1"] = [front.id, mid.id, rear.id]
+
+    payload = simulation.dashboard_snapshot()
+    runtime_bin = next(entry for entry in payload["inboundFlow"]["bins"] if entry["id"] == "BIN-1")
+
+    assert runtime_bin["queuePreview"] == [
+        {"id": front.id, "itemType": "A"},
+        {"id": mid.id, "itemType": "B"},
+        {"id": rear.id, "itemType": "C"},
+    ]
+    assert runtime_bin["occupiedSlots"] == [
+        {"id": front.id, "itemType": "A", "cell": {"col": 6, "row": 6}},
+        {"id": mid.id, "itemType": "B", "cell": {"col": 5, "row": 6}},
+        {"id": rear.id, "itemType": "C", "cell": {"col": 4, "row": 6}},
+    ]
 
 
 def test_outbound_demand_creates_structured_order_records() -> None:

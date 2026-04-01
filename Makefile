@@ -49,7 +49,27 @@ run:
 	@test -x "$(VENV_DIR)/bin/python" || { echo "Error: $(VENV_DIR) is missing. Run 'make install' first."; exit 1; }
 	@test -d node_modules || { echo "Error: node_modules is missing. Run 'make install' first."; exit 1; }
 	@echo "Starting Python FastAPI backend and Vite frontend"
-	@bash -lc 'set -euo pipefail; "$(VENV_DIR)/bin/python" -m uvicorn backend.app:app --host $(BACKEND_HOST) --port $(BACKEND_PORT) & server_pid=$$!; trap "kill $$server_pid" EXIT INT TERM; $(NPM) run dev -- --host $(HOST) --port $(PORT)'
+	@bash -lc 'set -euo pipefail; \
+		clear_port() { \
+			local port="$$1"; \
+			local pids; \
+			pids="$$(lsof -tiTCP:$$port -sTCP:LISTEN || true)"; \
+			if [[ -n "$$pids" ]]; then \
+				echo "Stopping existing listener(s) on port $$port: $$pids"; \
+				kill $$pids 2>/dev/null || true; \
+				sleep 1; \
+				pids="$$(lsof -tiTCP:$$port -sTCP:LISTEN || true)"; \
+				if [[ -n "$$pids" ]]; then \
+					echo "Force stopping listener(s) on port $$port: $$pids"; \
+					kill -9 $$pids 2>/dev/null || true; \
+				fi; \
+			fi; \
+		}; \
+		clear_port $(BACKEND_PORT); \
+		clear_port $(PORT); \
+		"$(VENV_DIR)/bin/python" -m uvicorn backend.app:app --host $(BACKEND_HOST) --port $(BACKEND_PORT) & server_pid=$$!; \
+		trap "kill $$server_pid" EXIT INT TERM; \
+		$(NPM) run dev -- --host $(HOST) --port $(PORT)'
 
 run-app:
 	@test -d node_modules || { echo "Error: node_modules is missing. Run 'make install' first."; exit 1; }

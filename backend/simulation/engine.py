@@ -2981,6 +2981,18 @@ class WarehouseSimulation:
         snapshots: list[dict[str, Any]] = []
         for bin_id, bin_def in self.bin_definitions.items():
             queue = self.bin_queues[bin_id]
+            cells = bin_def.get("cells", [])
+            occupied_slots = []
+            for index, package_id in enumerate(queue):
+                if package_id not in self.packages or index >= len(cells):
+                    continue
+                occupied_slots.append(
+                    {
+                        "id": package_id,
+                        "itemType": self.packages[package_id].item_type,
+                        "cell": dict(cells[len(cells) - 1 - index]),
+                    }
+                )
             snapshots.append(
                 {
                     "id": bin_id,
@@ -2989,6 +3001,7 @@ class WarehouseSimulation:
                     "capacity": bin_def["capacity"],
                     "load": len(queue),
                     "queuePreview": [self._package_queue_item(package_id) for package_id in queue if package_id in self.packages],
+                    "occupiedSlots": occupied_slots,
                 }
             )
         return snapshots

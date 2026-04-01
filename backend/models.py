@@ -191,6 +191,12 @@ class QueuePackageModel(BaseModel):
     itemType: str
 
 
+class QueuePackageCellModel(BaseModel):
+    id: str
+    itemType: str
+    cell: CellModel
+
+
 class InboundConveyorPackageModel(BaseModel):
     id: str
     itemType: str
@@ -207,6 +213,7 @@ class BinRuntimeModel(BaseModel):
     capacity: int
     load: int
     queuePreview: list[QueuePackageModel] = Field(default_factory=list)
+    occupiedSlots: list[QueuePackageCellModel] = Field(default_factory=list)
 
 
 class InboundFlowModel(BaseModel):
