@@ -193,20 +193,6 @@ class TrafficManagementService:
                 )
             )
 
-        for zone in simulation.warehouse.get("workerPriorityCrossings", []):
-            policies.append(
-                ZonePolicy(
-                    id=zone["id"],
-                    label=zone["label"],
-                    zone_type="worker_priority_crossing",
-                    cells=[dict(cell) for cell in zone.get("cells", [])],
-                    max_robots=0,
-                    speed_multiplier=0.5,
-                    worker_priority=True,
-                    reservation_required=True,
-                )
-            )
-
         for zone in simulation.warehouse.get("slowZones", []):
             policies.append(
                 ZonePolicy(
@@ -218,20 +204,6 @@ class TrafficManagementService:
                     speed_multiplier=0.7,
                     worker_priority=False,
                     reservation_required=False,
-                )
-            )
-
-        for zone in simulation.warehouse.get("sharedAreas", []):
-            policies.append(
-                ZonePolicy(
-                    id=zone["id"],
-                    label=zone["label"],
-                    zone_type="shared_area",
-                    cells=[dict(cell) for cell in zone.get("cells", [])],
-                    max_robots=1,
-                    speed_multiplier=0.75,
-                    worker_priority=True,
-                    reservation_required=True,
                 )
             )
 

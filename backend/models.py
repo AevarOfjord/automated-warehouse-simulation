@@ -172,9 +172,7 @@ class WarehouseModel(BaseModel):
     chokePoints: list[CellModel] = Field(default_factory=list)
     parkingSpots: list[CellModel]
     storageLocationClasses: list[StorageLocationClassModel] = Field(default_factory=list)
-    workerPriorityCrossings: list[CellZoneModel] = Field(default_factory=list)
     slowZones: list[CellZoneModel] = Field(default_factory=list)
-    sharedAreas: list[CellZoneModel] = Field(default_factory=list)
     conveyors: list[ConveyorModel] = Field(default_factory=list)
     bins: list[BinModel] = Field(default_factory=list)
     transferLanes: list[TransferLanePairModel] = Field(default_factory=list)
@@ -312,11 +310,7 @@ class WorkerModel(BaseModel):
 
 
 class SafetySummaryModel(BaseModel):
-    activeCrossingId: Optional[str] = None
-    activeCrossingLabel: str = ""
     slowZoneLoad: int = 0
-    sharedAreaBlocks: int = 0
-    workerPriorityStops: int = 0
 
 
 class ExceptionSummaryModel(BaseModel):
@@ -512,7 +506,6 @@ class MetricsModel(BaseModel):
     avgWorkerUtilization: float = 0.0
     workerBottleneckTicks: int = 0
     manualExceptionsHandled: int = 0
-    workerPriorityStops: int = 0
 
 
 class EventModel(BaseModel):

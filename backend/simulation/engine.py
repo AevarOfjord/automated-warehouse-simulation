@@ -268,9 +268,6 @@ class WarehouseSimulation:
         self.next_inbound_tick = self._next_interval_ticks(self.inbound_mean_seconds)
         self.next_outbound_tick = self._next_interval_ticks(self.outbound_mean_seconds)
         self.next_fault_tick = self._next_interval_ticks(self.fault_mean_seconds)
-        self.next_worker_crossing_tick = self.worker_priority_crossing_interval
-        self.active_worker_crossing_id = ""
-        self.active_worker_crossing_until = -1
         self.packages: dict[str, PackageRecord] = {}
         self.orders: dict[str, OrderRecord] = {}
         self.demand_history: list[tuple[int, str]] = []
@@ -374,7 +371,6 @@ class WarehouseSimulation:
             "fleetHealthSummary": {},
             "workerBottleneckTicks": 0,
             "manualExceptionsHandled": 0,
-            "workerPriorityStops": 0,
             "workflowCounts": {
                 "received": 0,
                 "staged": 0,
@@ -946,7 +942,6 @@ class WarehouseSimulation:
             self.next_outbound_tick = self.current_tick + self._next_interval_ticks(outbound_mean)
 
         self._advance_inbound_flow()
-        self._update_worker_crossings()
         self.control_system.pre_motion_step()
 
         # Robot motion and action handling
@@ -1530,7 +1525,6 @@ class WarehouseSimulation:
         for robot, next_cell in ready_moves:
             if self._is_worker_priority_stop(robot, next_cell):
                 blocked.add(robot.id)
-                self.metrics["workerPriorityStops"] += 1
                 continue
 
             target_key = (next_cell["col"], next_cell["row"])
@@ -2495,27 +2489,6 @@ class WarehouseSimulation:
                 worker.break_remaining_ticks = self.worker_break_duration_ticks + (4 if worker.station_type == "pack" else 0)
                 self._push_event("info", "labor", f"{worker.name} stepped away from {worker.station_type} for a short break")
 
-    def _update_worker_crossings(self) -> None:
-        if self.active_worker_crossing_id and self.current_tick >= self.active_worker_crossing_until:
-            self._push_event("info", "safety", f"{self._active_crossing_label()} cleared")
-            self.active_worker_crossing_id = ""
-            self.active_worker_crossing_until = -1
-
-        if self.active_worker_crossing_id:
-            return
-
-        if self.current_tick < self.next_worker_crossing_tick:
-            return
-
-        crossings = self.warehouse.get("workerPriorityCrossings", [])
-        if not crossings:
-            return
-        crossing = self.generator.choice(crossings)
-        self.active_worker_crossing_id = crossing["id"]
-        self.active_worker_crossing_until = self.current_tick + self.worker_priority_crossing_duration
-        self.next_worker_crossing_tick = self.current_tick + self.worker_priority_crossing_interval + self.generator.randint(0, 10)
-        self._push_event("warning", "safety", f"{crossing['label']} is active; robots yield to worker movement")
-
     def _station_worker(self, station: StationRecord) -> Optional[WorkerRecord]:
         return next((worker for worker in self.workers if worker.station_id == station.id), None)
 
@@ -3098,11 +3071,7 @@ class WarehouseSimulation:
 
     def _safety_summary_snapshot(self) -> dict[str, Any]:
         return {
-            "activeCrossingId": self.active_worker_crossing_id or None,
-            "activeCrossingLabel": self._active_crossing_label(),
             "slowZoneLoad": sum(1 for robot in self.robots if self._is_slow_zone(robot.cell)),
-            "sharedAreaBlocks": sum(1 for station in self.stations if station.shared_area_blocked),
-            "workerPriorityStops": self.metrics["workerPriorityStops"],
         }
 
     def _exception_summary_snapshot(self) -> dict[str, Any]:
@@ -3244,41 +3213,9 @@ class WarehouseSimulation:
     def _dynamic_safety_cost(self, cell: dict) -> float:
         key = (cell["col"], cell["row"])
         cost = 0.0
-        if key in self._active_crossing_cells() or key in self._active_crossing_buffer_cells():
-            cost += 4.0
         if key in self._worker_cells():
             cost += 3.0
-        if key in self._shared_area_cells():
-            cost += 0.4
         return cost
-
-    def _active_crossing(self) -> Optional[dict]:
-        if not self.active_worker_crossing_id:
-            return None
-        return next((crossing for crossing in self.warehouse.get("workerPriorityCrossings", []) if crossing["id"] == self.active_worker_crossing_id), None)
-
-    def _active_crossing_label(self) -> str:
-        crossing = self._active_crossing()
-        return crossing["label"] if crossing else ""
-
-    def _active_crossing_cells(self) -> set[tuple[int, int]]:
-        crossing = self._active_crossing()
-        if not crossing:
-            return set()
-        return {(cell["col"], cell["row"]) for cell in crossing.get("cells", [])}
-
-    def _active_crossing_buffer_cells(self) -> set[tuple[int, int]]:
-        crossing = self._active_crossing()
-        if not crossing:
-            return set()
-        return {(cell["col"], cell["row"]) for cell in crossing.get("bufferCells", [])}
-
-    def _shared_area_cells(self) -> set[tuple[int, int]]:
-        return {
-            (cell["col"], cell["row"])
-            for area in self.warehouse.get("sharedAreas", [])
-            for cell in area.get("cells", [])
-        }
 
     def _worker_cells(self) -> set[tuple[int, int]]:
         return {(worker.cell["col"], worker.cell["row"]) for worker in self.workers if worker.state != "off_shift"}
@@ -3289,11 +3226,7 @@ class WarehouseSimulation:
         goal_key = (goal["col"], goal["row"]) if goal else None
         if goal_key == key:
             return False
-        if key in self._worker_cells():
-            return True
-        if key in self._active_crossing_cells() or key in self._active_crossing_buffer_cells():
-            return True
-        return False
+        return key in self._worker_cells()
 
     def _dock_mode_snapshot(self) -> dict[str, str]:
         return {dock["id"]: self.dock_modes.get(dock["id"], "idle") for dock in self.warehouse["truckDocks"]}

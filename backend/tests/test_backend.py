@@ -82,7 +82,6 @@ def test_dashboard_endpoint_contains_metrics_and_events() -> None:
     assert "chargingArea" in payload["warehouse"]
     assert "maintenanceArea" in payload["warehouse"]
     assert "storageLocationClasses" in payload["warehouse"]
-    assert "workerPriorityCrossings" in payload["warehouse"]
     assert isinstance(payload["primaryRacks"], list)
     assert isinstance(payload["bufferRacks"], list)
     assert payload["primaryRacks"][0]["locationClass"] in {"reserve"}
@@ -380,19 +379,18 @@ def test_exception_station_returns_package_to_flow() -> None:
     assert package.inventory_state == "picked"
 
 
-def test_active_worker_crossing_blocks_robot_motion() -> None:
+def test_worker_on_target_cell_blocks_robot_motion() -> None:
     robot = simulation.robots[0]
+    blocker = simulation.workers[0]
     robot.cell = {"col": 1, "row": 25}
     robot.path = [dict(robot.cell), {"col": 1, "row": 26}]
     robot.planned_path = list(robot.path)
     robot.move_timer = simulation._ticks_per_cell_for_robot(robot) - 1
-    simulation.active_worker_crossing_id = "CROSS-RECV"
-    simulation.active_worker_crossing_until = simulation.current_tick + 5
+    blocker.cell = {"col": 1, "row": 26}
 
     simulation._advance_robots()
 
     assert robot.cell == {"col": 1, "row": 25}
-    assert simulation.metrics["workerPriorityStops"] >= 1
 
 
 def test_pathfinding_prefers_fewer_turns_when_distance_is_similar() -> None:

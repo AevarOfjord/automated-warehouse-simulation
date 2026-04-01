@@ -266,10 +266,7 @@ export const MetricsPanel = memo(function MetricsPanel({
         </div>
         <div>
           <h3>Safety</h3>
-          <p>Active crossing: {safetySummary.activeCrossingLabel || 'none'}</p>
           <p>Slow-zone load: {safetySummary.slowZoneLoad}</p>
-          <p>Shared-area blocks: {safetySummary.sharedAreaBlocks}</p>
-          <p>Worker-priority stops: {safetySummary.workerPriorityStops}</p>
         </div>
         <div>
           <h3>Exceptions</h3>

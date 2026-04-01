@@ -110,40 +110,9 @@ function createStaticWarehouse() {
       { id: 'quarantine', label: 'Quarantine' },
       { id: 'exception_inventory', label: 'Exception inventory' },
     ],
-    workerPriorityCrossings: [
-      {
-        id: 'CROSS-1',
-        label: 'West crossing',
-        cells: [11, 12, 13, 14].map((row) => ({ col: 10, row })),
-        bufferCells: [11, 12, 13, 14].flatMap((row) => [{ col: 9, row }, { col: 11, row }]),
-      },
-      {
-        id: 'CROSS-2',
-        label: 'Central-west crossing',
-        cells: [11, 12, 13, 14].map((row) => ({ col: 18, row })),
-        bufferCells: [11, 12, 13, 14].flatMap((row) => [{ col: 17, row }, { col: 19, row }]),
-      },
-      {
-        id: 'CROSS-3',
-        label: 'Central-east crossing',
-        cells: [11, 12, 13, 14].map((row) => ({ col: 26, row })),
-        bufferCells: [11, 12, 13, 14].flatMap((row) => [{ col: 25, row }, { col: 27, row }]),
-      },
-      {
-        id: 'CROSS-4',
-        label: 'East crossing',
-        cells: [11, 12, 13, 14].map((row) => ({ col: 34, row })),
-        bufferCells: [11, 12, 13, 14].flatMap((row) => [{ col: 33, row }, { col: 35, row }]),
-      },
-    ],
     slowZones: [{
       id: 'ZONE-STATION',
       label: 'Station apron',
-      cells: [11, 12, 13, 14].flatMap((row) => Array.from({ length: 37 }, (_, i) => ({ col: i + 4, row }))),
-    }],
-    sharedAreas: [{
-      id: 'AREA-STATIONS',
-      label: 'Worker handoff corridor',
       cells: [11, 12, 13, 14].flatMap((row) => Array.from({ length: 37 }, (_, i) => ({ col: i + 4, row }))),
     }],
   };
@@ -278,11 +247,7 @@ function createPlaceholderDashboard() {
       resolvedExceptionEvents: 0,
     },
     safetySummary: {
-      activeCrossingId: null,
-      activeCrossingLabel: '',
       slowZoneLoad: 0,
-      sharedAreaBlocks: 0,
-      workerPriorityStops: 0,
     },
     exceptionSummary: {
       activePackages: 0,
@@ -342,7 +307,6 @@ function createPlaceholderDashboard() {
       chargingQueueDepth: 0,
       workerBottleneckTicks: 0,
       manualExceptionsHandled: 0,
-      workerPriorityStops: 0,
       fleetHealthSummary: {
         ok: 10,
         low_battery: 0,

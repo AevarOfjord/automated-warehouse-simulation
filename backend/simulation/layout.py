@@ -195,32 +195,7 @@ CHOKE_POINTS = [
 ]
 
 # ---------------------------------------------------------------------------
-# Worker-priority crossings — human/robot interface boundaries.
-# ---------------------------------------------------------------------------
-
-WORKER_PRIORITY_CROSSINGS = [
-    {
-        "id": "CROSS-RECV",
-        "label": "Receiving crossing",
-        "cells": [{"col": c, "row": 26} for c in range(1, 10)],
-        "bufferCells": (
-            [{"col": c, "row": 25} for c in range(1, 10)]
-            + [{"col": c, "row": 27} for c in range(1, 10)]
-        ),
-    },
-    {
-        "id": "CROSS-SHIP",
-        "label": "Shipping crossing",
-        "cells": [{"col": c, "row": 26} for c in range(26, 35)],
-        "bufferCells": (
-            [{"col": c, "row": 25} for c in range(26, 35)]
-            + [{"col": c, "row": 27} for c in range(26, 35)]
-        ),
-    },
-]
-
-# ---------------------------------------------------------------------------
-# Slow zones / shared areas
+# Slow zones
 # ---------------------------------------------------------------------------
 
 SLOW_ZONES = [
@@ -228,19 +203,6 @@ SLOW_ZONES = [
         "id": "ZONE-PACK",
         "label": "Pack area",
         "cells": [{"col": c, "row": r} for r in range(18, 22) for c in range(33, 37)],
-    },
-]
-
-SHARED_AREAS = [
-    {
-        "id": "AREA-RECV-INTERFACE",
-        "label": "Receiving interface",
-        "cells": [{"col": c, "row": 26} for c in range(1, 10)],
-    },
-    {
-        "id": "AREA-SHIP-INTERFACE",
-        "label": "Shipping interface",
-        "cells": [{"col": c, "row": 26} for c in range(26, 35)],
     },
 ]
 
@@ -453,9 +415,7 @@ def build_warehouse() -> dict:
         "storageLocationClasses": [
             {"id": "reserve", "label": "Reserve"},
         ],
-        "workerPriorityCrossings": deepcopy(WORKER_PRIORITY_CROSSINGS),
         "slowZones": deepcopy(SLOW_ZONES),
-        "sharedAreas": deepcopy(SHARED_AREAS),
         "conveyors": [deepcopy(STRAIGHT_INBOUND_CONVEYOR), deepcopy(LOOP_CONVEYOR)],
         "bins": deepcopy(BINS),
         "transferLanes": deepcopy(TRANSFER_LANES),

@@ -123,9 +123,7 @@ function createDashboard() {
       chokePoints: [{ col: 18, row: 5 }],
       parkingSpots: [{ col: 1, row: 0 }, { col: 44, row: 14 }],
       storageLocationClasses: [{ id: 'fast_pick', label: 'Fast pick' }, { id: 'reserve', label: 'Reserve' }],
-      workerPriorityCrossings: [{ id: 'CROSS-1', label: 'West crossing', cells: [{ col: 10, row: 11 }], bufferCells: [{ col: 9, row: 11 }] }],
       slowZones: [{ id: 'ZONE-STATION', label: 'Station apron', cells: [{ col: 5, row: 12 }] }],
-      sharedAreas: [{ id: 'AREA-STATIONS', label: 'Worker handoff corridor', cells: [{ col: 5, row: 12 }] }],
     },
     primaryRacks: [{ id: 'A1', itemType: 'A', homeItemType: 'A', locationClass: 'reserve', stockLevel: 1, slots: [{ index: 0, itemType: 'A', packageId: 'A-0', locationClass: 'reserve' }] }],
     bufferRacks: [{ id: 'BUF1', itemType: '', homeItemType: '', locationClass: 'overflow', stockLevel: 0, slots: [{ index: 0, itemType: '', packageId: null, locationClass: 'overflow' }] }],
@@ -240,11 +238,7 @@ function createDashboard() {
       resolvedExceptionEvents: 0,
     },
     safetySummary: {
-      activeCrossingId: null,
-      activeCrossingLabel: '',
       slowZoneLoad: 0,
-      sharedAreaBlocks: 0,
-      workerPriorityStops: 0,
     },
     exceptionSummary: {
       activePackages: 0,
@@ -301,7 +295,6 @@ function createDashboard() {
       chargingQueueDepth: 0,
       workerBottleneckTicks: 0,
       manualExceptionsHandled: 0,
-      workerPriorityStops: 0,
       fleetHealthSummary: {
         ok: 1,
         low_battery: 0,
@@ -345,11 +338,7 @@ function createFrame(snapshotId, currentTick = snapshotId) {
     primaryRacks: [{ id: 'A1', itemType: 'A', homeItemType: 'A', locationClass: 'reserve', stockLevel: snapshotId, slots: [{ index: 0, itemType: 'A', packageId: `A-${snapshotId}`, locationClass: 'reserve' }] }],
     bufferRacks: [{ id: 'BUF1', itemType: '', homeItemType: '', locationClass: 'overflow', stockLevel: 0, slots: [{ index: 0, itemType: '', packageId: null, locationClass: 'overflow' }] }],
     safetySummary: {
-      activeCrossingId: null,
-      activeCrossingLabel: '',
       slowZoneLoad: 0,
-      sharedAreaBlocks: 0,
-      workerPriorityStops: 0,
     },
   };
 }

@@ -265,24 +265,6 @@ function drawOneWayAisles(ctx, aisles = []) {
   ctx.restore();
 }
 
-function drawWorkerPriorityCrossings(ctx, crossings = [], safetySummary = {}) {
-  const activeId = safetySummary.activeCrossingId;
-  ctx.save();
-  for (const crossing of crossings) {
-    const active = crossing.id === activeId;
-    for (const cell of crossing.cells ?? []) {
-      ctx.fillStyle = withAlpha(active ? COLORS.warning : COLORS.textSecondary, active ? 0.22 : 0.08);
-      ctx.fillRect(cell.col * GRID.CELL_SIZE, cell.row * GRID.CELL_SIZE, GRID.CELL_SIZE, GRID.CELL_SIZE);
-    }
-    for (const cell of crossing.bufferCells ?? []) {
-      ctx.strokeStyle = withAlpha(active ? COLORS.warning : COLORS.textSecondary, active ? 0.5 : 0.18);
-      ctx.lineWidth = 1;
-      ctx.strokeRect(cell.col * GRID.CELL_SIZE + 2, cell.row * GRID.CELL_SIZE + 2, GRID.CELL_SIZE - 4, GRID.CELL_SIZE - 4);
-    }
-  }
-  ctx.restore();
-}
-
 function drawTruckDock(ctx, dock, mode = 'idle') {
   const handoffColor = mode === 'delivery'
     ? COLORS.inbound
@@ -639,7 +621,6 @@ export function drawStaticScene(ctx, state) {
 export function drawDynamicScene(ctx, state) {
   ctx.clearRect(0, 0, GRID.CANVAS_WIDTH, GRID.CANVAS_HEIGHT);
   drawCongestionHeatmap(ctx, state.congestionHeatmap ?? []);
-  drawWorkerPriorityCrossings(ctx, state.warehouse.workerPriorityCrossings ?? [], state.safetySummary ?? {});
   drawDockQueue(ctx, state.inboundQueue, state.warehouse.truckDocks, state.dockModes ?? {});
   drawStagedInbound(ctx, state.stagedInbound ?? [], state.warehouse.receivingStaging);
   drawOutboundOrders(ctx, state.outboundQueue, state.warehouse.truckDocks, state.dockModes ?? {});

@@ -91,9 +91,7 @@ function createDashboardState() {
       },
       oneWayAisles: [{ row: 6, colStart: 3, colEnd: 20, direction: 'west' }],
       chokePoints: [{ col: 3, row: 6 }],
-      workerPriorityCrossings: [{ id: 'CROSS-RECV', label: 'Receiving crossing', cells: [{ col: 1, row: 26 }], bufferCells: [{ col: 1, row: 25 }] }],
       slowZones: [{ id: 'ZONE-PACK', label: 'Pack area', cells: [{ col: 33, row: 18 }] }],
-      sharedAreas: [{ id: 'AREA-RECV-INTERFACE', label: 'Receiving interface', cells: [{ col: 1, row: 26 }] }],
       parkingSpots: [{ col: 13, row: 32 }, { col: 14, row: 32 }],
       conveyors: [
         { id: 'CONV-INBOUND', label: 'Inbound Conveyor', type: 'straight', cells: [{ col: 10, row: 23 }], direction: 'north', scanGateCell: { col: 10, row: 25 } },
@@ -112,7 +110,7 @@ function createDashboardState() {
     stagedInbound: [],
     congestionHeatmap: [],
     workers: [],
-    safetySummary: { activeCrossingId: null, activeCrossingLabel: '', slowZoneLoad: 0, sharedAreaBlocks: 0, workerPriorityStops: 0 },
+    safetySummary: { slowZoneLoad: 0 },
   };
 }
 
@@ -167,14 +165,14 @@ test('interpolateRobots blends robot positions between snapshots', () => {
     dockModes: { 'RECV-1': 'delivery' },
     robots: [createRobot(0, 12, 12)],
     workers: [],
-    safetySummary: { activeCrossingId: null, activeCrossingLabel: '', slowZoneLoad: 0, sharedAreaBlocks: 0, workerPriorityStops: 0 },
+    safetySummary: { slowZoneLoad: 0 },
   };
   const currentSnapshot = {
     snapshotId: 2,
     dockModes: { 'RECV-1': 'delivery' },
     robots: [createRobot(0, 36, 24)],
     workers: [],
-    safetySummary: { activeCrossingId: 'CROSS-RECV', activeCrossingLabel: 'Receiving crossing', slowZoneLoad: 1, sharedAreaBlocks: 0, workerPriorityStops: 1 },
+    safetySummary: { slowZoneLoad: 1 },
   };
 
   assert.deepEqual(interpolateRobots(previousSnapshot, currentSnapshot, 0.5)[0].pixelPos, {
@@ -187,7 +185,7 @@ test('selectInterpolatedRenderState uses snapshot timing for interpolation', () 
   const renderState = selectInterpolatedRenderState(
     {
       previousSnapshot: { snapshotId: 1, robots: [createRobot(0, 12, 12)], currentTick: 5, simulationSeconds: 0.5, inboundQueue: [], stagedInbound: [], outboundQueue: [] },
-      currentSnapshot: { snapshotId: 2, dockModes: { 'RECV-1': 'delivery' }, robots: [createRobot(0, 36, 12)], workers: [], safetySummary: { activeCrossingId: null, activeCrossingLabel: '', slowZoneLoad: 0, sharedAreaBlocks: 0, workerPriorityStops: 0 }, currentTick: 10, simulationSeconds: 1.0, inboundQueue: [], stagedInbound: [], outboundQueue: [] },
+      currentSnapshot: { snapshotId: 2, dockModes: { 'RECV-1': 'delivery' }, robots: [createRobot(0, 36, 12)], workers: [], safetySummary: { slowZoneLoad: 0 }, currentTick: 10, simulationSeconds: 1.0, inboundQueue: [], stagedInbound: [], outboundQueue: [] },
       previousReceivedAtMs: 100,
       currentReceivedAtMs: 200,
     },
@@ -229,7 +227,7 @@ test('renderer seam and factory api expose draw stats', () => {
       foregroundCanvas,
       frameState: {
         previousSnapshot: { snapshotId: 1, dockModes: { 'RECV-1': 'idle' }, robots: [createRobot(0, 12, 12)], currentTick: 5, simulationSeconds: 0.5, inboundQueue: [], stagedInbound: [], outboundQueue: [] },
-        currentSnapshot: { snapshotId: 2, dockModes: { 'RECV-1': 'delivery' }, robots: [createRobot(0, 36, 12)], workers: [], safetySummary: { activeCrossingId: null, activeCrossingLabel: '', slowZoneLoad: 0, sharedAreaBlocks: 0, workerPriorityStops: 0 }, currentTick: 10, simulationSeconds: 1.0, inboundQueue: [], stagedInbound: [], outboundQueue: [] },
+        currentSnapshot: { snapshotId: 2, dockModes: { 'RECV-1': 'delivery' }, robots: [createRobot(0, 36, 12)], workers: [], safetySummary: { slowZoneLoad: 0 }, currentTick: 10, simulationSeconds: 1.0, inboundQueue: [], stagedInbound: [], outboundQueue: [] },
         previousReceivedAtMs: 100,
         currentReceivedAtMs: 200,
       },
@@ -255,7 +253,7 @@ test('renderer seam and factory api expose draw stats', () => {
     getFrame() {
       return {
         previousSnapshot: { snapshotId: 1, dockModes: { 'RECV-1': 'idle' }, robots: [createRobot(0, 12, 12)], currentTick: 5, simulationSeconds: 0.5, inboundQueue: [], stagedInbound: [], outboundQueue: [] },
-        currentSnapshot: { snapshotId: 2, dockModes: { 'RECV-1': 'delivery' }, robots: [createRobot(0, 36, 12)], workers: [], safetySummary: { activeCrossingId: null, activeCrossingLabel: '', slowZoneLoad: 0, sharedAreaBlocks: 0, workerPriorityStops: 0 }, currentTick: 10, simulationSeconds: 1.0, inboundQueue: [], stagedInbound: [], outboundQueue: [] },
+        currentSnapshot: { snapshotId: 2, dockModes: { 'RECV-1': 'delivery' }, robots: [createRobot(0, 36, 12)], workers: [], safetySummary: { slowZoneLoad: 0 }, currentTick: 10, simulationSeconds: 1.0, inboundQueue: [], stagedInbound: [], outboundQueue: [] },
         previousReceivedAtMs: 100,
         currentReceivedAtMs: 200,
         lastAppliedSnapshotId: 2,
