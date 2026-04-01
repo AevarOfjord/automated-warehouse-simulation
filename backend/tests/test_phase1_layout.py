@@ -5,10 +5,10 @@ These tests verify that the warehouse layout matches the rebuild plan:
 - 2 receiving + 2 shipping docks (bottom edge)
 - 18 racks (3 levels x 6 racks, 1-wide x 5-tall, 2-col spacing)
 - 2 transfer-lane pairs (2 rows each, directional)
-- straight inbound conveyor + loop conveyor
+- straight inbound conveyor + loop conveyor + outbound conveyor
 - 15 generic bins (capacity 5)
 - charging row (8 spots) + 2 maintenance spots (2-col gap)
-- right-side pick/pack/ship band + exception area
+- right-side outbound conveyor with checkout gate
 - explicit human-only and robot-owned zones
 - station interfaces
 """
@@ -17,17 +17,13 @@ from __future__ import annotations
 from backend.simulation.layout import (
     BINS,
     CHARGING_AREA,
-    EXCEPTION_AREA,
-    EXCEPTION_STATION,
     GRID_HEIGHT,
     GRID_WIDTH,
     HUMAN_ZONES,
     LOOP_CONVEYOR,
     MAINTENANCE_AREA,
     ONE_WAY_AISLES,
-    PACK_STATION,
     PARKING_SPOTS,
-    PICK_STATION,
     PRIMARY_LAYOUT,
     RECEIVING_DOCKS,
     RECEIVING_STAGING,
@@ -40,14 +36,14 @@ from backend.simulation.layout import (
     STRAIGHT_INBOUND_CONVEYOR,
     TRANSFER_LANES,
     TRUCK_DOCKS,
+    build_warehouse,
     build_navigability_grid,
     build_primary_racks,
-    build_warehouse,
 )
 
 
 def test_grid_dimensions() -> None:
-    assert GRID_WIDTH == 38
+    assert GRID_WIDTH == 36
     assert GRID_HEIGHT == 33
 
 
@@ -123,28 +119,59 @@ def test_transfer_lanes_are_two_pairs_of_two_directional_rows() -> None:
 def test_straight_inbound_conveyor() -> None:
     conv = STRAIGHT_INBOUND_CONVEYOR
     assert conv["type"] == "straight"
-    assert conv["direction"] == "north"
-    assert len(conv["cells"]) >= 3
+    assert conv["direction"] == "west"
+    assert len(conv["cells"]) >= 6
     assert conv["scanGateCell"] is not None
+    assert conv["labelGateCell"] is not None
+    assert conv["loopEntryCell"] == {"col": 0, "row": 25}
+    assert conv["cells"][0] == {"col": 0, "row": 26}
+    assert conv["cells"][-1] == {"col": 9, "row": 27}
+    assert conv["labelGateCell"] == {"col": 0, "row": 27}
+    assert conv["scanGateCell"] == {"col": 0, "row": 26}
 
 
 def test_loop_conveyor() -> None:
     conv = LOOP_CONVEYOR
     assert conv["type"] == "loop"
-    assert len(conv["cells"]) >= 10
+    assert len(conv["cells"]) >= 20
+    assert conv["cells"][0] == {"col": 0, "row": 25}
+    assert {"col": 0, "row": 6} in conv["cells"]
+    assert {"col": 3, "row": 25} in conv["cells"]
 
 
-def test_15_generic_bins_with_capacity_5() -> None:
-    assert len(BINS) == 15
+def test_outbound_conveyor_exists_with_checkout_gate() -> None:
+    warehouse = build_warehouse()
+    outbound = next(conveyor for conveyor in warehouse["conveyors"] if conveyor["id"] == "CONV-OUTBOUND")
+
+    assert outbound["type"] == "outbound"
+    assert outbound["checkoutGateCell"] is not None
+    assert outbound["placementCells"][0] == {"col": 34, "row": 6}
+    assert outbound["placementCells"][-1] == {"col": 34, "row": 22}
+    assert any(cell["col"] == 35 for cell in outbound["cells"])
+    assert {"col": 26, "row": 27} in outbound["cells"]
+    assert {"col": 35, "row": 27} in outbound["cells"]
+    assert outbound["checkoutGateCell"]["col"] == 35
+
+
+def test_18_generic_bins_with_capacity_3() -> None:
+    assert len(BINS) == 18
+    assert BINS[0]["cell"]["row"] == 6
+    assert BINS[-1]["cell"]["row"] == 23
     for b in BINS:
-        assert b["capacity"] == 5
+        assert b["capacity"] == 3
+        assert len(b["cells"]) == 3
+        assert b["cells"][0]["col"] == b["cell"]["col"]
         assert "conveyorFace" in b
         assert "pickupFace" in b
+        assert b["conveyorFace"]["col"] == b["cells"][0]["col"] - 1
+        assert b["pickupFace"]["col"] == b["cells"][-1]["col"] + 1
 
 
 def test_charging_row_8_spots() -> None:
     assert len(PARKING_SPOTS) == 8
     assert len(CHARGING_AREA["serviceCells"]) == 8
+    assert len(CHARGING_AREA["queueCells"]) == 8
+    assert {(cell["col"], cell["row"]) for cell in PARKING_SPOTS} == {(c, 32) for c in range(13, 21)}
 
 
 def test_maintenance_2_spots_with_2_col_gap() -> None:
@@ -154,31 +181,24 @@ def test_maintenance_2_spots_with_2_col_gap() -> None:
     max_charging_col = max(charging_cols)
     min_maint_col = min(maint_cols)
     gap = min_maint_col - max_charging_col - 1
-    assert gap == 2, f"Gap between charging and maintenance is {gap} columns, expected 2"
+    assert gap == 2, f"Gap between charging row and maintenance is {gap} columns, expected 2"
 
 
-def test_pick_pack_ship_stations_on_right_side() -> None:
-    for station_name, station in [("pick", PICK_STATION), ("pack", PACK_STATION), ("shipping", SHIPPING_STATION)]:
-        for cell in station["queueCells"] + station["serviceCells"]:
-            assert cell["col"] >= 33, f"{station_name} station cell at col {cell['col']} is not on right side"
+def test_shipping_station_is_at_outbound_docks() -> None:
+    for cell in SHIPPING_STATION["queueCells"] + SHIPPING_STATION["serviceCells"]:
+        assert cell["col"] >= 34
+        assert cell["row"] >= 25
 
 
-def test_exception_area_near_pack_ship_band() -> None:
-    assert len(EXCEPTION_AREA["cells"]) >= 3
-    for cell in EXCEPTION_AREA["cells"]:
-        assert cell["col"] >= 33
-
-
-def test_exception_station_exists() -> None:
-    assert len(EXCEPTION_STATION["queueCells"]) >= 2
-    assert len(EXCEPTION_STATION["serviceCells"]) >= 2
+def test_no_exception_area_in_phase1_layout() -> None:
+    assert build_warehouse()["exceptionArea"] is None
 
 
 def test_human_zones_defined() -> None:
     assert len(HUMAN_ZONES) >= 2
     zone_ids = {z["id"] for z in HUMAN_ZONES}
     assert "HUMAN-RECV" in zone_ids
-    assert "HUMAN-SHIP" in zone_ids
+    assert "HUMAN-OUTBOUND" in zone_ids
 
 
 def test_robot_zones_defined() -> None:
@@ -190,6 +210,8 @@ def test_robot_zones_defined() -> None:
 
 def test_station_interfaces_defined() -> None:
     assert len(STATION_INTERFACES) >= 3
+    ids = {iface["id"] for iface in STATION_INTERFACES}
+    assert ids == {"IF-RECV-CONV", "IF-BIN-STOW", "IF-RACK-OUT", "IF-OUT-DOCK"}
     for iface in STATION_INTERFACES:
         assert len(iface["humanSide"]) > 0
         assert len(iface["robotSide"]) > 0
@@ -220,34 +242,30 @@ def test_navigability_grid_blocks_docks_racks_conveyors_bins() -> None:
         assert grid[rack["rowStart"]][rack["colStart"]] is False, f"Rack {rack['id']} cell is navigable"
 
     for b in BINS:
-        cell = b["cell"]
-        assert grid[cell["row"]][cell["col"]] is False, f"Bin {b['id']} cell is navigable"
+        for cell in b["cells"]:
+            assert grid[cell["row"]][cell["col"]] is False, f"Bin {b['id']} cell is navigable"
 
 
 def test_build_warehouse_includes_all_phase1_elements() -> None:
     wh = build_warehouse()
-    assert wh["width"] == 38
+    assert wh["width"] == 36
     assert wh["height"] == 33
     assert len(wh["truckDocks"]) == 4
     assert len(wh["receivingDocks"]) == 2
     assert len(wh["shippingDocks"]) == 2
-    assert len(wh["conveyors"]) == 2
-    assert len(wh["bins"]) == 15
+    assert len(wh["conveyors"]) == 3
+    assert len(wh["bins"]) == 18
     assert len(wh["transferLanes"]) == 2
     assert len(wh["humanZones"]) >= 2
     assert len(wh["robotZones"]) >= 2
     assert len(wh["stationInterfaces"]) >= 3
-    assert wh["exceptionArea"] is not None
+    assert wh["exceptionArea"] is None
     assert wh["chargingArea"] is not None
     assert wh["maintenanceArea"] is not None
     assert wh["receivingStaging"] is not None
+    assert {entry["id"] for entry in wh["storageLocationClasses"]} == {"reserve"}
 
 
-def test_receiving_staging_above_receiving_docks() -> None:
-    staging_rows = {c["row"] for c in RECEIVING_STAGING["cells"]}
-    dock_rows = {d["rowStart"] for d in RECEIVING_DOCKS}
-    for staging_row in staging_rows:
-        for dock_row in dock_rows:
-            assert staging_row < dock_row, (
-                f"Staging row {staging_row} is not above dock row {dock_row}"
-            )
+def test_receiving_staging_has_no_dedicated_floor_cells() -> None:
+    assert RECEIVING_STAGING["cells"] == []
+    assert RECEIVING_STAGING["serviceCells"] == []

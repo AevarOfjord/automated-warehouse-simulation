@@ -2,9 +2,24 @@ import { GRID, SIMULATION } from '../constants.js';
 import { COLORS, ITEM_COLORS, darken, withAlpha } from '../utils/colors.js';
 
 const FRAME_BUDGET_MS = 1000 / 60;
+const AXIS_MARGIN = 20;
+const PLAYFIELD_WIDTH = GRID.WIDTH * GRID.CELL_SIZE;
+const PLAYFIELD_HEIGHT = GRID.HEIGHT * GRID.CELL_SIZE;
 const LOCATION_CLASS_COLORS = {
+  fast_pick: '#D8A32C',
   reserve: '#7A7A73',
 };
+
+function columnLabel(index) {
+  let value = index + 1;
+  let label = '';
+  while (value > 0) {
+    const remainder = (value - 1) % 26;
+    label = String.fromCharCode(65 + remainder) + label;
+    value = Math.floor((value - 1) / 26);
+  }
+  return label;
+}
 
 function drawGrid(ctx) {
   ctx.strokeStyle = withAlpha('#000000', 0.05);
@@ -13,14 +28,14 @@ function drawGrid(ctx) {
     const x = col * GRID.CELL_SIZE;
     ctx.beginPath();
     ctx.moveTo(x, 0);
-    ctx.lineTo(x, GRID.CANVAS_HEIGHT);
+    ctx.lineTo(x, PLAYFIELD_HEIGHT);
     ctx.stroke();
   }
   for (let row = 0; row <= GRID.HEIGHT; row += 1) {
     const y = row * GRID.CELL_SIZE;
     ctx.beginPath();
     ctx.moveTo(0, y);
-    ctx.lineTo(GRID.CANVAS_WIDTH, y);
+    ctx.lineTo(PLAYFIELD_WIDTH, y);
     ctx.stroke();
   }
 
@@ -36,11 +51,43 @@ function drawGrid(ctx) {
   }
 }
 
+function drawAxisLabels(ctx) {
+  ctx.save();
+  ctx.fillStyle = withAlpha(COLORS.textSecondary, 0.78);
+  ctx.font = '700 10px "Avenir Next", "Trebuchet MS", sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+
+  for (let col = 0; col < GRID.WIDTH; col += 1) {
+    const x = AXIS_MARGIN + col * GRID.CELL_SIZE + GRID.CELL_SIZE / 2;
+    ctx.fillText(columnLabel(col), x, AXIS_MARGIN / 2);
+    ctx.fillText(columnLabel(col), x, AXIS_MARGIN + PLAYFIELD_HEIGHT + AXIS_MARGIN / 2);
+  }
+
+  for (let row = 0; row < GRID.HEIGHT; row += 1) {
+    const y = AXIS_MARGIN + row * GRID.CELL_SIZE + GRID.CELL_SIZE / 2;
+    const label = String(row + 1);
+    ctx.fillText(label, AXIS_MARGIN / 2, y);
+    ctx.fillText(label, AXIS_MARGIN + PLAYFIELD_WIDTH + AXIS_MARGIN / 2, y);
+  }
+  ctx.restore();
+}
+
 function drawAisleBands(ctx) {
   ctx.save();
   ctx.fillStyle = withAlpha(COLORS.transferLane, 0.10);
-  for (const row of [6, 7, 13, 14]) {
-    ctx.fillRect(3 * GRID.CELL_SIZE, row * GRID.CELL_SIZE, 18 * GRID.CELL_SIZE, GRID.CELL_SIZE);
+  for (const band of [
+    { row: 9, colStart: 12, colEnd: 29 },
+    { row: 10, colStart: 12, colEnd: 29 },
+    { row: 17, colStart: 12, colEnd: 29 },
+    { row: 18, colStart: 12, colEnd: 29 },
+  ]) {
+    ctx.fillRect(
+      band.colStart * GRID.CELL_SIZE,
+      band.row * GRID.CELL_SIZE,
+      (band.colEnd - band.colStart + 1) * GRID.CELL_SIZE,
+      GRID.CELL_SIZE,
+    );
   }
   ctx.restore();
 }
@@ -48,7 +95,11 @@ function drawAisleBands(ctx) {
 function drawConveyors(ctx, conveyors = []) {
   ctx.save();
   for (const conveyor of conveyors) {
-    const color = conveyor.type === 'loop' ? COLORS.loopConveyor : COLORS.conveyor;
+    const color = conveyor.type === 'loop'
+      ? COLORS.loopConveyor
+      : conveyor.type === 'outbound'
+        ? COLORS.outbound
+        : COLORS.conveyor;
     for (const cell of conveyor.cells ?? []) {
       ctx.fillStyle = withAlpha(color, 0.22);
       ctx.fillRect(cell.col * GRID.CELL_SIZE, cell.row * GRID.CELL_SIZE, GRID.CELL_SIZE, GRID.CELL_SIZE);
@@ -56,11 +107,30 @@ function drawConveyors(ctx, conveyors = []) {
       ctx.lineWidth = 1;
       ctx.strokeRect(cell.col * GRID.CELL_SIZE + 1, cell.row * GRID.CELL_SIZE + 1, GRID.CELL_SIZE - 2, GRID.CELL_SIZE - 2);
     }
+    for (const cell of conveyor.placementCells ?? []) {
+      ctx.strokeStyle = withAlpha(color, 0.5);
+      ctx.lineWidth = 1.5;
+      ctx.setLineDash([4, 3]);
+      ctx.strokeRect(cell.col * GRID.CELL_SIZE + 3, cell.row * GRID.CELL_SIZE + 3, GRID.CELL_SIZE - 6, GRID.CELL_SIZE - 6);
+    }
+    ctx.setLineDash([]);
+    if (conveyor.labelGateCell) {
+      const gate = conveyor.labelGateCell;
+      ctx.strokeStyle = withAlpha(COLORS.highlight, 0.85);
+      ctx.lineWidth = 2;
+      ctx.strokeRect(gate.col * GRID.CELL_SIZE + 2, gate.row * GRID.CELL_SIZE + 2, GRID.CELL_SIZE - 4, GRID.CELL_SIZE - 4);
+    }
     if (conveyor.scanGateCell) {
       const sc = conveyor.scanGateCell;
       ctx.strokeStyle = withAlpha(COLORS.inbound, 0.7);
       ctx.lineWidth = 2;
       ctx.strokeRect(sc.col * GRID.CELL_SIZE + 2, sc.row * GRID.CELL_SIZE + 2, GRID.CELL_SIZE - 4, GRID.CELL_SIZE - 4);
+    }
+    if (conveyor.checkoutGateCell) {
+      const gate = conveyor.checkoutGateCell;
+      ctx.strokeStyle = withAlpha(COLORS.outbound, 0.85);
+      ctx.lineWidth = 2;
+      ctx.strokeRect(gate.col * GRID.CELL_SIZE + 2, gate.row * GRID.CELL_SIZE + 2, GRID.CELL_SIZE - 4, GRID.CELL_SIZE - 4);
     }
 
     const labelCell = conveyor.cells?.[0];
@@ -78,18 +148,25 @@ function drawConveyors(ctx, conveyors = []) {
 function drawBins(ctx, bins = []) {
   ctx.save();
   for (const bin of bins) {
-    const cell = bin.cell;
-    ctx.fillStyle = withAlpha(COLORS.bin, 0.28);
-    ctx.fillRect(cell.col * GRID.CELL_SIZE, cell.row * GRID.CELL_SIZE, GRID.CELL_SIZE, GRID.CELL_SIZE);
-    ctx.strokeStyle = withAlpha(COLORS.bin, 0.6);
-    ctx.lineWidth = 1.5;
-    ctx.strokeRect(cell.col * GRID.CELL_SIZE + 1, cell.row * GRID.CELL_SIZE + 1, GRID.CELL_SIZE - 2, GRID.CELL_SIZE - 2);
+    const cells = bin.cells?.length ? bin.cells : [bin.cell];
+    for (const cell of cells) {
+      ctx.fillStyle = withAlpha(COLORS.bin, 0.28);
+      ctx.fillRect(cell.col * GRID.CELL_SIZE, cell.row * GRID.CELL_SIZE, GRID.CELL_SIZE, GRID.CELL_SIZE);
+      ctx.strokeStyle = withAlpha(COLORS.bin, 0.6);
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(cell.col * GRID.CELL_SIZE + 1, cell.row * GRID.CELL_SIZE + 1, GRID.CELL_SIZE - 2, GRID.CELL_SIZE - 2);
+    }
 
     ctx.fillStyle = withAlpha(COLORS.textPrimary, 0.55);
     ctx.font = '600 8px "Avenir Next", "Trebuchet MS", sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(bin.label.replace('Bin ', 'B'), cell.col * GRID.CELL_SIZE + GRID.CELL_SIZE / 2, cell.row * GRID.CELL_SIZE + GRID.CELL_SIZE / 2);
+    const labelCell = cells[Math.floor(cells.length / 2)] ?? cells[0];
+    ctx.fillText(
+      bin.label.replace('Bin ', 'B'),
+      labelCell.col * GRID.CELL_SIZE + GRID.CELL_SIZE / 2,
+      labelCell.row * GRID.CELL_SIZE + GRID.CELL_SIZE / 2,
+    );
   }
   ctx.restore();
 }
@@ -600,6 +677,8 @@ export function drawStaticScene(ctx, state) {
   ctx.clearRect(0, 0, width, height);
   ctx.fillStyle = COLORS.floor;
   ctx.fillRect(0, 0, width, height);
+  ctx.save();
+  ctx.translate(AXIS_MARGIN, AXIS_MARGIN);
   drawZoneOverlays(ctx, state.warehouse.humanZones ?? [], state.warehouse.robotZones ?? []);
   drawAisleBands(ctx);
   drawGrid(ctx);
@@ -613,13 +692,15 @@ export function drawStaticScene(ctx, state) {
   const dockModes = state.dockModes ?? {};
   state.warehouse.truckDocks.forEach((dock) => drawTruckDock(ctx, dock, dockModes[dock.id] ?? 'idle'));
   drawParkingSpots(ctx, state.warehouse.parkingSpots);
-  drawStationInterfaces(ctx, state.warehouse.stationInterfaces);
-  drawExceptionArea(ctx, state.warehouse.exceptionArea);
   [...state.primaryRacks, ...state.bufferRacks].forEach((rack) => drawRack(ctx, rack));
+  ctx.restore();
+  drawAxisLabels(ctx);
 }
 
 export function drawDynamicScene(ctx, state) {
   ctx.clearRect(0, 0, GRID.CANVAS_WIDTH, GRID.CANVAS_HEIGHT);
+  ctx.save();
+  ctx.translate(AXIS_MARGIN, AXIS_MARGIN);
   drawCongestionHeatmap(ctx, state.congestionHeatmap ?? []);
   drawDockQueue(ctx, state.inboundQueue, state.warehouse.truckDocks, state.dockModes ?? {});
   drawStagedInbound(ctx, state.stagedInbound ?? [], state.warehouse.receivingStaging);
@@ -628,6 +709,7 @@ export function drawDynamicScene(ctx, state) {
   drawGoalMarkers(ctx, state.robots);
   drawRobots(ctx, state.robots);
   drawWorkers(ctx, state.workers);
+  ctx.restore();
 }
 
 export function interpolateRobots(previousSnapshot, currentSnapshot, alpha) {

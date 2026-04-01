@@ -1,9 +1,9 @@
 export const GRID = {
-  WIDTH: 38,
+  WIDTH: 36,
   HEIGHT: 33,
   CELL_SIZE: 24,
-  CANVAS_WIDTH: 912,
-  CANVAS_HEIGHT: 792,
+  CANVAS_WIDTH: 904,
+  CANVAS_HEIGHT: 832,
 };
 
 export const STORAGE = {

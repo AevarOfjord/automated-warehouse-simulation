@@ -123,15 +123,19 @@ class ConveyorModel(BaseModel):
     label: str
     type: str
     cells: list[CellModel] = Field(default_factory=list)
+    placementCells: list[CellModel] = Field(default_factory=list)
     direction: Optional[str] = None
     scanGateCell: Optional[CellModel] = None
     labelGateCell: Optional[CellModel] = None
+    loopEntryCell: Optional[CellModel] = None
+    checkoutGateCell: Optional[CellModel] = None
 
 
 class BinModel(BaseModel):
     id: str
     label: str
     cell: CellModel
+    cells: list[CellModel] = Field(default_factory=list)
     capacity: int
     conveyorFace: CellModel
     pickupFace: CellModel

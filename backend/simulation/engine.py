@@ -282,16 +282,18 @@ class WarehouseSimulation:
         self.inbound_queue: list[str] = []
         straight_conveyor = next(conveyor for conveyor in self.warehouse["conveyors"] if conveyor["id"] == "CONV-INBOUND")
         loop_conveyor = next(conveyor for conveyor in self.warehouse["conveyors"] if conveyor["id"] == "CONV-LOOP")
+        self.outbound_conveyor = next(conveyor for conveyor in self.warehouse["conveyors"] if conveyor["id"] == "CONV-OUTBOUND")
         self.straight_conveyor_cells = [dict(cell) for cell in straight_conveyor["cells"]]
         self.loop_conveyor_cells = [dict(cell) for cell in loop_conveyor["cells"]]
         self.straight_conveyor_slots = [""] * len(self.straight_conveyor_cells)
         self.loop_conveyor_slots = [""] * len(self.loop_conveyor_cells)
         self.straight_label_gate = dict(straight_conveyor["labelGateCell"])
         self.straight_scan_gate = dict(straight_conveyor["scanGateCell"])
+        loop_entry_cell = straight_conveyor.get("loopEntryCell", self.straight_conveyor_cells[0])
         self.loop_entry_index = next(
             index
             for index, cell in enumerate(self.loop_conveyor_cells)
-            if cell == self.straight_conveyor_cells[0]
+            if cell == loop_entry_cell
         )
         self.bin_definitions = {bin_def["id"]: bin_def for bin_def in self.warehouse["bins"]}
         self.bin_queues: dict[str, list[str]] = {bin_id: [] for bin_id in self.bin_definitions}
@@ -535,27 +537,33 @@ class WarehouseSimulation:
         ]
 
     def _build_workers(self) -> list[WorkerRecord]:
+        station_assignments = {
+            "receiving": "worker-rx-1",
+            "stow": "worker-rx-2",
+            "pick": "worker-out-1",
+            "pack": "worker-out-1",
+            "shipping": "worker-out-2",
+            "exception": "worker-out-2",
+        }
+        for station_type, worker_id in station_assignments.items():
+            self._station(station_type).assigned_worker_id = worker_id
+
         worker_specs = [
-            ("worker-rx", "Alex", "receiver", "receiving", 1.0),
-            ("worker-stow", "Sam", "stow", "stow", 0.94),
-            ("worker-pick", "Jordan", "picker", "pick", 0.97),
-            ("worker-pack", "Morgan", "packer", "pack", 0.84),
-            ("worker-ship", "Taylor", "shipper", "shipping", 0.92),
-            ("worker-exc", "Riley", "exception", "exception", 0.88),
+            ("worker-rx-1", "Alex", "receiver", "receiving", "station-receiving", {"col": 6, "row": 28}, 1.0),
+            ("worker-rx-2", "Sam", "receiver", "receiving", "station-receiving", {"col": 8, "row": 28}, 0.96),
+            ("worker-out-1", "Jordan", "loader", "shipping", "station-shipping", {"col": 27, "row": 28}, 0.94),
+            ("worker-out-2", "Taylor", "loader", "shipping", "station-shipping", {"col": 29, "row": 28}, 0.94),
         ]
         workers: list[WorkerRecord] = []
-        for worker_id, name, role, station_type, efficiency in worker_specs:
-            station = self._station(station_type)
-            cell = dict(station.service_cells[0]) if station.service_cells else {"col": 0, "row": 0}
-            station.assigned_worker_id = worker_id
+        for worker_id, name, role, station_type, station_id, cell, efficiency in worker_specs:
             workers.append(
                 WorkerRecord(
                     id=worker_id,
                     name=name,
                     role=role,
-                    cell=cell,
-                    station_id=station.id,
-                    station_type=station.type,
+                    cell=dict(cell),
+                    station_id=station_id,
+                    station_type=station_type,
                     efficiency=efficiency,
                 )
             )
@@ -1141,12 +1149,32 @@ class WarehouseSimulation:
     def _bin_has_capacity(self, bin_id: str) -> bool:
         return len(self.bin_queues[bin_id]) < self.bin_definitions[bin_id]["capacity"]
 
+    def _bin_pickup_face_for_package(self, package_id: str) -> Optional[dict]:
+        package = self.packages.get(package_id)
+        if package is None or not package.bin_id:
+            return None
+        queue = self.bin_queues.get(package.bin_id, [])
+        if not queue or queue[0] != package_id:
+            return None
+        return dict(self.bin_definitions[package.bin_id]["pickupFace"])
+
+    def _remove_package_from_bin_queue(self, package_id: str) -> None:
+        package = self.packages.get(package_id)
+        if package is None or not package.bin_id:
+            return
+        queue = self.bin_queues.get(package.bin_id, [])
+        if package_id in queue:
+            queue.remove(package_id)
+        package.bin_id = ""
+
     def _generate_store_tasks(self) -> None:
-        stow_station = self._station("stow")
         for package_id in list(self.stow_ready_queue):
             if self._task_exists_for_package(package_id):
                 continue
             package = self.packages[package_id]
+            pickup_cell = self._bin_pickup_face_for_package(package_id)
+            if pickup_cell is None:
+                continue
             slot = self._find_storage_slot(package.item_type)
             if not slot:
                 self._ensure_waiting_inbound(package_id)
@@ -1161,7 +1189,7 @@ class WarehouseSimulation:
                     package_id=package.id,
                     target_slot_id=slot["id"],
                     target_rack_id=rack["id"],
-                    pickup_options=[dict(cell) for cell in stow_station.service_cells],
+                    pickup_options=[pickup_cell],
                     deposit_options=[dict(c) for c in slot["accessCells"]],
                     created_at=self.current_tick,
                 )
@@ -1176,7 +1204,7 @@ class WarehouseSimulation:
         return
 
     def _generate_retrieve_tasks(self) -> None:
-        pick_station = self._station("pick")
+        outbound_placement_cells = [dict(cell) for cell in self.outbound_conveyor.get("placementCells", [])]
         for order in list(self.outbound_queue):
             if order.status not in {"queued", "allocated"}:
                 continue
@@ -1206,7 +1234,7 @@ class WarehouseSimulation:
                         order_id=order.id,
                         source_slot_id=slot["id"],
                         pickup_options=[dict(c) for c in slot["accessCells"]],
-                        deposit_options=[dict(cell) for cell in pick_station.service_cells],
+                        deposit_options=outbound_placement_cells,
                         created_at=self.current_tick,
                     )
                 )
@@ -1258,10 +1286,17 @@ class WarehouseSimulation:
                     self._request_replan()
 
             if task.type == "STORE":
-                task.pickup_options = [dict(cell) for cell in self._station("stow").service_cells]
+                pickup_cell = self._bin_pickup_face_for_package(task.package_id)
+                task.pickup_options = [pickup_cell] if pickup_cell else []
+                if pickup_cell is None and task.pickup_cell is not None:
+                    task.pickup_cell = None
+                    self._request_replan()
+                elif pickup_cell and task.pickup_cell != pickup_cell:
+                    task.pickup_cell = dict(pickup_cell)
+                    self._request_replan()
 
             if task.type in {"RETRIEVE", "CROSS_DOCK"}:
-                task.deposit_options = [dict(cell) for cell in self._station("pick").service_cells]
+                task.deposit_options = [dict(cell) for cell in self.outbound_conveyor.get("placementCells", [])]
 
             if task.type == "SHIP":
                 task.pickup_options = [dict(cell) for cell in self._station("shipping").service_cells]
@@ -1647,6 +1682,7 @@ class WarehouseSimulation:
         elif task.type == "STORE":
             if package.id in self.stow_ready_queue:
                 self.stow_ready_queue.remove(package.id)
+            self._remove_package_from_bin_queue(package.id)
         elif task.type == "SHIP":
             if package.id in self.shipping_ready_queue:
                 self.shipping_ready_queue.remove(package.id)
@@ -1700,7 +1736,7 @@ class WarehouseSimulation:
             self._push_event(
                 "success",
                 task.type.lower(),
-                f"R{robot.id} delivered Item {task.item_type} ({task.package_id}) to pick station",
+                f"R{robot.id} placed Item {task.item_type} ({task.package_id}) on the outbound conveyor",
             )
         elif task.type == "SHIP":
             order = next((entry for entry in self.outbound_queue if entry.id == task.order_id), None)
@@ -2429,6 +2465,11 @@ class WarehouseSimulation:
                 self.metrics["workerBottleneckTicks"] += 1
                 continue
 
+            if worker.current_work_id and station.active_work_id != worker.current_work_id:
+                station.labor_blocked_ticks += 1
+                self.metrics["workerBottleneckTicks"] += 1
+                continue
+
             if station.shared_area_blocked:
                 worker.state = "waiting_handoff"
                 station.labor_blocked_ticks += 1
@@ -2490,6 +2531,8 @@ class WarehouseSimulation:
                 self._push_event("info", "labor", f"{worker.name} stepped away from {worker.station_type} for a short break")
 
     def _station_worker(self, station: StationRecord) -> Optional[WorkerRecord]:
+        if station.assigned_worker_id:
+            return next((worker for worker in self.workers if worker.id == station.assigned_worker_id), None)
         return next((worker for worker in self.workers if worker.station_id == station.id), None)
 
     def _station_handoff_blocked(self, station: StationRecord) -> bool:

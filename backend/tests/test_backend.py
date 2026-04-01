@@ -84,16 +84,16 @@ def test_dashboard_endpoint_contains_metrics_and_events() -> None:
     assert "storageLocationClasses" in payload["warehouse"]
     assert isinstance(payload["primaryRacks"], list)
     assert isinstance(payload["bufferRacks"], list)
-    assert payload["primaryRacks"][0]["locationClass"] in {"reserve"}
+    assert payload["primaryRacks"][0]["locationClass"] == "reserve"
     assert "conveyors" in payload["warehouse"]
     assert "bins" in payload["warehouse"]
     assert "transferLanes" in payload["warehouse"]
     assert "humanZones" in payload["warehouse"]
     assert "robotZones" in payload["warehouse"]
     assert "stationInterfaces" in payload["warehouse"]
-    assert "exceptionArea" in payload["warehouse"]
-    assert len(payload["warehouse"]["bins"]) == 15
-    assert len(payload["warehouse"]["conveyors"]) == 2
+    assert payload["warehouse"]["exceptionArea"] is None
+    assert len(payload["warehouse"]["bins"]) == 18
+    assert len(payload["warehouse"]["conveyors"]) == 3
     assert len(payload["warehouse"]["receivingDocks"]) == 2
     assert len(payload["warehouse"]["shippingDocks"]) == 2
     assert payload["controlSummary"]["taskGenerationService"] == "task_generation_v1"
@@ -349,7 +349,8 @@ def test_storage_policy_surfaces_stockout_risk_for_unavailable_item() -> None:
 def test_workers_are_assigned_to_stations() -> None:
     worker_station_types = {worker.station_type for worker in simulation.workers}
 
-    assert {"receiving", "stow", "pick", "pack", "shipping", "exception"} <= worker_station_types
+    assert len(simulation.workers) == 4
+    assert worker_station_types == {"receiving", "shipping"}
     assert all(station.assigned_worker_id for station in simulation.stations)
 
 
@@ -615,20 +616,21 @@ def test_inbound_worker_unloads_to_straight_conveyor_and_labels_package() -> Non
     assert package_id not in simulation.inbound_queue
     assert simulation.straight_conveyor_slots[-1] == package_id
     assert package.location == "STRAIGHT_CONVEYOR"
-    assert package.labeled is True
+    assert package.labeled is False
     assert package.scanned is False
 
 
 def test_straight_conveyor_scans_before_loop_injection() -> None:
     simulation.reset()
     package_id = simulation.inbound_queue[0]
-    simulation._advance_inbound_flow()
-    simulation._advance_inbound_flow()
+    for _ in range(len(simulation.straight_conveyor_slots)):
+        simulation._advance_inbound_flow()
     package = simulation.packages[package_id]
 
     assert package.scanned is True
     assert package.location == "STRAIGHT_CONVEYOR"
-    assert simulation.straight_conveyor_slots[-2] == package_id
+    assert package.labeled is True
+    assert simulation.straight_conveyor_slots[0] == package_id
 
 
 def test_loop_waits_when_injection_cell_is_blocked() -> None:
@@ -677,6 +679,45 @@ def test_loop_recirculates_when_all_bins_are_full() -> None:
     assert package.id not in {pkg_id for queue in simulation.bin_queues.values() for pkg_id in queue}
     assert package.id in simulation.loop_conveyor_slots
     assert simulation.packages[package.id].location == "LOOP_CONVEYOR"
+
+
+def test_store_tasks_pick_from_bin_front_and_bin_compacts_after_pickup() -> None:
+    simulation.reset()
+    simulation.tasks.clear()
+    simulation.stow_ready_queue.clear()
+
+    front = simulation._new_package("A", "BIN", inventory_state="staged")
+    mid = simulation._new_package("A", "BIN", inventory_state="staged")
+    rear = simulation._new_package("A", "BIN", inventory_state="staged")
+    for package in (front, mid, rear):
+        package.bin_id = "BIN-15"
+    simulation.bin_queues["BIN-15"] = [front.id, mid.id, rear.id]
+    simulation.stow_ready_queue.extend([front.id, mid.id, rear.id])
+
+    simulation._generate_store_tasks()
+
+    task = next(task for task in simulation.tasks if task.type == "STORE" and task.package_id == front.id)
+    assert task.pickup_options == [{"col": 7, "row": 20}]
+    assert all(other.package_id != mid.id for other in simulation.tasks if other.type == "STORE")
+    assert all(other.package_id != rear.id for other in simulation.tasks if other.type == "STORE")
+
+    robot = simulation.robots[0]
+    task.pickup_cell = {"col": 7, "row": 21}
+    task.assigned_robot_id = robot.id
+    task.status = "ASSIGNED"
+    robot.task_id = task.id
+
+    simulation._claim_package(robot, task)
+
+    assert simulation.bin_queues["BIN-15"] == [mid.id, rear.id]
+    assert front.id not in simulation.stow_ready_queue
+
+    simulation.tasks.clear()
+    robot.task_id = ""
+    simulation._generate_store_tasks()
+    next_task = next(task for task in simulation.tasks if task.type == "STORE")
+    assert next_task.package_id == mid.id
+    assert next_task.pickup_options == [{"col": 7, "row": 20}]
 
 
 def test_persistent_saturation_holds_packages_at_dock() -> None:
@@ -733,7 +774,7 @@ def test_dashboard_snapshot_exposes_phase2_inbound_flow_state() -> None:
     assert "inboundFlow" in payload
     assert "straightConveyor" in payload["inboundFlow"]
     assert "loopConveyor" in payload["inboundFlow"]
-    assert len(payload["inboundFlow"]["bins"]) == 15
+    assert len(payload["inboundFlow"]["bins"]) == 18
 
 
 def test_outbound_demand_creates_structured_order_records() -> None:
@@ -753,6 +794,27 @@ def test_outbound_demand_creates_structured_order_records() -> None:
     assert order.line_items[0].quantity == 1
     assert order.line_items[0].allocated_quantity == 0
     assert order.line_items[0].picked_quantity == 0
+
+
+def test_retrieve_tasks_use_outbound_conveyor_placement_band() -> None:
+    simulation.reset()
+    simulation.tasks.clear()
+    simulation.outbound_queue.clear()
+    simulation.waiting_outbound.clear()
+    simulation.orders.clear()
+
+    stored_item = next(
+        (slot["itemType"] for rack in simulation.primary_racks for slot in rack["slots"] if slot["packageId"]),
+        "A",
+    )
+    order = simulation._new_order(stored_item)
+    simulation.outbound_queue.append(order)
+
+    simulation._generate_retrieve_tasks()
+
+    task = next(task for task in simulation.tasks if task.order_id == order.id)
+    assert task.deposit_options[0] == {"col": 34, "row": 6}
+    assert task.deposit_options[-1] == {"col": 34, "row": 22}
 
 
 def test_order_status_and_inventory_state_progress_from_queue_to_shipped() -> None:
