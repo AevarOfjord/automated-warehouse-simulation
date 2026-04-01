@@ -36,6 +36,7 @@ NORMAL_STORAGE_CLASSES = ("fast_pick", "reserve", "overflow")
 SPECIAL_STORAGE_CLASSES = ("quarantine", "exception_inventory")
 TICK_RATE = 10
 TICKS_PER_CELL = 5
+CONVEYOR_TICKS_PER_CELL = TICKS_PER_CELL * 2
 PICKUP_DURATION = 10
 DEPOSIT_DURATION = 10
 TURN_PENALTY_TICKS = 1
@@ -64,8 +65,8 @@ TASK_PRUNE_INTERVAL = 200
 BATTERY_LOW_THRESHOLD = 35.0
 BATTERY_CRITICAL_THRESHOLD = 20.0
 BATTERY_RESUME_THRESHOLD = 85.0
-BATTERY_MOVE_DRAIN = 0.55
-BATTERY_CARRYING_DRAIN = 0.18
+BATTERY_MOVE_DRAIN = 0.10
+BATTERY_CARRYING_DRAIN = 0.0
 BATTERY_BUSY_DRAIN = 0.04
 BATTERY_IDLE_DRAIN = 0.01
 BATTERY_CHARGE_RATE = 1.25
@@ -218,6 +219,9 @@ class WorkerRecord:
     cell: dict
     station_id: str = ""
     station_type: str = ""
+    dock_id: str = ""
+    handled_dock_cells: list[dict] = field(default_factory=list)
+    handled_conveyor_cells: list[dict] = field(default_factory=list)
     state: str = "available"
     current_work_id: str = ""
     efficiency: float = 1.0
@@ -342,6 +346,8 @@ class WarehouseSimulation:
         }
         self.inbound_unload_cooldown = 0
         self.outbound_unload_cooldown = 0
+        self.inbound_conveyor_cooldown = 0
+        self.outbound_conveyor_cooldown = 0
         self.inbound_saturation_ticks = 0
         self.persistent_inbound_hold = False
         self.persistent_inbound_hold_threshold = max(8, len(self.loop_conveyor_cells))
@@ -578,24 +584,28 @@ class WarehouseSimulation:
 
     def _build_workers(self) -> list[WorkerRecord]:
         station_assignments = {
-            "receiving": "worker-rx-1",
-            "stow": "worker-rx-2",
-            "pick": "worker-out-1",
-            "pack": "worker-out-1",
-            "shipping": "worker-out-2",
-            "exception": "worker-out-2",
+            "receiving": "worker-recv-1a",
+            "stow": "worker-recv-2a",
+            "pick": "worker-ship-1a",
+            "pack": "worker-ship-1b",
+            "shipping": "worker-ship-2a",
+            "exception": "worker-ship-2b",
         }
         for station_type, worker_id in station_assignments.items():
             self._station(station_type).assigned_worker_id = worker_id
 
         worker_specs = [
-            ("worker-rx-1", "Alex", "receiver", "receiving", "station-receiving", {"col": 6, "row": 28}, 1.0),
-            ("worker-rx-2", "Sam", "receiver", "receiving", "station-receiving", {"col": 8, "row": 28}, 0.96),
-            ("worker-out-1", "Jordan", "loader", "shipping", "station-shipping", {"col": 27, "row": 28}, 0.94),
-            ("worker-out-2", "Taylor", "loader", "shipping", "station-shipping", {"col": 29, "row": 28}, 0.94),
+            ("worker-recv-1a", "Alex", "receiver", "receiving", "station-receiving", "RECV-1", {"col": 1, "row": 28}, [{"col": 1, "row": 29}, {"col": 2, "row": 29}], [{"col": 1, "row": 28}, {"col": 2, "row": 28}], 1.0),
+            ("worker-recv-1b", "Sam", "receiver", "receiving", "station-receiving", "RECV-1", {"col": 3, "row": 28}, [{"col": 3, "row": 29}, {"col": 4, "row": 29}], [{"col": 3, "row": 28}, {"col": 4, "row": 28}], 0.98),
+            ("worker-recv-2a", "Casey", "receiver", "receiving", "station-receiving", "RECV-2", {"col": 6, "row": 28}, [{"col": 6, "row": 29}, {"col": 7, "row": 29}], [{"col": 6, "row": 28}, {"col": 7, "row": 28}], 0.96),
+            ("worker-recv-2b", "Riley", "receiver", "receiving", "station-receiving", "RECV-2", {"col": 8, "row": 28}, [{"col": 8, "row": 29}, {"col": 9, "row": 29}], [{"col": 8, "row": 28}, {"col": 9, "row": 28}], 0.95),
+            ("worker-ship-1a", "Jordan", "loader", "shipping", "station-shipping", "SHIP-1", {"col": 26, "row": 28}, [{"col": 26, "row": 29}, {"col": 27, "row": 29}], [{"col": 26, "row": 28}, {"col": 27, "row": 28}], 0.94),
+            ("worker-ship-1b", "Taylor", "loader", "shipping", "station-shipping", "SHIP-1", {"col": 28, "row": 28}, [{"col": 28, "row": 29}, {"col": 29, "row": 29}], [{"col": 28, "row": 28}, {"col": 29, "row": 28}], 0.94),
+            ("worker-ship-2a", "Morgan", "loader", "shipping", "station-shipping", "SHIP-2", {"col": 31, "row": 28}, [{"col": 31, "row": 29}, {"col": 32, "row": 29}], [{"col": 31, "row": 28}, {"col": 32, "row": 28}], 0.93),
+            ("worker-ship-2b", "Quinn", "loader", "shipping", "station-shipping", "SHIP-2", {"col": 33, "row": 28}, [{"col": 33, "row": 29}, {"col": 34, "row": 29}], [{"col": 33, "row": 28}, {"col": 34, "row": 28}], 0.93),
         ]
         workers: list[WorkerRecord] = []
-        for worker_id, name, role, station_type, station_id, cell, efficiency in worker_specs:
+        for worker_id, name, role, station_type, station_id, dock_id, cell, handled_dock_cells, handled_conveyor_cells, efficiency in worker_specs:
             workers.append(
                 WorkerRecord(
                     id=worker_id,
@@ -604,6 +614,9 @@ class WarehouseSimulation:
                     cell=dict(cell),
                     station_id=station_id,
                     station_type=station_type,
+                    dock_id=dock_id,
+                    handled_dock_cells=[dict(entry) for entry in handled_dock_cells],
+                    handled_conveyor_cells=[dict(entry) for entry in handled_conveyor_cells],
                     efficiency=efficiency,
                 )
             )
@@ -1052,8 +1065,10 @@ class WarehouseSimulation:
         self._push_event("info", "order", f"Multi-line outbound order queued: {n_lines} items ({order.id})")
 
     def _advance_inbound_flow(self) -> None:
-        self._advance_loop_conveyor()
-        self._advance_straight_conveyor()
+        conveyor_step_due = self._consume_conveyor_cooldown("inbound")
+        if conveyor_step_due:
+            self._advance_loop_conveyor()
+            self._advance_straight_conveyor()
         self._update_inbound_saturation_state()
         self._unload_inbound_package_to_conveyor()
         self._apply_straight_conveyor_gates()
@@ -1172,11 +1187,22 @@ class WarehouseSimulation:
             self._push_event("success", "inbound", "Inbound saturation cleared; dock unloading resumed")
 
     def _advance_outbound_flow(self) -> None:
+        conveyor_step_due = self._consume_conveyor_cooldown("outbound")
         self._apply_outbound_checkout_gate()
         self._unload_outbound_conveyor_to_dock()
-        self._advance_outbound_conveyor()
-        self._inject_outbound_placement_band()
+        if conveyor_step_due:
+            self._advance_outbound_conveyor()
+            self._inject_outbound_placement_band()
         self._apply_outbound_checkout_gate()
+
+    def _consume_conveyor_cooldown(self, direction: str) -> bool:
+        attr_name = f"{direction}_conveyor_cooldown"
+        remaining = getattr(self, attr_name)
+        if remaining > 0:
+            setattr(self, attr_name, remaining - 1)
+            return False
+        setattr(self, attr_name, CONVEYOR_TICKS_PER_CELL - 1)
+        return True
 
     def _inject_outbound_placement_band(self) -> None:
         if not self.outbound_conveyor_slots:
@@ -3328,7 +3354,10 @@ class WarehouseSimulation:
             "role": worker.role,
             "stationId": worker.station_id or None,
             "stationType": worker.station_type,
+            "dockId": worker.dock_id,
             "cell": dict(worker.cell),
+            "handledDockCells": [dict(cell) for cell in worker.handled_dock_cells],
+            "handledConveyorCells": [dict(cell) for cell in worker.handled_conveyor_cells],
             "state": worker.state,
             "currentWorkId": worker.current_work_id or None,
             "efficiency": round(worker.efficiency, 2),

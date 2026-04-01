@@ -1,14 +1,60 @@
-import { GRID, SIMULATION } from '../constants.js';
+import { EVENTS, GRID, ROBOT, SIMULATION } from '../constants.js';
 import { COLORS, ITEM_COLORS, darken, withAlpha } from '../utils/colors.js';
 
 const FRAME_BUDGET_MS = 1000 / 60;
 const AXIS_MARGIN = 20;
 const PLAYFIELD_WIDTH = GRID.WIDTH * GRID.CELL_SIZE;
 const PLAYFIELD_HEIGHT = GRID.HEIGHT * GRID.CELL_SIZE;
+const PACKAGE_PIXELS_PER_SECOND = (GRID.CELL_SIZE * EVENTS.TICK_RATE * 0.5) / ROBOT.TICKS_PER_CELL;
+const WORKER_CYCLE_MS = 950;
 const LOCATION_CLASS_COLORS = {
   fast_pick: '#D8A32C',
   reserve: '#7A7A73',
 };
+
+function cellCenter(cell) {
+  return {
+    x: cell.col * GRID.CELL_SIZE + GRID.CELL_SIZE / 2,
+    y: cell.row * GRID.CELL_SIZE + GRID.CELL_SIZE / 2,
+  };
+}
+
+function moveToward(source, target, maxDistance) {
+  const dx = target.x - source.x;
+  const dy = target.y - source.y;
+  const distance = Math.hypot(dx, dy);
+  if (distance <= maxDistance || distance === 0) {
+    return { x: target.x, y: target.y };
+  }
+  const scale = maxDistance / distance;
+  return {
+    x: Number((source.x + dx * scale).toFixed(2)),
+    y: Number((source.y + dy * scale).toFixed(2)),
+  };
+}
+
+function interpolatePoint(source, target, alpha) {
+  return {
+    x: Number((source.x + (target.x - source.x) * alpha).toFixed(2)),
+    y: Number((source.y + (target.y - source.y) * alpha).toFixed(2)),
+  };
+}
+
+function clamp01(value) {
+  return Math.max(0, Math.min(1, value));
+}
+
+function hashText(value = '') {
+  let hash = 0;
+  for (let index = 0; index < value.length; index += 1) {
+    hash = (hash * 31 + value.charCodeAt(index)) >>> 0;
+  }
+  return hash;
+}
+
+function cellKey(cell) {
+  return `${cell.col},${cell.row}`;
+}
 
 function columnLabel(index) {
   let value = index + 1;
@@ -521,19 +567,20 @@ function drawStagedInbound(ctx, items, receivingStaging) {
   });
 }
 
-function drawPackageMarker(ctx, cell, itemType, { inset = 6, rounded = false } = {}) {
-  if (!cell || !itemType) {
+function drawPackageMarker(ctx, marker, itemType, { inset = 6, rounded = false } = {}) {
+  if (!marker || !itemType) {
     return;
   }
 
   const size = GRID.CELL_SIZE - inset * 2;
-  const x = cell.col * GRID.CELL_SIZE + inset;
-  const y = cell.row * GRID.CELL_SIZE + inset;
+  const center = marker.pixelPos ?? cellCenter(marker.cell ?? marker);
+  const x = center.x - size / 2;
+  const y = center.y - size / 2;
 
   ctx.fillStyle = ITEM_COLORS[itemType] ?? COLORS.textSecondary;
   if (rounded) {
     ctx.beginPath();
-    ctx.arc(cell.col * GRID.CELL_SIZE + GRID.CELL_SIZE / 2, cell.row * GRID.CELL_SIZE + GRID.CELL_SIZE / 2, size / 2, 0, Math.PI * 2);
+    ctx.arc(center.x, center.y, size / 2, 0, Math.PI * 2);
     ctx.fill();
   } else {
     ctx.fillRect(x, y, size, size);
@@ -542,7 +589,7 @@ function drawPackageMarker(ctx, cell, itemType, { inset = 6, rounded = false } =
   ctx.lineWidth = 1;
   if (rounded) {
     ctx.beginPath();
-    ctx.arc(cell.col * GRID.CELL_SIZE + GRID.CELL_SIZE / 2, cell.row * GRID.CELL_SIZE + GRID.CELL_SIZE / 2, size / 2, 0, Math.PI * 2);
+    ctx.arc(center.x, center.y, size / 2, 0, Math.PI * 2);
     ctx.stroke();
   } else {
     ctx.strokeRect(x, y, size, size);
@@ -557,11 +604,11 @@ function drawInboundFlow(ctx, inboundFlow, warehouse) {
   ctx.save();
 
   for (const pkg of inboundFlow.straightConveyor ?? []) {
-    drawPackageMarker(ctx, pkg.cell, pkg.itemType, { inset: 6 });
+    drawPackageMarker(ctx, pkg, pkg.itemType, { inset: 6 });
   }
 
   for (const pkg of inboundFlow.loopConveyor ?? []) {
-    drawPackageMarker(ctx, pkg.cell, pkg.itemType, { inset: 7, rounded: true });
+    drawPackageMarker(ctx, pkg, pkg.itemType, { inset: 7, rounded: true });
   }
 
   const runtimeBinsById = new Map((inboundFlow.bins ?? []).map((bin) => [bin.id, bin]));
@@ -581,7 +628,7 @@ function drawInboundFlow(ctx, inboundFlow, warehouse) {
       if (!cell || !item) {
         continue;
       }
-      drawPackageMarker(ctx, cell, item.itemType, { inset: 7 });
+      drawPackageMarker(ctx, item, item.itemType, { inset: 7 });
     }
   }
 
@@ -595,10 +642,10 @@ function drawOutboundFlow(ctx, outboundFlow) {
 
   ctx.save();
   for (const pkg of outboundFlow.placementBand ?? []) {
-    drawPackageMarker(ctx, pkg.cell, pkg.itemType, { inset: 7 });
+    drawPackageMarker(ctx, pkg, pkg.itemType, { inset: 7 });
   }
   for (const pkg of outboundFlow.conveyor ?? []) {
-    drawPackageMarker(ctx, pkg.cell, pkg.itemType, { inset: 7, rounded: true });
+    drawPackageMarker(ctx, pkg, pkg.itemType, { inset: 7, rounded: true });
   }
   ctx.restore();
 }
@@ -635,8 +682,10 @@ function drawPaths(ctx, robots) {
 function drawWorkers(ctx, workers = []) {
   ctx.save();
   for (const worker of workers) {
-    const x = worker.cell.col * GRID.CELL_SIZE + GRID.CELL_SIZE / 2;
-    const y = worker.cell.row * GRID.CELL_SIZE + GRID.CELL_SIZE / 2;
+    const center = worker.pixelPos ?? cellCenter(worker.cell);
+    const x = center.x;
+    const y = center.y;
+    const facingAngle = worker.facingAngle ?? -Math.PI / 2;
     ctx.beginPath();
     ctx.arc(x, y, 7, 0, Math.PI * 2);
     ctx.fillStyle = worker.state === 'on_break' ? COLORS.warning : worker.state === 'working' ? COLORS.outbound : COLORS.textSecondary;
@@ -649,6 +698,24 @@ function drawWorkers(ctx, workers = []) {
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText(worker.name.slice(0, 1), x, y + 0.5);
+
+    ctx.beginPath();
+    ctx.arc(x + Math.cos(facingAngle) * 4.5, y + Math.sin(facingAngle) * 4.5, 1.8, 0, Math.PI * 2);
+    ctx.fill();
+
+    if (worker.carryingPackage?.itemType) {
+      drawPackageMarker(
+        ctx,
+        {
+          pixelPos: {
+            x: x + Math.cos(facingAngle) * 12,
+            y: y + Math.sin(facingAngle) * 12,
+          },
+        },
+        worker.carryingPackage.itemType,
+        { inset: 7 },
+      );
+    }
   }
   ctx.restore();
 }
@@ -752,6 +819,227 @@ function extractPositions(snapshot) {
     positions.set(robot.id, robot.pixelPos);
   }
   return positions;
+}
+
+function animatePackages(entries, motionMap, deltaSeconds) {
+  const maxDistance = PACKAGE_PIXELS_PER_SECOND * deltaSeconds;
+  return entries.map((entry) => {
+    const target = cellCenter(entry.cell);
+    const previous = motionMap.get(entry.id) ?? target;
+    const pixelPos = maxDistance > 0
+      ? moveToward(previous, target, maxDistance)
+      : previous;
+    motionMap.set(entry.id, pixelPos);
+    return {
+      ...entry,
+      pixelPos,
+    };
+  });
+}
+
+function animateInboundFlow(inboundFlow, warehouse, motionMap, visiblePackageIds, deltaSeconds) {
+  if (!inboundFlow || !warehouse) {
+    return inboundFlow;
+  }
+
+  const straightConveyor = animatePackages(inboundFlow.straightConveyor ?? [], motionMap, deltaSeconds);
+  straightConveyor.forEach((pkg) => visiblePackageIds.add(pkg.id));
+
+  const loopConveyor = animatePackages(inboundFlow.loopConveyor ?? [], motionMap, deltaSeconds);
+  loopConveyor.forEach((pkg) => visiblePackageIds.add(pkg.id));
+
+  const runtimeBinsById = new Map((inboundFlow.bins ?? []).map((bin) => [bin.id, bin]));
+  const bins = (inboundFlow.bins ?? []).map((runtimeBin) => {
+    const binDef = (warehouse.bins ?? []).find((entry) => entry.id === runtimeBin.id);
+    const occupiedSlots = runtimeBin.occupiedSlots?.length
+      ? runtimeBin.occupiedSlots
+      : (runtimeBin.queuePreview ?? []).map((item, index) => ({
+          ...item,
+          cell: (binDef?.cells ?? [])[Math.max(0, (binDef?.cells ?? []).length - 1 - index)],
+        }));
+    const animatedSlots = animatePackages(occupiedSlots, motionMap, deltaSeconds);
+    animatedSlots.forEach((pkg) => visiblePackageIds.add(pkg.id));
+    return {
+      ...runtimeBin,
+      occupiedSlots: animatedSlots,
+    };
+  });
+
+  return {
+    ...inboundFlow,
+    straightConveyor,
+    loopConveyor,
+    bins: bins.length ? bins : Array.from(runtimeBinsById.values()),
+  };
+}
+
+function animateOutboundFlow(outboundFlow, motionMap, visiblePackageIds, deltaSeconds) {
+  if (!outboundFlow) {
+    return outboundFlow;
+  }
+
+  const placementBand = animatePackages(outboundFlow.placementBand ?? [], motionMap, deltaSeconds);
+  const conveyor = animatePackages(outboundFlow.conveyor ?? [], motionMap, deltaSeconds);
+  placementBand.forEach((pkg) => visiblePackageIds.add(pkg.id));
+  conveyor.forEach((pkg) => visiblePackageIds.add(pkg.id));
+
+  return {
+    ...outboundFlow,
+    placementBand,
+    conveyor,
+  };
+}
+
+function activeQueueCells(items, truckDocks, dockModes, mode) {
+  return new Set(
+    orderedDockCells(truckDocks, dockModes, 'handoffCells', mode)
+      .slice(0, items.length)
+      .map((cell) => cellKey(cell)),
+  );
+}
+
+function workerWorkloadActive(worker, renderState) {
+  const dockMode = renderState.dockModes?.[worker.dockId];
+  if (worker.state === 'working' || worker.state === 'waiting_handoff' || worker.currentWorkId) {
+    return true;
+  }
+  if (worker.state === 'on_break') {
+    return false;
+  }
+
+  if (worker.stationType === 'receiving') {
+    if (dockMode !== 'delivery') {
+      return false;
+    }
+    return Boolean(
+      renderState.inboundQueue?.length
+      || renderState.stagedInbound?.length
+      || renderState.inboundFlow?.dockHold?.length
+      || renderState.inboundFlow?.straightConveyor?.length,
+    );
+  }
+
+  if (dockMode !== 'pickup') {
+    return false;
+  }
+  return Boolean(
+    renderState.outboundQueue?.length
+    || renderState.outboundFlow?.placementBand?.length
+    || renderState.outboundFlow?.conveyor?.length,
+  );
+}
+
+function workerCarriedItemType(worker, renderState) {
+  if (worker.stationType === 'receiving') {
+    const source = renderState.inboundQueue?.[0]
+      ?? renderState.inboundFlow?.dockHold?.[0]
+      ?? renderState.inboundFlow?.straightConveyor?.[renderState.inboundFlow.straightConveyor.length - 1];
+    return source?.itemType ?? '';
+  }
+  const source = renderState.outboundFlow?.conveyor?.[renderState.outboundFlow.conveyor.length - 1]
+    ?? renderState.outboundFlow?.placementBand?.[0]
+    ?? renderState.outboundQueue?.[0];
+  return source?.itemType ?? '';
+}
+
+function animateWorkers(workers, renderState, timestamp) {
+  const receivingQueueCells = activeQueueCells(renderState.inboundQueue ?? [], renderState.warehouse.truckDocks, renderState.dockModes ?? {}, 'delivery');
+  const shippingQueueCells = activeQueueCells(renderState.outboundQueue ?? [], renderState.warehouse.truckDocks, renderState.dockModes ?? {}, 'pickup');
+
+  return (workers ?? []).map((worker) => {
+    const basePos = cellCenter(worker.cell);
+    if (worker.state === 'on_break') {
+      return {
+        ...worker,
+        pixelPos: basePos,
+        facingAngle: Math.PI / 2,
+        carryingPackage: null,
+      };
+    }
+
+    const dockCells = worker.handledDockCells?.length ? worker.handledDockCells : [worker.cell];
+    const serviceCells = worker.handledConveyorCells?.length ? worker.handledConveyorCells : [worker.cell];
+    const pairCount = Math.max(1, Math.min(dockCells.length, serviceCells.length));
+    const phaseSeed = hashText(worker.id) / 997;
+    const cycleValue = timestamp / WORKER_CYCLE_MS + phaseSeed;
+    const cycleIndex = Math.floor(cycleValue);
+    const phase = cycleValue - cycleIndex;
+    const defaultPairIndex = cycleIndex % pairCount;
+    const queueCells = worker.stationType === 'receiving' ? receivingQueueCells : shippingQueueCells;
+    const preferredPairIndex = dockCells.findIndex((cell) => queueCells.has(cellKey(cell)));
+    const pairIndex = preferredPairIndex >= 0 ? preferredPairIndex : defaultPairIndex;
+    const dockPos = cellCenter(dockCells[pairIndex] ?? worker.cell);
+    const servicePos = cellCenter(serviceCells[pairIndex] ?? worker.cell);
+    const active = workerWorkloadActive(worker, renderState);
+    const carryingItemType = workerCarriedItemType(worker, renderState);
+
+    if (!active) {
+      return {
+        ...worker,
+        pixelPos: basePos,
+        facingAngle: worker.stationType === 'receiving' ? -Math.PI / 2 : Math.PI / 2,
+        carryingPackage: null,
+      };
+    }
+
+    const dockToService = worker.stationType === 'receiving';
+    const pickupPos = dockToService ? dockPos : servicePos;
+    const dropPos = dockToService ? servicePos : dockPos;
+
+    let pixelPos = pickupPos;
+    let facingAngle = dockToService ? Math.PI / 2 : -Math.PI / 2;
+    let carryingPackage = null;
+
+    if (phase < 0.18) {
+      pixelPos = pickupPos;
+    } else if (phase < 0.58) {
+      const travelAlpha = clamp01((phase - 0.18) / 0.40);
+      pixelPos = interpolatePoint(pickupPos, dropPos, travelAlpha);
+      facingAngle = Math.atan2(dropPos.y - pickupPos.y, dropPos.x - pickupPos.x);
+      if (carryingItemType) {
+        carryingPackage = { itemType: carryingItemType };
+      }
+    } else if (phase < 0.72) {
+      pixelPos = dropPos;
+      facingAngle = dockToService ? -Math.PI / 2 : Math.PI / 2;
+    } else {
+      const returnAlpha = clamp01((phase - 0.72) / 0.28);
+      pixelPos = interpolatePoint(dropPos, pickupPos, returnAlpha);
+      facingAngle = Math.atan2(pickupPos.y - dropPos.y, pickupPos.x - dropPos.x);
+    }
+
+    return {
+      ...worker,
+      pixelPos,
+      facingAngle,
+      carryingPackage,
+    };
+  });
+}
+
+function buildAnimatedRenderState(renderState, renderStateRef, timestamp) {
+  const lastTimestamp = renderStateRef.lastAnimatedTimestamp ?? timestamp;
+  const deltaSeconds = Math.max(0, (timestamp - lastTimestamp) / 1000);
+  renderStateRef.lastAnimatedTimestamp = timestamp;
+
+  const motionMap = renderStateRef.packageMotion ?? new Map();
+  renderStateRef.packageMotion = motionMap;
+  const visiblePackageIds = new Set();
+
+  const inboundFlow = animateInboundFlow(renderState.inboundFlow, renderState.warehouse, motionMap, visiblePackageIds, deltaSeconds);
+  const outboundFlow = animateOutboundFlow(renderState.outboundFlow, motionMap, visiblePackageIds, deltaSeconds);
+  for (const packageId of Array.from(motionMap.keys())) {
+    if (!visiblePackageIds.has(packageId)) {
+      motionMap.delete(packageId);
+    }
+  }
+
+  return {
+    ...renderState,
+    inboundFlow,
+    outboundFlow,
+    workers: animateWorkers(renderState.workers, { ...renderState, inboundFlow, outboundFlow }, timestamp),
+  };
 }
 
 export function drawStaticScene(ctx, state) {
@@ -892,7 +1180,8 @@ export function renderRendererFrame({
 }) {
   const bgCtx = setupCanvas(backgroundCanvas, dpr);
   const fgCtx = setupCanvas(foregroundCanvas, dpr);
-  const renderState = selectInterpolatedRenderState(frameState, dashboardState, timestamp);
+  const rawRenderState = selectInterpolatedRenderState(frameState, dashboardState, timestamp);
+  const renderState = buildAnimatedRenderState(rawRenderState, renderStateRef, timestamp);
   const nextRackSig = rackSignature(renderState.primaryRacks, renderState.bufferRacks);
   const nextDockModeSig = JSON.stringify(renderState.dockModes ?? {});
 
@@ -933,6 +1222,8 @@ export function createWarehouseRenderer({ backgroundCanvas, foregroundCanvas, st
     lastRackSig: '',
     lastWarehouse: null,
     lastDockModeSig: '',
+    packageMotion: new Map(),
+    lastAnimatedTimestamp: 0,
   };
 
   const unsubscribeFrame = store.subscribeFrame(() => {

@@ -171,9 +171,9 @@ TRUCK_DOCKS = RECEIVING_DOCKS + SHIPPING_DOCKS
 
 CHARGING_AREA = {
     "label": "Charging",
-    "cells": [{"col": c, "row": r} for r in (31, 32) for c in range(13, 21)],
-    "serviceCells": [{"col": c, "row": 32} for c in range(13, 21)],
-    "queueCells": [{"col": c, "row": 31} for c in range(13, 21)],
+    "cells": [{"col": c, "row": 32} for c in range(12, 20)],
+    "serviceCells": [{"col": c, "row": 32} for c in range(12, 20)],
+    "queueCells": [],
 }
 
 # ---------------------------------------------------------------------------
@@ -182,16 +182,16 @@ CHARGING_AREA = {
 
 MAINTENANCE_AREA = {
     "label": "Maintenance",
-    "cells": [{"col": c, "row": r} for r in (31, 32) for c in range(23, 25)],
-    "serviceCells": [{"col": c, "row": 32} for c in range(23, 25)],
-    "queueCells": [{"col": c, "row": 31} for c in range(23, 25)],
+    "cells": [{"col": c, "row": 32} for c in range(22, 24)],
+    "serviceCells": [{"col": c, "row": 32} for c in range(22, 24)],
+    "queueCells": [],
 }
 
 # ---------------------------------------------------------------------------
 # Parking / robot home spots — aligned with charging service cells.
 # ---------------------------------------------------------------------------
 
-PARKING_SPOTS = [{"col": c, "row": 32} for c in range(13, 21)]
+PARKING_SPOTS = [{"col": c, "row": 32} for c in range(12, 20)]
 
 # ---------------------------------------------------------------------------
 # Receiving staging — internal queue state only; no dedicated floor strip.

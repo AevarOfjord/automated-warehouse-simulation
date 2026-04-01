@@ -79,15 +79,15 @@ function createDashboardState() {
       },
       chargingArea: {
         label: 'Charging',
-        cells: [{ col: 13, row: 31 }, { col: 13, row: 32 }, { col: 14, row: 31 }, { col: 14, row: 32 }],
-        serviceCells: [{ col: 13, row: 32 }, { col: 14, row: 32 }],
-        queueCells: [{ col: 13, row: 31 }, { col: 14, row: 31 }],
+        cells: [{ col: 12, row: 32 }, { col: 13, row: 32 }, { col: 14, row: 32 }, { col: 15, row: 32 }],
+        serviceCells: [{ col: 12, row: 32 }, { col: 13, row: 32 }, { col: 14, row: 32 }, { col: 15, row: 32 }],
+        queueCells: [],
       },
       maintenanceArea: {
         label: 'Maintenance',
-        cells: [{ col: 23, row: 32 }, { col: 24, row: 32 }],
-        serviceCells: [{ col: 23, row: 32 }],
-        queueCells: [{ col: 23, row: 31 }],
+        cells: [{ col: 22, row: 32 }, { col: 23, row: 32 }],
+        serviceCells: [{ col: 22, row: 32 }, { col: 23, row: 32 }],
+        queueCells: [],
       },
       oneWayAisles: [{ row: 7, colStart: 9, colEnd: 26, direction: 'west' }],
       chokePoints: [{ col: 9, row: 7 }],
@@ -179,6 +179,27 @@ function createRobot(id, x, y, targetX = x + 24) {
       maintenanceRemainingTicks: 0,
       degraded: false,
     },
+  };
+}
+
+function createWorker(overrides = {}) {
+  return {
+    id: 'worker-recv-1a',
+    name: 'Alex',
+    role: 'receiver',
+    stationId: 'station-receiving',
+    stationType: 'receiving',
+    dockId: 'RECV-1',
+    cell: { col: 1, row: 28 },
+    handledDockCells: [{ col: 1, row: 29 }, { col: 2, row: 29 }],
+    handledConveyorCells: [{ col: 1, row: 28 }, { col: 2, row: 28 }],
+    state: 'working',
+    currentWorkId: 'PKG-1',
+    efficiency: 1,
+    utilization: 50,
+    breakRemainingTicks: 0,
+    manualExceptionsHandled: 0,
+    ...overrides,
   };
 }
 
@@ -330,4 +351,121 @@ test('renderer seam and factory api expose draw stats', () => {
     assert.equal(renderer.readStats().framesRendered, 1);
     renderer.dispose();
   });
+});
+
+test('renderRendererFrame smooths conveyor package motion and animates workers', () => {
+  const backgroundCanvas = createCanvas();
+  const foregroundCanvas = createCanvas();
+  const stats = createRendererStats();
+  const renderStateRef = {
+    lastRackSig: '',
+    lastWarehouse: null,
+    lastDockModeSig: '',
+    packageMotion: new Map(),
+    lastAnimatedTimestamp: 0,
+  };
+  const dashboardState = createDashboardState();
+  dashboardState.workers = [createWorker()];
+  dashboardState.dockModes = { 'RECV-1': 'delivery' };
+
+  renderRendererFrame({
+    backgroundCanvas,
+    foregroundCanvas,
+    frameState: {
+      previousSnapshot: {
+        snapshotId: 1,
+        dockModes: { 'RECV-1': 'delivery' },
+        robots: [createRobot(0, 12, 12)],
+        workers: [createWorker()],
+        safetySummary: { slowZoneLoad: 0 },
+        currentTick: 10,
+        simulationSeconds: 1.0,
+        inboundQueue: [{ id: 'PKG-Q', itemType: 'A' }],
+        inboundFlow: {
+          ...dashboardState.inboundFlow,
+          straightConveyor: [{ id: 'PKG-1', itemType: 'A', cell: { col: 0, row: 27 }, labeled: true, scanned: false, loopCycles: 0 }],
+        },
+        outboundFlow: dashboardState.outboundFlow,
+        stagedInbound: [],
+        outboundQueue: [],
+      },
+      currentSnapshot: {
+        snapshotId: 2,
+        dockModes: { 'RECV-1': 'delivery' },
+        robots: [createRobot(0, 36, 12)],
+        workers: [createWorker()],
+        safetySummary: { slowZoneLoad: 0 },
+        currentTick: 20,
+        simulationSeconds: 2.0,
+        inboundQueue: [{ id: 'PKG-Q', itemType: 'A' }],
+        inboundFlow: {
+          ...dashboardState.inboundFlow,
+          straightConveyor: [{ id: 'PKG-1', itemType: 'A', cell: { col: 0, row: 27 }, labeled: true, scanned: false, loopCycles: 0 }],
+        },
+        outboundFlow: dashboardState.outboundFlow,
+        stagedInbound: [],
+        outboundQueue: [],
+      },
+      previousReceivedAtMs: 0,
+      currentReceivedAtMs: 100,
+    },
+    dashboardState,
+    timestamp: 100,
+    stats,
+    renderStateRef,
+    dpr: 1,
+  });
+
+  const renderState = renderRendererFrame({
+    backgroundCanvas,
+    foregroundCanvas,
+    frameState: {
+      previousSnapshot: {
+        snapshotId: 2,
+        dockModes: { 'RECV-1': 'delivery' },
+        robots: [createRobot(0, 36, 12)],
+        workers: [createWorker()],
+        safetySummary: { slowZoneLoad: 0 },
+        currentTick: 20,
+        simulationSeconds: 2.0,
+        inboundQueue: [{ id: 'PKG-Q', itemType: 'A' }],
+        inboundFlow: {
+          ...dashboardState.inboundFlow,
+          straightConveyor: [{ id: 'PKG-1', itemType: 'A', cell: { col: 0, row: 27 }, labeled: true, scanned: false, loopCycles: 0 }],
+        },
+        outboundFlow: dashboardState.outboundFlow,
+        stagedInbound: [],
+        outboundQueue: [],
+      },
+      currentSnapshot: {
+        snapshotId: 3,
+        dockModes: { 'RECV-1': 'delivery' },
+        robots: [createRobot(0, 60, 12)],
+        workers: [createWorker()],
+        safetySummary: { slowZoneLoad: 0 },
+        currentTick: 30,
+        simulationSeconds: 3.0,
+        inboundQueue: [{ id: 'PKG-Q', itemType: 'A' }],
+        inboundFlow: {
+          ...dashboardState.inboundFlow,
+          straightConveyor: [{ id: 'PKG-1', itemType: 'A', cell: { col: 1, row: 27 }, labeled: true, scanned: false, loopCycles: 0 }],
+        },
+        outboundFlow: dashboardState.outboundFlow,
+        stagedInbound: [],
+        outboundQueue: [],
+      },
+      previousReceivedAtMs: 100,
+      currentReceivedAtMs: 1100,
+    },
+    dashboardState,
+    timestamp: 600,
+    stats,
+    renderStateRef,
+    dpr: 1,
+  });
+
+  assert.ok(renderState.inboundFlow.straightConveyor[0].pixelPos.x > 12);
+  assert.ok(renderState.inboundFlow.straightConveyor[0].pixelPos.x < 36);
+  assert.notDeepEqual(renderState.workers[0].pixelPos, { x: 36, y: 684 });
+  assert.equal(renderState.workers[0].carryingPackage.itemType, 'A');
 });

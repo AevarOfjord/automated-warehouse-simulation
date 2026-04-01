@@ -14,7 +14,7 @@ from backend.benchmarking import benchmark_simulation
 from backend.experiments import generate_run_artifact
 from backend.simulation.control import TaskGenerationService, WarehouseControlSystem
 from backend.simulation.layout import build_navigability_grid
-from backend.simulation.engine import LEGAL_INVENTORY_TRANSITIONS, TICKS_PER_CELL, WarehouseSimulation
+from backend.simulation.engine import BATTERY_CARRYING_DRAIN, BATTERY_MOVE_DRAIN, CONVEYOR_TICKS_PER_CELL, LEGAL_INVENTORY_TRANSITIONS, TICKS_PER_CELL, WarehouseSimulation
 from backend.simulation.pathfinding import Constraint, a_star, prioritized_plan
 from backend.simulation.planner import PlanPathsRequest, PlannerConfig, PlannerEnvironment, PlannerTrafficState, RollingHorizonPlanner
 
@@ -78,6 +78,8 @@ def test_dashboard_endpoint_contains_metrics_and_events() -> None:
     assert "outboundFlow" in payload
     assert "packageLocations" in payload
     assert "workers" in payload
+    assert payload["workers"][0]["handledDockCells"]
+    assert payload["workers"][0]["handledConveyorCells"]
     assert "safetySummary" in payload
     assert "exceptionSummary" in payload
     assert len(payload["warehouse"]["truckDocks"]) == 4
@@ -199,8 +201,6 @@ def test_charging_assignments_remain_stable_for_waiting_robots() -> None:
         charging_candidates[1].charging_assignment = dict(zone["serviceCells"][1])
         charging_candidates[2].charging_assignment = dict(zone["serviceCells"][2])
         charging_candidates[3].charging_assignment = dict(zone["serviceCells"][3])
-        charging_candidates[4].charging_queue_assignment = dict(zone["queueCells"][0])
-        charging_candidates[5].charging_queue_assignment = dict(zone["queueCells"][1])
 
         assignments = sim._support_zone_assignments(charging_candidates, zone)
     finally:
@@ -352,9 +352,15 @@ def test_storage_policy_surfaces_stockout_risk_for_unavailable_item() -> None:
 
 def test_workers_are_assigned_to_stations() -> None:
     worker_station_types = {worker.station_type for worker in simulation.workers}
+    dock_counts: dict[str, int] = {}
+    for worker in simulation.workers:
+        dock_counts[worker.dock_id] = dock_counts.get(worker.dock_id, 0) + 1
 
-    assert len(simulation.workers) == 4
+    assert len(simulation.workers) == 8
     assert worker_station_types == {"receiving", "shipping"}
+    assert dock_counts == {"RECV-1": 2, "RECV-2": 2, "SHIP-1": 2, "SHIP-2": 2}
+    assert all(len(worker.handled_dock_cells) == 2 for worker in simulation.workers)
+    assert all(len(worker.handled_conveyor_cells) == 2 for worker in simulation.workers)
     assert all(station.assigned_worker_id for station in simulation.stations)
 
 
@@ -538,7 +544,7 @@ def test_layout_initializes_eight_unique_robot_home_cells() -> None:
 
     assert len(simulation.robots) == 8
     assert len(home_cells) == 8
-    assert home_cells == {(c, 32) for c in range(13, 21)}
+    assert home_cells == {(c, 32) for c in range(12, 20)}
 
 
 def test_ready_chain_moves_commit_together_without_false_blocking() -> None:
@@ -627,7 +633,8 @@ def test_inbound_worker_unloads_to_straight_conveyor_and_labels_package() -> Non
 def test_straight_conveyor_scans_before_loop_injection() -> None:
     simulation.reset()
     package_id = simulation.inbound_queue[0]
-    for _ in range(len(simulation.straight_conveyor_slots)):
+    simulation.inbound_queue[:] = [package_id]
+    for _ in range(len(simulation.straight_conveyor_slots) * CONVEYOR_TICKS_PER_CELL):
         simulation._advance_inbound_flow()
     package = simulation.packages[package_id]
 
@@ -683,6 +690,26 @@ def test_loop_recirculates_when_all_bins_are_full() -> None:
     assert package.id not in {pkg_id for queue in simulation.bin_queues.values() for pkg_id in queue}
     assert package.id in simulation.loop_conveyor_slots
     assert simulation.packages[package.id].location == "LOOP_CONVEYOR"
+
+
+def test_conveyor_motion_advances_once_per_configured_interval() -> None:
+    simulation.reset()
+    simulation.inbound_queue.clear()
+    package = simulation._new_package("A", "STRAIGHT_CONVEYOR")
+    simulation.straight_conveyor_slots[-1] = package.id
+
+    simulation.step(1)
+
+    assert simulation.straight_conveyor_slots[-2] == package.id
+
+    simulation.step(CONVEYOR_TICKS_PER_CELL - 1)
+
+    assert simulation.straight_conveyor_slots[-2] == package.id
+
+    simulation.step(1)
+
+    assert simulation.straight_conveyor_slots[-3] == package.id
+    assert simulation.packages[package.id].location == "STRAIGHT_CONVEYOR"
 
 
 def test_store_tasks_pick_from_bin_front_and_bin_compacts_after_pickup() -> None:
@@ -1326,6 +1353,12 @@ def test_robot_move_timing_accounts_for_payload_degradation_and_slow_zones() -> 
 
     assert base_ticks > TICKS_PER_CELL
     assert adjusted_ticks > base_ticks
+
+
+def test_battery_move_drain_targets_one_thousand_cells_per_full_charge() -> None:
+    assert BATTERY_MOVE_DRAIN == 0.10
+    assert BATTERY_CARRYING_DRAIN == 0.0
+    assert round(100.0 / BATTERY_MOVE_DRAIN) == 1000
 
 
 def test_dock_interiors_are_not_navigable() -> None:

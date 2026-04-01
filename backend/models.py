@@ -341,7 +341,10 @@ class WorkerModel(BaseModel):
     role: str
     stationId: Optional[str] = None
     stationType: str = ""
+    dockId: str = ""
     cell: CellModel
+    handledDockCells: list[CellModel] = Field(default_factory=list)
+    handledConveyorCells: list[CellModel] = Field(default_factory=list)
     state: str
     currentWorkId: Optional[str] = None
     efficiency: float

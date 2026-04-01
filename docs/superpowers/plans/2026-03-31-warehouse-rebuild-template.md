@@ -272,8 +272,9 @@ The baseline scan sequence is:
 
 ### Fixed Roles
 
-- 2 inbound dock workers
-- 2 outbound dock loaders
+- 4 inbound dock workers, with 2 workers per receiving dock
+- 4 outbound dock loaders, with 2 workers per outbound dock
+- each dock worker owns 2 dock handoff cells and the matching 2 conveyor/service cells
 
 ### Human Role Boundaries
 

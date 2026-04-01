@@ -1,13 +1,13 @@
 """Phase 1 — Static Layout verification tests.
 
 These tests verify that the warehouse layout matches the rebuild plan:
-- split-flow hall (38x33)
+- split-flow hall (36x33)
 - 2 receiving + 2 shipping docks (bottom edge)
 - 18 racks (3 levels x 6 racks, 1-wide x 5-tall, 2-col spacing)
 - 2 transfer-lane pairs (2 rows each, directional)
 - straight inbound conveyor + loop conveyor + outbound conveyor
-- 15 generic bins (capacity 5)
-- charging row (8 spots) + 2 maintenance spots (2-col gap)
+- 18 generic bins (capacity 3)
+- one-row charging band (8 spots) + one-row 2-spot maintenance band
 - right-side outbound conveyor with checkout gate
 - explicit human-only and robot-owned zones
 - station interfaces
@@ -170,12 +170,14 @@ def test_18_generic_bins_with_capacity_3() -> None:
 def test_charging_row_8_spots() -> None:
     assert len(PARKING_SPOTS) == 8
     assert len(CHARGING_AREA["serviceCells"]) == 8
-    assert len(CHARGING_AREA["queueCells"]) == 8
-    assert {(cell["col"], cell["row"]) for cell in PARKING_SPOTS} == {(c, 32) for c in range(13, 21)}
+    assert len(CHARGING_AREA["queueCells"]) == 0
+    assert {(cell["col"], cell["row"]) for cell in CHARGING_AREA["cells"]} == {(c, 32) for c in range(12, 20)}
+    assert {(cell["col"], cell["row"]) for cell in PARKING_SPOTS} == {(c, 32) for c in range(12, 20)}
 
 
 def test_maintenance_2_spots_with_2_col_gap() -> None:
     assert len(MAINTENANCE_AREA["serviceCells"]) == 2
+    assert len(MAINTENANCE_AREA["queueCells"]) == 0
     charging_cols = {c["col"] for c in CHARGING_AREA["serviceCells"]}
     maint_cols = {c["col"] for c in MAINTENANCE_AREA["serviceCells"]}
     max_charging_col = max(charging_cols)
