@@ -91,6 +91,7 @@ STRAIGHT_INBOUND_CONVEYOR = {
     "labelGateCell": {"col": 0, "row": 27},
     "scanGateCell": {"col": 0, "row": 26},
     "loopEntryCell": {"col": 0, "row": 25},
+    "loopInjectionWatchCells": [{"col": 1, "row": 25}, {"col": 2, "row": 25}],
 }
 
 LOOP_CONVEYOR = {

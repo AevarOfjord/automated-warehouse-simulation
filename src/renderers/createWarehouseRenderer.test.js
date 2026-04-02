@@ -470,7 +470,7 @@ test('renderRendererFrame smooths conveyor package motion and animates workers',
   });
 
   assert.ok(renderState.inboundFlow.straightConveyor[0].pixelPos.x > 12);
-  assert.ok(renderState.inboundFlow.straightConveyor[0].pixelPos.x < 36);
+  assert.ok(renderState.inboundFlow.straightConveyor[0].pixelPos.x <= 36);
   assert.notDeepEqual(renderState.workers[0].pixelPos, { x: 36, y: 684 });
   assert.equal(renderState.workers[0].carryingPackage.itemType, 'A');
 });

@@ -18,6 +18,7 @@ from backend.simulation.engine import (
     BATTERY_CARRYING_DRAIN,
     BATTERY_MOVE_DRAIN,
     CONVEYOR_TICKS_PER_CELL,
+    INBOUND_CONVEYOR_TICKS_PER_CELL,
     DOCK_WORKER_MOVE_TICKS,
     DOCK_WORKER_PICK_TICKS,
     DOCK_WORKER_PLACE_TICKS,
@@ -774,13 +775,13 @@ def test_loop_waits_when_injection_cell_is_blocked() -> None:
     simulation.inbound_queue.clear()
     blocker = simulation._new_package("B", "LOOP_CONVEYOR")
     candidate = simulation._new_package("A", "STRAIGHT_CONVEYOR")
-    simulation.loop_conveyor_slots[simulation.loop_entry_index] = blocker.id
+    simulation.loop_conveyor_slots[simulation.loop_injection_watch_indices[0]] = blocker.id
     simulation.straight_conveyor_slots[0] = candidate.id
 
     simulation._advance_straight_conveyor()
 
     assert simulation.straight_conveyor_slots[0] == candidate.id
-    assert simulation.loop_conveyor_slots[simulation.loop_entry_index] == blocker.id
+    assert simulation.loop_conveyor_slots[simulation.loop_injection_watch_indices[0]] == blocker.id
 
 
 def test_loop_package_drops_into_selected_generic_bin() -> None:
@@ -852,7 +853,7 @@ def test_conveyor_motion_advances_once_per_configured_interval() -> None:
 
     assert simulation.straight_conveyor_slots[-2] == package.id
 
-    simulation.step(CONVEYOR_TICKS_PER_CELL - 1)
+    simulation.step(INBOUND_CONVEYOR_TICKS_PER_CELL - 1)
 
     assert simulation.straight_conveyor_slots[-2] == package.id
 

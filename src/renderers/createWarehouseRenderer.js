@@ -5,7 +5,9 @@ const FRAME_BUDGET_MS = 1000 / 60;
 const AXIS_MARGIN = 20;
 const PLAYFIELD_WIDTH = GRID.WIDTH * GRID.CELL_SIZE;
 const PLAYFIELD_HEIGHT = GRID.HEIGHT * GRID.CELL_SIZE;
-const PACKAGE_PIXELS_PER_SECOND = (GRID.CELL_SIZE * EVENTS.TICK_RATE * 0.5) / ROBOT.TICKS_PER_CELL;
+const OUTBOUND_PACKAGE_PIXELS_PER_SECOND = (GRID.CELL_SIZE * EVENTS.TICK_RATE * 0.5) / ROBOT.TICKS_PER_CELL;
+const INBOUND_PACKAGE_PIXELS_PER_SECOND = OUTBOUND_PACKAGE_PIXELS_PER_SECOND * 2;
+const PACKAGE_CENTER_SNAP_PIXELS = 0.75;
 const WORKER_CYCLE_MS = 950;
 const PACKAGE_TRANSITION_GRACE_MS = 220;
 const LOCATION_CLASS_COLORS = {
@@ -841,14 +843,17 @@ function extractPositions(snapshot) {
   return positions;
 }
 
-function animatePackages(entries, motionMap, deltaSeconds) {
-  const maxDistance = PACKAGE_PIXELS_PER_SECOND * deltaSeconds;
+function animatePackages(entries, motionMap, deltaSeconds, pixelsPerSecond = OUTBOUND_PACKAGE_PIXELS_PER_SECOND) {
+  const maxDistance = pixelsPerSecond * deltaSeconds;
   return entries.map((entry) => {
     const target = cellCenter(entry.cell);
     const previous = motionMap.get(entry.id) ?? target;
-    const pixelPos = maxDistance > 0
+    const moved = maxDistance > 0
       ? moveToward(previous, target, maxDistance)
       : previous;
+    const pixelPos = Math.hypot(target.x - moved.x, target.y - moved.y) <= PACKAGE_CENTER_SNAP_PIXELS
+      ? target
+      : moved;
     motionMap.set(entry.id, pixelPos);
     return {
       ...entry,
@@ -871,10 +876,20 @@ function animateInboundFlow(inboundFlow, warehouse, motionMap, visiblePackageIds
     return inboundFlow;
   }
 
-  const straightConveyor = animatePackages(inboundFlow.straightConveyor ?? [], motionMap, deltaSeconds);
+  const straightConveyor = animatePackages(
+    inboundFlow.straightConveyor ?? [],
+    motionMap,
+    deltaSeconds,
+    INBOUND_PACKAGE_PIXELS_PER_SECOND,
+  );
   straightConveyor.forEach((pkg) => visiblePackageIds.add(pkg.id));
 
-  const loopConveyor = animatePackages(inboundFlow.loopConveyor ?? [], motionMap, deltaSeconds);
+  const loopConveyor = animatePackages(
+    inboundFlow.loopConveyor ?? [],
+    motionMap,
+    deltaSeconds,
+    INBOUND_PACKAGE_PIXELS_PER_SECOND,
+  );
   loopConveyor.forEach((pkg) => visiblePackageIds.add(pkg.id));
 
   const runtimeBinsById = new Map((inboundFlow.bins ?? []).map((bin) => [bin.id, bin]));
@@ -886,7 +901,7 @@ function animateInboundFlow(inboundFlow, warehouse, motionMap, visiblePackageIds
           ...item,
           cell: (binDef?.cells ?? [])[Math.max(0, (binDef?.cells ?? []).length - 1 - index)],
         }));
-    const animatedSlots = animatePackages(occupiedSlots, motionMap, deltaSeconds);
+    const animatedSlots = animatePackages(occupiedSlots, motionMap, deltaSeconds, INBOUND_PACKAGE_PIXELS_PER_SECOND);
     animatedSlots.forEach((pkg) => visiblePackageIds.add(pkg.id));
     return {
       ...runtimeBin,

@@ -38,6 +38,7 @@ SPECIAL_STORAGE_CLASSES = ("quarantine", "exception_inventory")
 TICK_RATE = 10
 TICKS_PER_CELL = 5
 CONVEYOR_TICKS_PER_CELL = TICKS_PER_CELL * 2
+INBOUND_CONVEYOR_TICKS_PER_CELL = max(1, CONVEYOR_TICKS_PER_CELL // 2)
 PICKUP_DURATION = 10
 DEPOSIT_DURATION = 10
 TURN_PENALTY_TICKS = 1
@@ -387,11 +388,17 @@ class WarehouseSimulation:
         self.straight_scan_gate = dict(straight_conveyor["scanGateCell"])
         self.outbound_checkout_gate = dict(self.outbound_conveyor["checkoutGateCell"])
         loop_entry_cell = straight_conveyor.get("loopEntryCell", self.straight_conveyor_cells[0])
+        self.loop_injection_watch_cells = [dict(cell) for cell in straight_conveyor.get("loopInjectionWatchCells", [])]
         self.loop_entry_index = next(
             index
             for index, cell in enumerate(self.loop_conveyor_cells)
             if cell == loop_entry_cell
         )
+        self.loop_injection_watch_indices = [
+            index
+            for index, cell in enumerate(self.loop_conveyor_cells)
+            if any(cell == watch_cell for watch_cell in self.loop_injection_watch_cells)
+        ]
         self.outbound_checkout_index = next(
             index
             for index, cell in enumerate(self.outbound_conveyor_cells)
@@ -2028,10 +2035,11 @@ class WarehouseSimulation:
     def _consume_conveyor_cooldown(self, direction: str) -> bool:
         attr_name = f"{direction}_conveyor_cooldown"
         remaining = getattr(self, attr_name)
+        cooldown_ticks = INBOUND_CONVEYOR_TICKS_PER_CELL if direction == "inbound" else CONVEYOR_TICKS_PER_CELL
         if remaining > 0:
             setattr(self, attr_name, remaining - 1)
             return False
-        setattr(self, attr_name, CONVEYOR_TICKS_PER_CELL - 1)
+        setattr(self, attr_name, cooldown_ticks - 1)
         return True
 
     def _inject_outbound_placement_band(self) -> None:
@@ -2147,6 +2155,10 @@ class WarehouseSimulation:
     def _loop_entry_window_clear(self) -> bool:
         if not self.loop_conveyor_slots:
             return False
+        if self.loop_conveyor_slots[self.loop_entry_index]:
+            return False
+        if self.loop_injection_watch_indices:
+            return all(not self.loop_conveyor_slots[index] for index in self.loop_injection_watch_indices)
         gap_cells = max(1, self.controller_loop_metering_gap)
         return all(
             not self.loop_conveyor_slots[(self.loop_entry_index + offset) % len(self.loop_conveyor_slots)]

@@ -124,6 +124,7 @@ def test_straight_inbound_conveyor() -> None:
     assert conv["scanGateCell"] is not None
     assert conv["labelGateCell"] is not None
     assert conv["loopEntryCell"] == {"col": 0, "row": 25}
+    assert conv["loopInjectionWatchCells"] == [{"col": 1, "row": 25}, {"col": 2, "row": 25}]
     assert conv["cells"][0] == {"col": 0, "row": 26}
     assert conv["cells"][-1] == {"col": 9, "row": 27}
     assert conv["labelGateCell"] == {"col": 0, "row": 27}
