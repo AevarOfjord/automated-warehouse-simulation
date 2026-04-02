@@ -51,6 +51,10 @@ PACK_SERVICE_DURATION = 10
 SHIPPING_SERVICE_DURATION = 6
 EXCEPTION_SERVICE_DURATION = 10
 INBOUND_UNLOAD_INTERVAL = 2
+DOCK_WORKER_MOVE_TICKS = 4
+DOCK_WORKER_PICK_TICKS = 4
+DOCK_WORKER_PLACE_TICKS = 4
+DOCK_WORKER_TURN_TICKS = 2
 INITIAL_STOCK_PER_RACK = 2
 INITIAL_INBOUND_QUEUE = 5
 REPLENISHMENT_THRESHOLD = 2
@@ -109,6 +113,9 @@ class PackageRecord:
     checkout_scanned: bool = False
     bin_id: str = ""
     loop_cycles: int = 0
+    target_dock_id: str = ""
+    target_dock_cell: Optional[dict] = None
+    target_worker_id: str = ""
 
 
 @dataclass
@@ -118,6 +125,9 @@ class OrderLineRecord:
     allocated_quantity: int = 0
     picked_quantity: int = 0
     shipped_quantity: int = 0
+    target_dock_id: str = ""
+    target_dock_cell: Optional[dict] = None
+    target_worker_id: str = ""
 
 
 @dataclass
@@ -222,8 +232,20 @@ class WorkerRecord:
     dock_id: str = ""
     handled_dock_cells: list[dict] = field(default_factory=list)
     handled_conveyor_cells: list[dict] = field(default_factory=list)
+    walk_cells: list[dict] = field(default_factory=list)
+    pickup_cells: list[dict] = field(default_factory=list)
+    dropoff_cells: list[dict] = field(default_factory=list)
     state: str = "available"
     current_work_id: str = ""
+    current_package_id: str = ""
+    current_action: str = "idle"
+    target_cell: Optional[dict] = None
+    handoff_cell: Optional[dict] = None
+    action_from_cell: Optional[dict] = None
+    action_started_at_tick: int = -1
+    action_remaining_ticks: int = 0
+    action_total_ticks: int = 0
+    facing: str = "north"
     efficiency: float = 1.0
     busy_ticks: int = 0
     break_remaining_ticks: int = 0
@@ -518,7 +540,14 @@ class WarehouseSimulation:
         self._dock_cell_to_id.clear()
 
         for dock in self.warehouse["truckDocks"]:
-            dock_points = [*dock["serviceCells"], *dock["handoffCells"]]
+            dock_points = [
+                *dock["serviceCells"],
+                *dock["handoffCells"],
+                *[
+                    {"col": dock["colStart"] + offset, "row": dock["rowStart"]}
+                    for offset in range(dock["width"])
+                ],
+            ]
             for cell in dock_points:
                 point = (cell["col"], cell["row"])
                 self._dock_buffer_cell_set.add(point)
@@ -595,17 +624,125 @@ class WarehouseSimulation:
             self._station(station_type).assigned_worker_id = worker_id
 
         worker_specs = [
-            ("worker-recv-1a", "Alex", "receiver", "receiving", "station-receiving", "RECV-1", {"col": 1, "row": 28}, [{"col": 1, "row": 29}, {"col": 2, "row": 29}], [{"col": 1, "row": 28}, {"col": 2, "row": 28}], 1.0),
-            ("worker-recv-1b", "Sam", "receiver", "receiving", "station-receiving", "RECV-1", {"col": 3, "row": 28}, [{"col": 3, "row": 29}, {"col": 4, "row": 29}], [{"col": 3, "row": 28}, {"col": 4, "row": 28}], 0.98),
-            ("worker-recv-2a", "Casey", "receiver", "receiving", "station-receiving", "RECV-2", {"col": 6, "row": 28}, [{"col": 6, "row": 29}, {"col": 7, "row": 29}], [{"col": 6, "row": 28}, {"col": 7, "row": 28}], 0.96),
-            ("worker-recv-2b", "Riley", "receiver", "receiving", "station-receiving", "RECV-2", {"col": 8, "row": 28}, [{"col": 8, "row": 29}, {"col": 9, "row": 29}], [{"col": 8, "row": 28}, {"col": 9, "row": 28}], 0.95),
-            ("worker-ship-1a", "Jordan", "loader", "shipping", "station-shipping", "SHIP-1", {"col": 26, "row": 28}, [{"col": 26, "row": 29}, {"col": 27, "row": 29}], [{"col": 26, "row": 28}, {"col": 27, "row": 28}], 0.94),
-            ("worker-ship-1b", "Taylor", "loader", "shipping", "station-shipping", "SHIP-1", {"col": 28, "row": 28}, [{"col": 28, "row": 29}, {"col": 29, "row": 29}], [{"col": 28, "row": 28}, {"col": 29, "row": 28}], 0.94),
-            ("worker-ship-2a", "Morgan", "loader", "shipping", "station-shipping", "SHIP-2", {"col": 31, "row": 28}, [{"col": 31, "row": 29}, {"col": 32, "row": 29}], [{"col": 31, "row": 28}, {"col": 32, "row": 28}], 0.93),
-            ("worker-ship-2b", "Quinn", "loader", "shipping", "station-shipping", "SHIP-2", {"col": 33, "row": 28}, [{"col": 33, "row": 29}, {"col": 34, "row": 29}], [{"col": 33, "row": 28}, {"col": 34, "row": 28}], 0.93),
+            (
+                "worker-recv-1a",
+                "Alex",
+                "receiver",
+                "receiving",
+                "station-receiving",
+                "RECV-1",
+                {"col": 1, "row": 28},
+                [{"col": 1, "row": 28}, {"col": 2, "row": 28}],
+                [{"col": 1, "row": 29}, {"col": 2, "row": 29}],
+                [{"col": 1, "row": 27}, {"col": 2, "row": 27}],
+                1.0,
+            ),
+            (
+                "worker-recv-1b",
+                "Sam",
+                "receiver",
+                "receiving",
+                "station-receiving",
+                "RECV-1",
+                {"col": 3, "row": 28},
+                [{"col": 3, "row": 28}, {"col": 4, "row": 28}],
+                [{"col": 3, "row": 29}, {"col": 4, "row": 29}],
+                [{"col": 3, "row": 27}, {"col": 4, "row": 27}],
+                0.98,
+            ),
+            (
+                "worker-recv-2a",
+                "Casey",
+                "receiver",
+                "receiving",
+                "station-receiving",
+                "RECV-2",
+                {"col": 6, "row": 28},
+                [{"col": 6, "row": 28}, {"col": 7, "row": 28}],
+                [{"col": 6, "row": 29}, {"col": 7, "row": 29}],
+                [{"col": 6, "row": 27}, {"col": 7, "row": 27}],
+                0.96,
+            ),
+            (
+                "worker-recv-2b",
+                "Riley",
+                "receiver",
+                "receiving",
+                "station-receiving",
+                "RECV-2",
+                {"col": 8, "row": 28},
+                [{"col": 8, "row": 28}, {"col": 9, "row": 28}],
+                [{"col": 8, "row": 29}, {"col": 9, "row": 29}],
+                [{"col": 8, "row": 27}, {"col": 9, "row": 27}],
+                0.95,
+            ),
+            (
+                "worker-ship-1a",
+                "Jordan",
+                "loader",
+                "shipping",
+                "station-shipping",
+                "SHIP-1",
+                {"col": 26, "row": 28},
+                [{"col": 26, "row": 28}, {"col": 27, "row": 28}],
+                [{"col": 26, "row": 27}, {"col": 27, "row": 27}],
+                [{"col": 26, "row": 29}, {"col": 27, "row": 29}],
+                0.94,
+            ),
+            (
+                "worker-ship-1b",
+                "Taylor",
+                "loader",
+                "shipping",
+                "station-shipping",
+                "SHIP-1",
+                {"col": 28, "row": 28},
+                [{"col": 28, "row": 28}, {"col": 29, "row": 28}],
+                [{"col": 28, "row": 27}, {"col": 29, "row": 27}],
+                [{"col": 28, "row": 29}, {"col": 29, "row": 29}],
+                0.94,
+            ),
+            (
+                "worker-ship-2a",
+                "Morgan",
+                "loader",
+                "shipping",
+                "station-shipping",
+                "SHIP-2",
+                {"col": 31, "row": 28},
+                [{"col": 31, "row": 28}, {"col": 32, "row": 28}],
+                [{"col": 31, "row": 27}, {"col": 32, "row": 27}],
+                [{"col": 31, "row": 29}, {"col": 32, "row": 29}],
+                0.93,
+            ),
+            (
+                "worker-ship-2b",
+                "Quinn",
+                "loader",
+                "shipping",
+                "station-shipping",
+                "SHIP-2",
+                {"col": 33, "row": 28},
+                [{"col": 33, "row": 28}, {"col": 34, "row": 28}],
+                [{"col": 33, "row": 27}, {"col": 34, "row": 27}],
+                [{"col": 33, "row": 29}, {"col": 34, "row": 29}],
+                0.93,
+            ),
         ]
         workers: list[WorkerRecord] = []
-        for worker_id, name, role, station_type, station_id, dock_id, cell, handled_dock_cells, handled_conveyor_cells, efficiency in worker_specs:
+        for (
+            worker_id,
+            name,
+            role,
+            station_type,
+            station_id,
+            dock_id,
+            cell,
+            walk_cells,
+            pickup_cells,
+            dropoff_cells,
+            efficiency,
+        ) in worker_specs:
             workers.append(
                 WorkerRecord(
                     id=worker_id,
@@ -615,8 +752,12 @@ class WarehouseSimulation:
                     station_id=station_id,
                     station_type=station_type,
                     dock_id=dock_id,
-                    handled_dock_cells=[dict(entry) for entry in handled_dock_cells],
-                    handled_conveyor_cells=[dict(entry) for entry in handled_conveyor_cells],
+                    handled_dock_cells=[dict(entry) for entry in pickup_cells],
+                    handled_conveyor_cells=[dict(entry) for entry in dropoff_cells],
+                    walk_cells=[dict(entry) for entry in walk_cells],
+                    pickup_cells=[dict(entry) for entry in pickup_cells],
+                    dropoff_cells=[dict(entry) for entry in dropoff_cells],
+                    facing="south" if station_type == "receiving" else "north",
                     efficiency=efficiency,
                 )
             )
@@ -1070,7 +1211,7 @@ class WarehouseSimulation:
             self._advance_loop_conveyor()
             self._advance_straight_conveyor()
         self._update_inbound_saturation_state()
-        self._unload_inbound_package_to_conveyor()
+        self._advance_receiving_workers()
         self._apply_straight_conveyor_gates()
         self._update_inbound_saturation_state()
 
@@ -1136,11 +1277,16 @@ class WarehouseSimulation:
         if self.inbound_unload_cooldown > 0:
             self.inbound_unload_cooldown -= 1
             return
-        if self.controller_hold_inbound or self.persistent_inbound_hold or not self.inbound_queue or self.straight_conveyor_slots[-1]:
+        if self.controller_hold_inbound or self.persistent_inbound_hold or not self.inbound_queue:
             return
 
-        package_id = self.inbound_queue.pop(0)
-        self.straight_conveyor_slots[-1] = package_id
+        package_id = self.inbound_queue[0]
+        entry_index = self._inbound_conveyor_entry_index_for_package(package_id)
+        if entry_index is None or self.straight_conveyor_slots[entry_index]:
+            return
+
+        self.inbound_queue.pop(0)
+        self.straight_conveyor_slots[entry_index] = package_id
         package = self.packages.get(package_id)
         if package is not None:
             package.location = "STRAIGHT_CONVEYOR"
@@ -1188,12 +1334,379 @@ class WarehouseSimulation:
 
     def _advance_outbound_flow(self) -> None:
         conveyor_step_due = self._consume_conveyor_cooldown("outbound")
+        self._refresh_outbound_line_targets()
         self._apply_outbound_checkout_gate()
-        self._unload_outbound_conveyor_to_dock()
+        self._advance_shipping_workers()
         if conveyor_step_due:
             self._advance_outbound_conveyor()
             self._inject_outbound_placement_band()
         self._apply_outbound_checkout_gate()
+
+    def _advance_receiving_workers(self) -> None:
+        for worker in self._receiving_workers():
+            self._advance_dock_worker(worker)
+
+    def _advance_shipping_workers(self) -> None:
+        for worker in self._shipping_workers():
+            self._advance_dock_worker(worker)
+
+    def _advance_dock_worker(self, worker: WorkerRecord) -> None:
+        if worker.break_remaining_ticks > 0:
+            worker.state = "on_break"
+            return
+
+        if worker.current_action == "blocked_waiting_for_target":
+            worker.state = "blocked_waiting_for_target"
+            if worker.station_type == "receiving":
+                dropoff_cell = self._preferred_dropoff_cell(
+                    worker,
+                    self._pickup_cell_for_worker_package(worker.current_work_id),
+                )
+                if dropoff_cell is not None:
+                    worker.handoff_cell = dict(dropoff_cell)
+                    self._start_dock_worker_action(worker, "turn_with_package", DOCK_WORKER_TURN_TICKS)
+            return
+
+        if worker.action_remaining_ticks > 0:
+            worker.busy_ticks += 1
+            worker.action_remaining_ticks -= 1
+            if worker.action_remaining_ticks <= 0:
+                self._complete_dock_worker_action(worker)
+            return
+
+        if worker.station_type == "receiving":
+            self._plan_receiving_worker_action(worker)
+        else:
+            self._plan_shipping_worker_action(worker)
+
+    def _plan_receiving_worker_action(self, worker: WorkerRecord) -> None:
+        if worker.current_package_id:
+            dropoff_cell = self._preferred_dropoff_cell(
+                worker,
+                self._pickup_cell_for_worker_package(worker.current_work_id),
+            )
+            if dropoff_cell is None:
+                worker.current_action = "blocked_waiting_for_target"
+                worker.state = "blocked_waiting_for_target"
+                return
+            walk_target = self._worker_walk_cell_for_dropoff(worker, dropoff_cell)
+            if walk_target is not None and worker.cell != walk_target:
+                worker.handoff_cell = dict(dropoff_cell)
+                self._start_worker_move(worker, "move_to_dropoff_cell", walk_target)
+                return
+            worker.handoff_cell = dict(dropoff_cell)
+            self._start_dock_worker_action(worker, "place_package", DOCK_WORKER_PLACE_TICKS)
+            return
+
+        package_id, pickup_cell = self._next_receiving_assignment(worker)
+        if not package_id or pickup_cell is None:
+            self._maybe_send_worker_to_idle(worker)
+            return
+
+        worker.current_work_id = package_id
+        walk_target = self._worker_walk_cell_for_pickup(worker, pickup_cell)
+        if walk_target is not None and worker.cell != walk_target:
+            self._start_worker_move(worker, "move_to_pickup_cell", walk_target)
+            worker.handoff_cell = dict(pickup_cell)
+            return
+        worker.handoff_cell = dict(pickup_cell)
+        self._start_dock_worker_action(worker, "pick_package", DOCK_WORKER_PICK_TICKS)
+
+    def _plan_shipping_worker_action(self, worker: WorkerRecord) -> None:
+        if worker.current_package_id:
+            dropoff_cell = self._preferred_shipping_dropoff_cell(worker)
+            walk_target = self._worker_walk_cell_for_dropoff(worker, dropoff_cell)
+            if walk_target is not None and worker.cell != walk_target:
+                worker.handoff_cell = dict(dropoff_cell)
+                self._start_worker_move(worker, "move_to_dropoff_cell", walk_target)
+                return
+            worker.handoff_cell = dict(dropoff_cell)
+            self._start_dock_worker_action(worker, "place_package", DOCK_WORKER_PLACE_TICKS)
+            return
+
+        package_id, pickup_cell = self._next_shipping_assignment(worker)
+        if not package_id or pickup_cell is None:
+            self._maybe_send_worker_to_idle(worker)
+            return
+
+        worker.current_work_id = package_id
+        walk_target = self._worker_walk_cell_for_pickup(worker, pickup_cell)
+        if walk_target is not None and worker.cell != walk_target:
+            self._start_worker_move(worker, "move_to_pickup_cell", walk_target)
+            worker.handoff_cell = dict(pickup_cell)
+            return
+        worker.handoff_cell = dict(pickup_cell)
+        self._start_dock_worker_action(worker, "pick_package", DOCK_WORKER_PICK_TICKS)
+
+    def _next_receiving_assignment(self, worker: WorkerRecord) -> tuple[str, Optional[dict]]:
+        claimed = {entry.current_work_id for entry in self._receiving_workers() if entry.id != worker.id and entry.current_work_id}
+        for package_id in self.inbound_queue:
+            if package_id in claimed:
+                continue
+            pickup_cell = self._truck_delivery_cell_for_package(package_id)
+            if pickup_cell is None:
+                continue
+            if any(cell == pickup_cell for cell in worker.pickup_cells):
+                return package_id, dict(pickup_cell)
+        return "", None
+
+    def _next_shipping_assignment(self, worker: WorkerRecord) -> tuple[str, Optional[dict]]:
+        claimed = {entry.current_work_id for entry in self._shipping_workers() if entry.id != worker.id and entry.current_work_id}
+        pickup_cells = sorted((dict(cell) for cell in worker.pickup_cells), key=lambda cell: cell["col"])
+        for pickup_cell in pickup_cells:
+            package_id = self._package_id_at_outbound_pickup_cell(pickup_cell)
+            package = self.packages.get(package_id) if package_id else None
+            if (
+                package_id
+                and package_id not in claimed
+                and package is not None
+                and package.target_worker_id == worker.id
+                and package.target_dock_id == worker.dock_id
+            ):
+                return package_id, pickup_cell
+        return "", None
+
+    def _package_id_at_outbound_pickup_cell(self, pickup_cell: dict) -> str:
+        index = self._outbound_conveyor_index_for_cell(pickup_cell)
+        if index is None:
+            return ""
+        return self.outbound_conveyor_slots[index]
+
+    def _preferred_shipping_dropoff_cell(self, worker: WorkerRecord) -> dict:
+        if worker.current_package_id:
+            package = self.packages.get(worker.current_package_id)
+            if (
+                package is not None
+                and package.target_worker_id == worker.id
+                and package.target_dock_cell is not None
+            ):
+                return dict(package.target_dock_cell)
+        current_col = worker.cell["col"]
+        aligned = next((cell for cell in worker.dropoff_cells if cell["col"] == current_col), None)
+        if aligned is not None:
+            return dict(aligned)
+        return dict(worker.dropoff_cells[0])
+
+    def _pickup_cell_for_worker_package(self, package_id: str) -> Optional[dict]:
+        if not package_id:
+            return None
+        pickup_cell = self._truck_delivery_cell_for_package(package_id)
+        if pickup_cell is not None:
+            return dict(pickup_cell)
+        for worker in self._receiving_workers():
+            if worker.current_work_id != package_id:
+                continue
+            if worker.handoff_cell and worker.current_action in {"pick_package", "move_to_pickup_cell"}:
+                return dict(worker.handoff_cell)
+        return None
+
+    def _maybe_send_worker_to_idle(self, worker: WorkerRecord) -> None:
+        idle_cell = worker.walk_cells[0] if worker.walk_cells else worker.cell
+        if worker.cell != idle_cell:
+            self._start_worker_move(worker, "move_to_idle_cell", idle_cell)
+            return
+        worker.current_action = "idle"
+        worker.state = "available"
+        worker.target_cell = None
+        worker.action_from_cell = None
+        worker.action_started_at_tick = -1
+        worker.action_remaining_ticks = 0
+        worker.action_total_ticks = 0
+        worker.handoff_cell = None
+        worker.current_work_id = ""
+        worker.facing = "south" if worker.station_type == "receiving" else "north"
+
+    def _start_worker_move(self, worker: WorkerRecord, action: str, target_cell: dict) -> None:
+        direction = "east" if target_cell["col"] > worker.cell["col"] else "west"
+        self._start_dock_worker_action(worker, action, DOCK_WORKER_MOVE_TICKS, target_cell=target_cell, facing=direction)
+
+    def _start_dock_worker_action(
+        self,
+        worker: WorkerRecord,
+        action: str,
+        duration: int,
+        *,
+        target_cell: Optional[dict] = None,
+        facing: Optional[str] = None,
+    ) -> None:
+        worker.current_action = action
+        worker.state = "working" if action != "blocked_waiting_for_target" else "blocked_waiting_for_target"
+        worker.action_from_cell = dict(worker.cell)
+        worker.target_cell = dict(target_cell) if target_cell else None
+        worker.action_started_at_tick = self.current_tick
+        worker.action_remaining_ticks = duration
+        worker.action_total_ticks = duration
+        if facing is not None:
+            worker.facing = facing
+        elif action == "pick_package":
+            worker.facing = "south" if worker.station_type == "receiving" else "north"
+        elif action == "turn_with_package":
+            worker.facing = "north" if worker.station_type == "receiving" else "south"
+        elif action == "place_package":
+            worker.facing = "north" if worker.station_type == "receiving" else "south"
+        elif action == "turn_empty":
+            worker.facing = "south" if worker.station_type == "receiving" else "north"
+
+    def _complete_dock_worker_action(self, worker: WorkerRecord) -> None:
+        action = worker.current_action
+        target_cell = dict(worker.target_cell) if worker.target_cell else None
+
+        if action in {"move_to_pickup_cell", "move_to_dropoff_cell", "move_to_idle_cell"} and target_cell is not None:
+            worker.cell = dict(target_cell)
+
+        if action == "move_to_pickup_cell":
+            self._start_dock_worker_action(worker, "pick_package", DOCK_WORKER_PICK_TICKS)
+            return
+
+        if action == "pick_package":
+            if worker.station_type == "receiving":
+                self._complete_receiving_pick(worker)
+            else:
+                self._complete_shipping_pick(worker)
+            return
+
+        if action == "turn_with_package":
+            if worker.station_type == "receiving":
+                dropoff_cell = self._preferred_dropoff_cell(worker, self._pickup_cell_for_worker_package(worker.current_work_id))
+            else:
+                dropoff_cell = self._preferred_shipping_dropoff_cell(worker)
+            if dropoff_cell is None:
+                worker.current_action = "blocked_waiting_for_target"
+                worker.state = "blocked_waiting_for_target"
+                return
+            walk_target = self._worker_walk_cell_for_dropoff(worker, dropoff_cell)
+            if walk_target is not None and worker.cell != walk_target:
+                worker.handoff_cell = dict(dropoff_cell)
+                self._start_worker_move(worker, "move_to_dropoff_cell", walk_target)
+                return
+            worker.handoff_cell = dict(dropoff_cell)
+            self._start_dock_worker_action(worker, "place_package", DOCK_WORKER_PLACE_TICKS)
+            return
+
+        if action == "move_to_dropoff_cell":
+            self._start_dock_worker_action(worker, "place_package", DOCK_WORKER_PLACE_TICKS)
+            return
+
+        if action == "place_package":
+            if worker.station_type == "receiving":
+                if not self._complete_receiving_place(worker):
+                    return
+            else:
+                self._complete_shipping_place(worker)
+            self._start_dock_worker_action(worker, "turn_empty", DOCK_WORKER_TURN_TICKS)
+            return
+
+        if action == "turn_empty":
+            self._maybe_send_worker_to_idle(worker)
+            return
+
+        if action == "move_to_idle_cell":
+            self._maybe_send_worker_to_idle(worker)
+            return
+
+        self._maybe_send_worker_to_idle(worker)
+
+    def _complete_receiving_pick(self, worker: WorkerRecord) -> None:
+        package_id = worker.current_work_id
+        pickup_cell = self._truck_delivery_cell_for_package(package_id)
+        if (
+            not package_id
+            or package_id not in self.inbound_queue
+            or pickup_cell is None
+            or not any(cell == pickup_cell for cell in worker.pickup_cells)
+            or worker.cell["col"] != pickup_cell["col"]
+        ):
+            worker.current_work_id = ""
+            worker.handoff_cell = None
+            self._maybe_send_worker_to_idle(worker)
+            return
+        self.inbound_queue.remove(package_id)
+        package = self.packages.get(package_id)
+        if package is not None:
+            package.location = "RECEIVING_WORKER"
+            package.queue_entered_at = self.current_tick
+        worker.current_package_id = package_id
+        dropoff_cell = self._preferred_dropoff_cell(worker, self._pickup_cell_for_worker_package(package_id))
+        if dropoff_cell is None:
+            worker.current_action = "blocked_waiting_for_target"
+            worker.state = "blocked_waiting_for_target"
+            return
+        worker.handoff_cell = dict(dropoff_cell)
+        self._start_dock_worker_action(worker, "turn_with_package", DOCK_WORKER_TURN_TICKS)
+
+    def _complete_receiving_place(self, worker: WorkerRecord) -> bool:
+        package_id = worker.current_package_id
+        dropoff_cell = worker.handoff_cell
+        slot_index = self._straight_conveyor_index_for_cell(dropoff_cell)
+        if not package_id or slot_index is None:
+            worker.current_package_id = ""
+            worker.current_work_id = ""
+            return True
+        if self.straight_conveyor_slots[slot_index]:
+            worker.current_action = "blocked_waiting_for_target"
+            worker.state = "blocked_waiting_for_target"
+            return False
+
+        self.straight_conveyor_slots[slot_index] = package_id
+        package = self.packages.get(package_id)
+        if package is not None:
+            package.location = "STRAIGHT_CONVEYOR"
+            package.queue_entered_at = self.current_tick
+        worker.current_package_id = ""
+        worker.current_work_id = ""
+        worker.handoff_cell = None
+        self._push_event("info", "inbound", f"Receiving worker placed {package_id} on the straight conveyor")
+        return True
+
+    def _complete_shipping_pick(self, worker: WorkerRecord) -> None:
+        package_id = worker.current_work_id
+        pickup_cell = worker.handoff_cell
+        slot_index = self._outbound_conveyor_index_for_cell(pickup_cell)
+        if (
+            not package_id
+            or slot_index is None
+            or self.outbound_conveyor_slots[slot_index] != package_id
+            or worker.cell["col"] != pickup_cell["col"]
+        ):
+            worker.current_work_id = ""
+            worker.handoff_cell = None
+            self._maybe_send_worker_to_idle(worker)
+            return
+        self.outbound_conveyor_slots[slot_index] = ""
+        package = self.packages.get(package_id)
+        if package is not None:
+            package.location = "SHIPPING_WORKER"
+            package.queue_entered_at = self.current_tick
+        worker.current_package_id = package_id
+        worker.handoff_cell = self._preferred_shipping_dropoff_cell(worker)
+        self._start_dock_worker_action(worker, "turn_with_package", DOCK_WORKER_TURN_TICKS)
+
+    def _complete_shipping_place(self, worker: WorkerRecord) -> None:
+        package_id = worker.current_package_id
+        if not package_id:
+            worker.current_work_id = ""
+            return
+        package = self.packages.get(package_id)
+        worker.current_package_id = ""
+        worker.current_work_id = ""
+        worker.handoff_cell = None
+        if package is None:
+            return
+        order_id = package.order_id
+        package.location = "OUTBOUND_DOCK"
+        self._set_package_inventory_state(package, "shipped")
+        self.packages.pop(package.id, None)
+        if order_id:
+            self._record_shipped_line(order_id, package.item_type)
+            if self._order_fully_shipped(order_id):
+                self._mark_order_status(order_id, "shipped")
+                order = next((entry for entry in self.outbound_queue if entry.id == order_id), None)
+                if order is not None:
+                    self.outbound_queue.remove(order)
+        self.metrics["outboundCompleted"] += 1
+        self.metrics["workflowCounts"]["shipped"] += 1
+        self.completed_outbound_ticks.append(self.current_tick)
+        self._push_event("success", "ship", f"Outbound worker placed Item {package.item_type} ({package.id}) onto the outbound dock")
 
     def _consume_conveyor_cooldown(self, direction: str) -> bool:
         attr_name = f"{direction}_conveyor_cooldown"
@@ -1234,7 +1747,11 @@ class WarehouseSimulation:
             return
         for index in range(len(self.outbound_conveyor_slots) - 2, -1, -1):
             package_id = self.outbound_conveyor_slots[index]
-            if not package_id or self.outbound_conveyor_slots[index + 1]:
+            if (
+                not package_id
+                or self.outbound_conveyor_slots[index + 1]
+                or self._package_claimed_by_shipping_worker(package_id)
+            ):
                 continue
             self.outbound_conveyor_slots[index + 1] = package_id
             self.outbound_conveyor_slots[index] = ""
@@ -1392,6 +1909,7 @@ class WarehouseSimulation:
         if self.controller_delay_outbound_retrieval:
             return
         outbound_placement_cells = self._available_outbound_placement_cells()
+        self._refresh_outbound_line_targets()
         for order in list(self.outbound_queue):
             if order.status not in {"queued", "allocated"}:
                 continue
@@ -1408,6 +1926,9 @@ class WarehouseSimulation:
                 if package is not None:
                     self._set_package_inventory_state(package, "reserved")
                     package.order_id = order.id
+                    package.target_dock_id = line.target_dock_id
+                    package.target_dock_cell = dict(line.target_dock_cell) if line.target_dock_cell else None
+                    package.target_worker_id = line.target_worker_id
                 line.allocated_quantity += 1
                 if order.status == "queued":
                     order.allocated_at = self.current_tick
@@ -2626,6 +3147,11 @@ class WarehouseSimulation:
     def _process_stations(self) -> None:
         self._sync_station_queues()
         for station in self.stations:
+            if station.type in {"receiving", "shipping"}:
+                station.active_work_id = ""
+                station.remaining_service_ticks = 0
+                station.shared_area_blocked = False
+                continue
             worker = self._station_worker(station)
             station.shared_area_blocked = self._station_handoff_blocked(station)
             if worker is None:
@@ -2692,7 +3218,7 @@ class WarehouseSimulation:
                     worker.state = "available"
                 continue
 
-            if worker.current_work_id:
+            if worker.current_work_id or worker.current_package_id or worker.current_action not in {"idle", "available"}:
                 continue
 
             if (self.current_tick + index * 5) % self.worker_break_check_interval != 0:
@@ -3346,6 +3872,30 @@ class WarehouseSimulation:
             "health": self._health_snapshot(robot),
         }
 
+    def _worker_action_progress(self, worker: WorkerRecord) -> float:
+        if worker.action_total_ticks <= 0:
+            return 0.0
+        return max(0.0, min(1.0, 1.0 - (worker.action_remaining_ticks / worker.action_total_ticks)))
+
+    def _worker_pixel_position(self, worker: WorkerRecord) -> dict[str, float]:
+        if worker.current_action.startswith("move_to_") and worker.action_from_cell and worker.target_cell:
+            alpha = self._worker_action_progress(worker)
+            start = self._cell_to_pixel(worker.action_from_cell)
+            end = self._cell_to_pixel(worker.target_cell)
+            return {
+                "x": round(start["x"] + (end["x"] - start["x"]) * alpha, 2),
+                "y": round(start["y"] + (end["y"] - start["y"]) * alpha, 2),
+            }
+        return self._cell_to_pixel(worker.cell)
+
+    def _worker_package_snapshot(self, worker: WorkerRecord) -> Optional[dict[str, Any]]:
+        if not worker.current_package_id:
+            return None
+        package = self.packages.get(worker.current_package_id)
+        if package is None:
+            return None
+        return {"id": package.id, "itemType": package.item_type}
+
     def _worker_snapshot(self, worker: WorkerRecord) -> dict[str, Any]:
         utilization = round(100.0 * worker.busy_ticks / max(1, self.current_tick), 1)
         return {
@@ -3358,6 +3908,15 @@ class WarehouseSimulation:
             "cell": dict(worker.cell),
             "handledDockCells": [dict(cell) for cell in worker.handled_dock_cells],
             "handledConveyorCells": [dict(cell) for cell in worker.handled_conveyor_cells],
+            "walkCells": [dict(cell) for cell in worker.walk_cells],
+            "pickupCells": [dict(cell) for cell in worker.pickup_cells],
+            "dropoffCells": [dict(cell) for cell in worker.dropoff_cells],
+            "pixelPos": self._worker_pixel_position(worker),
+            "facing": worker.facing,
+            "currentPackage": self._worker_package_snapshot(worker),
+            "currentAction": worker.current_action,
+            "targetCell": dict(worker.target_cell) if worker.target_cell else None,
+            "actionProgress": round(self._worker_action_progress(worker), 3),
             "state": worker.state,
             "currentWorkId": worker.current_work_id or None,
             "efficiency": round(worker.efficiency, 2),
@@ -3541,8 +4100,10 @@ class WarehouseSimulation:
 
         recv_capacity = max(1, len(recv_docks[0]["serviceCells"])) if recv_docks else 4
         ship_capacity = max(1, len(ship_docks[0]["serviceCells"])) if ship_docks else 4
-        delivery_needed = min(len(recv_docks), (len(self.inbound_queue) + recv_capacity - 1) // recv_capacity) if self.inbound_queue else 0
-        outbound_active_count = len(self._outbound_active_packages())
+        inbound_carrying = sum(1 for worker in self._receiving_workers() if worker.current_package_id or worker.current_work_id)
+        outbound_carrying = sum(1 for worker in self._shipping_workers() if worker.current_package_id or worker.current_work_id)
+        delivery_needed = min(len(recv_docks), (len(self.inbound_queue) + inbound_carrying + recv_capacity - 1) // recv_capacity) if (self.inbound_queue or inbound_carrying) else 0
+        outbound_active_count = len(self._outbound_active_packages()) + outbound_carrying
         pickup_needed = min(len(ship_docks), (outbound_active_count + ship_capacity - 1) // ship_capacity) if outbound_active_count else 0
 
         self._trim_dock_modes("delivery", delivery_needed, recv_docks)
@@ -3575,14 +4136,123 @@ class WarehouseSimulation:
             cells.extend(dict(cell) for cell in dock[key])
         return cells
 
+    def _receiving_workers(self) -> list[WorkerRecord]:
+        return [worker for worker in self.workers if worker.station_type == "receiving"]
+
+    def _shipping_workers(self) -> list[WorkerRecord]:
+        return [worker for worker in self.workers if worker.station_type == "shipping"]
+
+    def _worker_by_package_assignment(self, package_id: str, workers: list[WorkerRecord], pickup_cell: dict) -> Optional[WorkerRecord]:
+        for worker in workers:
+            if any(cell == pickup_cell for cell in worker.pickup_cells):
+                return worker
+        return None
+
     def _truck_delivery_cell_for_package(self, package_id: str) -> Optional[dict]:
         if package_id not in self.inbound_queue:
             return None
         index = self.inbound_queue.index(package_id)
-        delivery_cells = self._dock_cells_for_mode("delivery", "serviceCells")
+        delivery_cells = self._dock_cells_for_mode("delivery", "handoffCells")
         if index >= len(delivery_cells):
             return None
         return dict(delivery_cells[index])
+
+    def _inbound_conveyor_entry_index_for_package(self, package_id: str) -> Optional[int]:
+        worker = self._receiving_worker_for_package(package_id)
+        if worker is None:
+            return None
+        pickup_cell = self._truck_delivery_cell_for_package(package_id)
+        preferred_dropoff = self._preferred_dropoff_cell(worker, pickup_cell)
+        if preferred_dropoff is None:
+            return None
+
+        preferred_cell = dict(preferred_dropoff)
+        for index, cell in enumerate(self.straight_conveyor_cells):
+            if cell == preferred_cell:
+                return index
+        return None
+
+    def _worker_for_dropoff_cell(self, dropoff_cell: Optional[dict]) -> Optional[WorkerRecord]:
+        if dropoff_cell is None:
+            return None
+        for worker in self._shipping_workers():
+            if any(cell == dropoff_cell for cell in worker.dropoff_cells):
+                return worker
+        return None
+
+    def _package_claimed_by_shipping_worker(self, package_id: str) -> bool:
+        if not package_id:
+            return False
+        return any(
+            worker.station_type == "shipping"
+            and worker.current_work_id == package_id
+            and worker.current_action in {"move_to_pickup_cell", "pick_package"}
+            for worker in self.workers
+        )
+
+    def _ordered_outbound_dropoff_cells(self) -> list[dict]:
+        self._refresh_dock_modes()
+        pickup_docks = [dock for dock in self._docks_for_role("shipping") if self.dock_modes.get(dock["id"]) == "pickup"]
+        if not pickup_docks:
+            pickup_docks = self._docks_for_role("shipping")
+        cells: list[dict] = []
+        for dock in pickup_docks:
+            cells.extend(dict(cell) for cell in dock["handoffCells"])
+        return cells
+
+    def _refresh_outbound_line_targets(self) -> None:
+        ordered_cells = self._ordered_outbound_dropoff_cells()
+        if not ordered_cells:
+            return
+
+        assigned_keys: set[tuple[int, int]] = set()
+        for order in self.outbound_queue:
+            for line in order.line_items:
+                if line.shipped_quantity >= line.quantity:
+                    continue
+                current_key = (
+                    (line.target_dock_cell["col"], line.target_dock_cell["row"])
+                    if line.target_dock_cell is not None
+                    else None
+                )
+                if current_key in assigned_keys or current_key not in {(cell["col"], cell["row"]) for cell in ordered_cells}:
+                    chosen = next(
+                        (
+                            dict(cell)
+                            for cell in ordered_cells
+                            if (cell["col"], cell["row"]) not in assigned_keys
+                        ),
+                        dict(ordered_cells[min(len(assigned_keys), len(ordered_cells) - 1)]),
+                    )
+                else:
+                    chosen = dict(line.target_dock_cell)
+                worker = self._worker_for_dropoff_cell(chosen)
+                line.target_dock_cell = dict(chosen)
+                line.target_dock_id = self._dock_for_cell(chosen) or ""
+                line.target_worker_id = worker.id if worker is not None else ""
+                assigned_keys.add((chosen["col"], chosen["row"]))
+                self._sync_outbound_package_targets(order.id, line)
+
+    def _sync_outbound_package_targets(self, order_id: str, line: OrderLineRecord) -> None:
+        if not line.target_worker_id or line.target_dock_cell is None:
+            return
+        candidate_states = {
+            "reserved",
+            "picked",
+            "packed",
+        }
+        for package in self.packages.values():
+            if package.order_id != order_id or package.item_type != line.item_type:
+                continue
+            if package.inventory_state not in candidate_states and package.location not in {
+                "OUTBOUND_PLACEMENT",
+                "OUTBOUND_CONVEYOR",
+                "SHIPPING_WORKER",
+            }:
+                continue
+            package.target_dock_id = line.target_dock_id
+            package.target_dock_cell = dict(line.target_dock_cell)
+            package.target_worker_id = line.target_worker_id
 
     def _outbound_active_packages(self) -> list[str]:
         package_indices: list[tuple[int, str]] = []
@@ -3596,13 +4266,56 @@ class WarehouseSimulation:
         return [package_id for _, package_id in package_indices]
 
     def _truck_pickup_cell_for_package(self, package_id: str) -> Optional[dict]:
-        pickup_cells = self._dock_cells_for_mode("pickup", "serviceCells")
-        for index, queued_package_id in enumerate(self._outbound_active_packages()):
-            if queued_package_id != package_id:
-                continue
-            if index >= len(pickup_cells):
-                return None
-            return dict(pickup_cells[index])
+        for index, queued_package_id in enumerate(self.outbound_conveyor_slots):
+            if queued_package_id == package_id:
+                return dict(self.outbound_conveyor_cells[index])
+        return None
+
+    def _receiving_worker_for_package(self, package_id: str) -> Optional[WorkerRecord]:
+        pickup_cell = self._truck_delivery_cell_for_package(package_id)
+        if pickup_cell is None:
+            return None
+        return self._worker_by_package_assignment(package_id, self._receiving_workers(), pickup_cell)
+
+    def _worker_walk_cell_for_pickup(self, worker: WorkerRecord, pickup_cell: dict) -> Optional[dict]:
+        for walk_cell, worker_pickup_cell in zip(worker.walk_cells, worker.pickup_cells):
+            if worker_pickup_cell == pickup_cell:
+                return dict(walk_cell)
+        return None
+
+    def _worker_walk_cell_for_dropoff(self, worker: WorkerRecord, dropoff_cell: dict) -> Optional[dict]:
+        for walk_cell, worker_dropoff_cell in zip(worker.walk_cells, worker.dropoff_cells):
+            if worker_dropoff_cell == dropoff_cell:
+                return dict(walk_cell)
+        return None
+
+    def _preferred_dropoff_cell(self, worker: WorkerRecord, pickup_cell: Optional[dict] = None) -> Optional[dict]:
+        preferred: list[dict] = []
+        if pickup_cell is not None:
+            aligned = next((cell for cell in worker.dropoff_cells if cell["col"] == pickup_cell["col"]), None)
+            if aligned is not None:
+                preferred.append(dict(aligned))
+        preferred.extend(dict(cell) for cell in worker.dropoff_cells if cell not in preferred)
+        for cell in preferred:
+            slot_index = self._straight_conveyor_index_for_cell(cell)
+            if slot_index is not None and not self.straight_conveyor_slots[slot_index]:
+                return dict(cell)
+        return None
+
+    def _straight_conveyor_index_for_cell(self, cell: Optional[dict]) -> Optional[int]:
+        if cell is None:
+            return None
+        for index, conveyor_cell in enumerate(self.straight_conveyor_cells):
+            if conveyor_cell == cell:
+                return index
+        return None
+
+    def _outbound_conveyor_index_for_cell(self, cell: Optional[dict]) -> Optional[int]:
+        if cell is None:
+            return None
+        for index, conveyor_cell in enumerate(self.outbound_conveyor_cells):
+            if conveyor_cell == cell:
+                return index
         return None
 
     def _receiving_stage_service_cell_for_package(self, package_id: str) -> Optional[dict]:

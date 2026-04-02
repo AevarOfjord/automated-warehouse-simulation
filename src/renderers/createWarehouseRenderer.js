@@ -930,6 +930,9 @@ function workerWorkloadActive(worker, renderState) {
 }
 
 function workerCarriedItemType(worker, renderState) {
+  if (worker.currentPackage?.itemType) {
+    return worker.currentPackage.itemType;
+  }
   if (worker.stationType === 'receiving') {
     const source = renderState.inboundQueue?.[0]
       ?? renderState.inboundFlow?.dockHold?.[0]
@@ -942,7 +945,46 @@ function workerCarriedItemType(worker, renderState) {
   return source?.itemType ?? '';
 }
 
+function facingToAngle(facing) {
+  if (facing === 'east') {
+    return 0;
+  }
+  if (facing === 'south') {
+    return Math.PI / 2;
+  }
+  if (facing === 'west') {
+    return Math.PI;
+  }
+  return -Math.PI / 2;
+}
+
+function workerFacingAngle(worker) {
+  const progress = clamp01(worker.actionProgress ?? 0);
+  if (worker.currentAction === 'turn_with_package') {
+    const start = worker.stationType === 'receiving' ? Math.PI / 2 : -Math.PI / 2;
+    const end = worker.stationType === 'receiving' ? -Math.PI / 2 : Math.PI / 2;
+    return start + (end - start) * progress;
+  }
+  if (worker.currentAction === 'turn_empty') {
+    const start = worker.stationType === 'receiving' ? -Math.PI / 2 : Math.PI / 2;
+    const end = worker.stationType === 'receiving' ? Math.PI / 2 : -Math.PI / 2;
+    return start + (end - start) * progress;
+  }
+  return facingToAngle(worker.facing);
+}
+
+function usesBackendWorkerMotion(worker) {
+  return Boolean(worker?.pixelPos && worker?.currentAction);
+}
+
 function animateWorkers(workers, renderState, timestamp) {
+  if ((workers ?? []).every((worker) => usesBackendWorkerMotion(worker))) {
+    return (workers ?? []).map((worker) => ({
+      ...worker,
+      facingAngle: workerFacingAngle(worker),
+      carryingPackage: worker.currentPackage ?? null,
+    }));
+  }
   const receivingQueueCells = activeQueueCells(renderState.inboundQueue ?? [], renderState.warehouse.truckDocks, renderState.dockModes ?? {}, 'delivery');
   const shippingQueueCells = activeQueueCells(renderState.outboundQueue ?? [], renderState.warehouse.truckDocks, renderState.dockModes ?? {}, 'pickup');
 

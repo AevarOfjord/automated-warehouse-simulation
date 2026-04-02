@@ -14,7 +14,18 @@ from backend.benchmarking import benchmark_simulation
 from backend.experiments import generate_run_artifact
 from backend.simulation.control import TaskGenerationService, WarehouseControlSystem
 from backend.simulation.layout import build_navigability_grid
-from backend.simulation.engine import BATTERY_CARRYING_DRAIN, BATTERY_MOVE_DRAIN, CONVEYOR_TICKS_PER_CELL, LEGAL_INVENTORY_TRANSITIONS, TICKS_PER_CELL, WarehouseSimulation
+from backend.simulation.engine import (
+    BATTERY_CARRYING_DRAIN,
+    BATTERY_MOVE_DRAIN,
+    CONVEYOR_TICKS_PER_CELL,
+    DOCK_WORKER_MOVE_TICKS,
+    DOCK_WORKER_PICK_TICKS,
+    DOCK_WORKER_PLACE_TICKS,
+    DOCK_WORKER_TURN_TICKS,
+    LEGAL_INVENTORY_TRANSITIONS,
+    TICKS_PER_CELL,
+    WarehouseSimulation,
+)
 from backend.simulation.pathfinding import Constraint, a_star, prioritized_plan
 from backend.simulation.planner import PlanPathsRequest, PlannerConfig, PlannerEnvironment, PlannerTrafficState, RollingHorizonPlanner
 
@@ -359,8 +370,12 @@ def test_workers_are_assigned_to_stations() -> None:
     assert len(simulation.workers) == 8
     assert worker_station_types == {"receiving", "shipping"}
     assert dock_counts == {"RECV-1": 2, "RECV-2": 2, "SHIP-1": 2, "SHIP-2": 2}
-    assert all(len(worker.handled_dock_cells) == 2 for worker in simulation.workers)
-    assert all(len(worker.handled_conveyor_cells) == 2 for worker in simulation.workers)
+    assert all(len(worker.walk_cells) == 2 for worker in simulation.workers)
+    assert all(len(worker.pickup_cells) == 2 for worker in simulation.workers)
+    assert all(len(worker.dropoff_cells) == 2 for worker in simulation.workers)
+    assert simulation.workers[0].walk_cells == [{"col": 1, "row": 28}, {"col": 2, "row": 28}]
+    assert simulation.workers[0].pickup_cells == [{"col": 1, "row": 29}, {"col": 2, "row": 29}]
+    assert simulation.workers[0].dropoff_cells == [{"col": 1, "row": 27}, {"col": 2, "row": 27}]
     assert all(station.assigned_worker_id for station in simulation.stations)
 
 
@@ -606,7 +621,7 @@ def test_shared_truck_dock_queue_positions_map_across_bottom_bays() -> None:
     package_id = simulation.inbound_queue[0]
     delivery_cell = simulation._truck_delivery_cell_for_package(package_id)
     assert delivery_cell is not None
-    assert delivery_cell["row"] == 28
+    assert delivery_cell["row"] == 29
 
     first_shipping = simulation._new_package("A", "OUTBOUND_CONVEYOR", inventory_state="packed")
     second_shipping = simulation._new_package("B", "OUTBOUND_PLACEMENT", inventory_state="picked")
@@ -614,20 +629,36 @@ def test_shared_truck_dock_queue_positions_map_across_bottom_bays() -> None:
     simulation.outbound_placement_slots[0] = second_shipping.id
     pickup_cell = simulation._truck_pickup_cell_for_package(first_shipping.id)
     assert pickup_cell is not None
-    assert pickup_cell["row"] == 28
+    assert pickup_cell["row"] == 27
 
 
 def test_inbound_worker_unloads_to_straight_conveyor_and_labels_package() -> None:
     simulation.reset()
     package_id = simulation.inbound_queue[0]
-    simulation._advance_inbound_flow()
+    entry_index = simulation._inbound_conveyor_entry_index_for_package(package_id)
+    assert entry_index is not None
+    for _ in range(DOCK_WORKER_PICK_TICKS + DOCK_WORKER_TURN_TICKS + DOCK_WORKER_PLACE_TICKS + 2):
+        simulation._advance_inbound_flow()
+        if package_id not in simulation.inbound_queue and simulation.straight_conveyor_slots[entry_index] == package_id:
+            break
     package = simulation.packages[package_id]
 
     assert package_id not in simulation.inbound_queue
-    assert simulation.straight_conveyor_slots[-1] == package_id
+    assert simulation.straight_conveyor_slots[entry_index] == package_id
     assert package.location == "STRAIGHT_CONVEYOR"
     assert package.labeled is False
     assert package.scanned is False
+
+
+def test_inbound_unload_uses_worker_mapped_conveyor_entry_cells() -> None:
+    simulation.reset()
+    first_package_id = simulation.inbound_queue[0]
+    second_package_id = simulation.inbound_queue[1]
+
+    assert simulation._truck_delivery_cell_for_package(first_package_id) == {"col": 1, "row": 29}
+    assert simulation._truck_delivery_cell_for_package(second_package_id) == {"col": 2, "row": 29}
+    assert simulation._inbound_conveyor_entry_index_for_package(first_package_id) == 2
+    assert simulation._inbound_conveyor_entry_index_for_package(second_package_id) == 3
 
 
 def test_straight_conveyor_scans_before_loop_injection() -> None:
@@ -636,12 +667,27 @@ def test_straight_conveyor_scans_before_loop_injection() -> None:
     simulation.inbound_queue[:] = [package_id]
     for _ in range(len(simulation.straight_conveyor_slots) * CONVEYOR_TICKS_PER_CELL):
         simulation._advance_inbound_flow()
+        if simulation.packages[package_id].scanned:
+            break
     package = simulation.packages[package_id]
 
     assert package.scanned is True
     assert package.location == "STRAIGHT_CONVEYOR"
     assert package.labeled is True
     assert simulation.straight_conveyor_slots[0] == package_id
+
+
+def test_worker_snapshot_exposes_owned_walk_pick_and_drop_bands() -> None:
+    simulation.reset()
+
+    snapshot = simulation.frame_snapshot()
+    worker = next(entry for entry in snapshot["workers"] if entry["id"] == "worker-recv-1a")
+
+    assert worker["walkCells"] == [{"col": 1, "row": 28}, {"col": 2, "row": 28}]
+    assert worker["pickupCells"] == [{"col": 1, "row": 29}, {"col": 2, "row": 29}]
+    assert worker["dropoffCells"] == [{"col": 1, "row": 27}, {"col": 2, "row": 27}]
+    assert worker["currentAction"] == "idle"
+    assert worker["pixelPos"] == simulation._cell_to_pixel({"col": 1, "row": 28})
 
 
 def test_loop_waits_when_injection_cell_is_blocked() -> None:
@@ -710,6 +756,127 @@ def test_conveyor_motion_advances_once_per_configured_interval() -> None:
 
     assert simulation.straight_conveyor_slots[-3] == package.id
     assert simulation.packages[package.id].location == "STRAIGHT_CONVEYOR"
+
+
+def test_busy_outbound_worker_allows_package_to_continue_downstream() -> None:
+    simulation.reset()
+
+    worker_m = next(worker for worker in simulation.workers if worker.id == "worker-ship-2a")
+    worker_t = next(worker for worker in simulation.workers if worker.id == "worker-ship-1b")
+    held = simulation._new_package("E", "SHIPPING_WORKER", inventory_state="packed")
+    worker_m.current_package_id = held.id
+    worker_m.current_work_id = held.id
+    worker_m.current_action = "move_to_dropoff_cell"
+    worker_m.target_cell = {"col": 31, "row": 28}
+    worker_m.action_from_cell = {"col": 32, "row": 28}
+    worker_m.action_total_ticks = 4
+    worker_m.action_remaining_ticks = 2
+    worker_m.handoff_cell = {"col": 31, "row": 29}
+    worker_m.state = "working"
+
+    package = simulation._new_package("D", "OUTBOUND_CONVEYOR", inventory_state="packed")
+    package.target_dock_id = "SHIP-1"
+    package.target_worker_id = "worker-ship-1b"
+    package.target_dock_cell = {"col": 28, "row": 29}
+    first_index = simulation._outbound_conveyor_index_for_cell({"col": 32, "row": 27})
+    second_index = simulation._outbound_conveyor_index_for_cell({"col": 29, "row": 27})
+    assert first_index is not None and second_index is not None
+    simulation.outbound_conveyor_slots[first_index] = package.id
+    simulation.outbound_conveyor_cooldown = 1
+
+    simulation._advance_outbound_flow()
+    assert simulation.outbound_conveyor_slots[first_index] == package.id
+    assert worker_m.current_work_id == held.id
+
+    for _ in range((second_index - first_index) + 4):
+        simulation.outbound_conveyor_cooldown = 0
+        simulation._advance_outbound_flow()
+        if simulation.outbound_conveyor_slots[second_index] == package.id:
+            break
+    assert simulation.outbound_conveyor_slots[second_index] == package.id
+
+    for _ in range(
+        DOCK_WORKER_MOVE_TICKS
+        + DOCK_WORKER_PICK_TICKS
+        + DOCK_WORKER_TURN_TICKS
+        + DOCK_WORKER_MOVE_TICKS
+        + DOCK_WORKER_PLACE_TICKS
+        + DOCK_WORKER_TURN_TICKS
+        + 6
+    ):
+        simulation._advance_outbound_flow()
+        if package.id not in simulation.packages:
+            break
+
+    assert package.id not in simulation.packages
+    assert worker_t.current_package_id == ""
+
+
+def test_ship2_worker_cannot_take_package_targeted_to_ship1() -> None:
+    simulation.reset()
+
+    worker_q = next(worker for worker in simulation.workers if worker.id == "worker-ship-2b")
+    package = simulation._new_package("H", "OUTBOUND_CONVEYOR", inventory_state="packed")
+    package.target_dock_id = "SHIP-1"
+    package.target_worker_id = "worker-ship-1a"
+    package.target_dock_cell = {"col": 26, "row": 29}
+
+    q_pickup_index = simulation._outbound_conveyor_index_for_cell({"col": 34, "row": 27})
+    j_pickup_index = simulation._outbound_conveyor_index_for_cell({"col": 26, "row": 27})
+    assert q_pickup_index is not None and j_pickup_index is not None
+    simulation.outbound_conveyor_slots[q_pickup_index] = package.id
+    simulation.outbound_conveyor_cooldown = 1
+
+    simulation._advance_outbound_flow()
+    assert simulation.outbound_conveyor_slots[q_pickup_index] == package.id
+    assert worker_q.current_work_id == ""
+
+    for _ in range(
+        abs(q_pickup_index - j_pickup_index)
+        + DOCK_WORKER_MOVE_TICKS
+        + DOCK_WORKER_PICK_TICKS
+        + DOCK_WORKER_TURN_TICKS
+        + DOCK_WORKER_MOVE_TICKS
+        + DOCK_WORKER_PLACE_TICKS
+        + DOCK_WORKER_TURN_TICKS
+        + 8
+    ):
+        simulation.outbound_conveyor_cooldown = 0
+        simulation._advance_outbound_flow()
+        if package.id not in simulation.packages:
+            break
+
+    assert package.id not in simulation.packages
+
+
+def test_outbound_line_targets_refresh_to_active_pickup_dock_and_worker() -> None:
+    simulation.reset()
+    simulation.tasks.clear()
+    simulation.outbound_queue.clear()
+    simulation.waiting_outbound.clear()
+    simulation.orders.clear()
+
+    package = simulation._new_package("A", "OUTBOUND_CONVEYOR", inventory_state="packed")
+    package.order_id = "ord_custom"
+    simulation.outbound_conveyor_slots[0] = package.id
+
+    order = simulation._new_order("A")
+    order.id = "ord_custom"
+    order.line_items[0].target_dock_id = "SHIP-2"
+    order.line_items[0].target_dock_cell = {"col": 33, "row": 29}
+    order.line_items[0].target_worker_id = "worker-ship-2b"
+    simulation.orders[order.id] = order
+    simulation.outbound_queue.append(order)
+
+    simulation._refresh_outbound_line_targets()
+
+    line = order.line_items[0]
+    assert line.target_dock_id == "SHIP-1"
+    assert line.target_dock_cell == {"col": 26, "row": 29}
+    assert line.target_worker_id == "worker-ship-1a"
+    assert package.target_dock_id == "SHIP-1"
+    assert package.target_dock_cell == {"col": 26, "row": 29}
+    assert package.target_worker_id == "worker-ship-1a"
 
 
 def test_store_tasks_pick_from_bin_front_and_bin_compacts_after_pickup() -> None:
@@ -949,6 +1116,10 @@ def test_retrieve_tasks_use_outbound_conveyor_placement_band() -> None:
     task = next(task for task in simulation.tasks if task.order_id == order.id)
     assert task.deposit_options[0] == {"col": 34, "row": 6}
     assert task.deposit_options[-1] == {"col": 34, "row": 22}
+    package = simulation.packages[task.package_id]
+    assert package.target_dock_id == "SHIP-1"
+    assert package.target_worker_id == "worker-ship-1a"
+    assert package.target_dock_cell == {"col": 26, "row": 29}
 
 
 def test_dashboard_snapshot_exposes_phase4_outbound_flow_state() -> None:
@@ -1195,25 +1366,27 @@ def test_station_processing_and_queue_age_are_exposed_in_dashboard() -> None:
     simulation.stow_queue.clear()
     simulation.stow_ready_queue.clear()
 
-    package = simulation._new_package("A", "RECEIVING_STAGE", inventory_state="staged")
+    package = simulation._new_package("A", "STOW_QUEUE", inventory_state="staged")
     package.queue_entered_at = 0
-    simulation.staged_inbound.append(package.id)
+    simulation.stow_queue.append(package.id)
     simulation.current_tick = 25
     simulation._process_stations()
     receiving_station = simulation._station("receiving")
-    assert receiving_station.active_work_id == package.id
-    simulation._complete_station_work(receiving_station)
+    stow_station = simulation._station("stow")
+    assert receiving_station.active_work_id == ""
+    assert stow_station.active_work_id == package.id
+    simulation._complete_station_work(stow_station)
     simulation.current_tick = 50
 
     payload = simulation.dashboard_snapshot()
     receiving = next(station for station in payload["stations"] if station["type"] == "receiving")
     stow = next(station for station in payload["stations"] if station["type"] == "stow")
 
-    assert receiving["processedCount"] == 1
-    assert stow["queueDepth"] == 1
-    assert payload["queueAges"]["stow"] >= 2.5
-    assert payload["metrics"]["queueDepth"]["stowQueue"] == 1
-    assert package.id in simulation.stow_queue
+    assert receiving["processedCount"] == 0
+    assert stow["processedCount"] == 1
+    assert payload["queueAges"]["stowReady"] >= 0.0
+    assert payload["metrics"]["queueDepth"]["stowReady"] == 1
+    assert package.id in simulation.stow_ready_queue
 
 
 def test_dispatch_prefers_lower_congestion_dropoff_option() -> None:

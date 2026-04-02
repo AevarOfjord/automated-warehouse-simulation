@@ -345,6 +345,15 @@ class WorkerModel(BaseModel):
     cell: CellModel
     handledDockCells: list[CellModel] = Field(default_factory=list)
     handledConveyorCells: list[CellModel] = Field(default_factory=list)
+    walkCells: list[CellModel] = Field(default_factory=list)
+    pickupCells: list[CellModel] = Field(default_factory=list)
+    dropoffCells: list[CellModel] = Field(default_factory=list)
+    pixelPos: Optional[PixelPointModel] = None
+    facing: str = ""
+    currentPackage: Optional[QueuePackageModel] = None
+    currentAction: str = "idle"
+    targetCell: Optional[CellModel] = None
+    actionProgress: float = 0.0
     state: str
     currentWorkId: Optional[str] = None
     efficiency: float

@@ -30,6 +30,8 @@
 - Dashboard and frame snapshots now expose outbound placement-band and conveyor state.
 - Checkout scanning, conveyor backpressure, and worker dock unload are now modeled on the outbound side.
 - The control summary now exposes predictive-flow inputs, pressure scores, critical-chain selection, and active throttling actions.
+- Dock labor is now modeled with strict per-worker ownership bands instead of shared receiving/shipping station transfer logic.
+- Worker snapshots now expose owned `walkCells`, `pickupCells`, `dropoffCells`, real action state, current carried package, facing, and backend-driven motion progress.
 
 ---
 
@@ -201,6 +203,14 @@ Receiving docks
 9. The controller chooses the next available bin for the package.
 10. The package drops from the loop into that bin.
 
+Inbound dock labor is now worker-owned and row-separated:
+
+- workers move only on row `29`
+- workers pick only from dock row `30`
+- workers place only onto inbound conveyor row `28`
+- inbound package entry cell is the exact owned conveyor cell where the worker completed the place action
+- if both owned inbound conveyor cells are occupied, the worker holds the package and waits
+
 ### Bin Behavior
 
 - There are 18 generic bins.
@@ -250,6 +260,14 @@ Example:
 9. The worker turns 180 degrees.
 10. The worker places the package onto the outbound dock.
 
+Outbound dock labor is also worker-owned and row-separated:
+
+- workers move only on row `29`
+- workers pick only from outbound conveyor row `28`
+- workers place only onto dock row `30`
+- a worker may only pick a package directly in front of one of its owned pickup cells
+- if that worker is busy, the package remains on the conveyor and may be taken later by a downstream worker
+
 ### Outbound Backpressure
 
 - Dock-end behavior is a hard stop.
@@ -274,7 +292,50 @@ The baseline scan sequence is:
 
 - 4 inbound dock workers, with 2 workers per receiving dock
 - 4 outbound dock loaders, with 2 workers per outbound dock
-- each dock worker owns 2 dock handoff cells and the matching 2 conveyor/service cells
+- each worker owns exactly 3 separate 2-cell bands:
+  - `walkCells`
+  - `pickupCells`
+  - `dropoffCells`
+
+### Exact Worker Ownership
+
+Inbound:
+
+- Worker `A`
+  - walk: `B29-C29`
+  - pick: `B30-C30`
+  - place: `B28-C28`
+- Worker `S`
+  - walk: `D29-E29`
+  - pick: `D30-E30`
+  - place: `D28-E28`
+- Worker `C`
+  - walk: `G29-H29`
+  - pick: `G30-H30`
+  - place: `G28-H28`
+- Worker `R`
+  - walk: `I29-J29`
+  - pick: `I30-J30`
+  - place: `I28-J28`
+
+Outbound:
+
+- Worker `J`
+  - walk: `AA29-AB29`
+  - pick: `AA28-AB28`
+  - place: `AA30-AB30`
+- Worker `T`
+  - walk: `AC29-AD29`
+  - pick: `AC28-AD28`
+  - place: `AC30-AD30`
+- Worker `M`
+  - walk: `AF29-AG29`
+  - pick: `AF28-AG28`
+  - place: `AF30-AG30`
+- Worker `Q`
+  - walk: `AH29-AI29`
+  - pick: `AH28-AI28`
+  - place: `AH30-AI30`
 
 ### Human Role Boundaries
 
