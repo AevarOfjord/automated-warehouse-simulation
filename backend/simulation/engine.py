@@ -823,16 +823,36 @@ class WarehouseSimulation:
         self.needs_replan = True
         self.urgent_replan = self.urgent_replan or urgent
 
-    def _planner_environment(self) -> PlannerEnvironment:
+    def _support_zone_cells(self) -> set[tuple[int, int]]:
+        support_cells: set[tuple[int, int]] = set()
+        for area in (self._charging_area(), self._maintenance_area()):
+            for cell in area.get("cells", []):
+                support_cells.add((cell["col"], cell["row"]))
+        return support_cells
+
+    def _support_safe_navigability(self, allow_cells: Optional[list[dict]] = None) -> list[list[bool]]:
+        navigability = [list(row) for row in self.navigability]
+        for col, row in self._support_zone_cells():
+            navigability[row][col] = False
+        for cell in allow_cells or []:
+            navigability[cell["row"]][cell["col"]] = True
+        return navigability
+
+    def _planner_environment(self, allow_support_cells: Optional[list[dict]] = None) -> PlannerEnvironment:
         return PlannerEnvironment(
-            navigability=self.navigability,
+            navigability=self._support_safe_navigability(allow_support_cells),
             one_way_aisles=self._one_way_aisles_cache,
             choke_points=self._choke_point_set,
             buffered_cells=self._dock_buffer_cell_set,
         )
 
-    def _planner_environment_with_stationary_robot_blocks(self, *, exclude_robot_id: Optional[int] = None) -> PlannerEnvironment:
-        navigability = [list(row) for row in self.navigability]
+    def _planner_environment_with_stationary_robot_blocks(
+        self,
+        *,
+        exclude_robot_id: Optional[int] = None,
+        allow_support_cells: Optional[list[dict]] = None,
+    ) -> PlannerEnvironment:
+        navigability = self._support_safe_navigability(allow_support_cells)
         for robot in self.robots:
             if exclude_robot_id is not None and robot.id == exclude_robot_id:
                 continue
@@ -849,7 +869,10 @@ class WarehouseSimulation:
         )
 
     def _route_avoiding_stationary_robots(self, robot: RobotRecord, goal: dict) -> list[dict]:
-        environment = self._planner_environment_with_stationary_robot_blocks(exclude_robot_id=robot.id)
+        environment = self._planner_environment_with_stationary_robot_blocks(
+            exclude_robot_id=robot.id,
+            allow_support_cells=[robot.cell, goal],
+        )
         environment.navigability[robot.cell["row"]][robot.cell["col"]] = True
         environment.navigability[goal["row"]][goal["col"]] = True
         return self.planner.route_single_agent(robot.cell, goal, environment)
@@ -2464,13 +2487,16 @@ class WarehouseSimulation:
             self.last_replan_tick = self.current_tick
             return
 
+        support_allow_cells = [dict(robot.cell) for robot in self.robots]
+        support_allow_cells.extend(dict(goal) for goal in goals.values())
+
         plan_result = self.planner.plan_paths(
             PlanPathsRequest(
                 active=active,
                 goals=goals,
                 fixed_paths=fixed_paths,
                 preferred_paths=preferred_paths,
-                environment=self._planner_environment(),
+                environment=self._planner_environment(support_allow_cells),
                 traffic=PlannerTrafficState(cell_cost_fn=cell_cost),
             )
         )

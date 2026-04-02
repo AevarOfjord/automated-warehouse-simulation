@@ -1606,6 +1606,38 @@ def test_support_route_avoids_stationary_robot_in_charging_row() -> None:
     assert {"col": 14, "row": 32} not in path[1:]
 
 
+def test_charge_route_enters_home_cell_from_same_column_access_row() -> None:
+    simulation.reset()
+    mover = simulation.robots[0]
+    mover.cell = {"col": 16, "row": 31}
+    mover.path = [dict(mover.cell)]
+    mover.planned_path = list(mover.path)
+
+    goal = {"col": 12, "row": 32}
+    path = simulation._route_avoiding_stationary_robots(mover, goal)
+
+    assert path[-1] == goal
+    assert len(path) >= 2
+    assert path[-2] == {"col": 12, "row": 31}
+    assert all(cell["row"] != 32 or cell == goal for cell in path[:-1])
+
+
+def test_maintenance_route_enters_service_cell_from_same_column_access_row() -> None:
+    simulation.reset()
+    mover = simulation.robots[0]
+    mover.cell = {"col": 20, "row": 31}
+    mover.path = [dict(mover.cell)]
+    mover.planned_path = list(mover.path)
+
+    goal = {"col": 22, "row": 32}
+    path = simulation._route_avoiding_stationary_robots(mover, goal)
+
+    assert path[-1] == goal
+    assert len(path) >= 2
+    assert path[-2] == {"col": 22, "row": 31}
+    assert all(cell["row"] != 32 or cell == goal for cell in path[:-1])
+
+
 def test_idle_parking_does_not_claim_charging_spot_occupied_by_other_robot() -> None:
     simulation.reset()
     parked = simulation.robots[0]

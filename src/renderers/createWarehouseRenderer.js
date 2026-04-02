@@ -1196,7 +1196,6 @@ export function drawDynamicScene(ctx, state) {
   ctx.clearRect(0, 0, GRID.CANVAS_WIDTH, GRID.CANVAS_HEIGHT);
   ctx.save();
   ctx.translate(AXIS_MARGIN, AXIS_MARGIN);
-  drawCongestionHeatmap(ctx, state.congestionHeatmap ?? []);
   drawDockQueue(ctx, state.inboundQueue, state.warehouse.truckDocks, state.dockModes ?? {});
   drawStagedInbound(ctx, state.stagedInbound ?? [], state.warehouse.receivingStaging);
   drawInboundFlow(ctx, state.inboundFlow, state.warehouse);
