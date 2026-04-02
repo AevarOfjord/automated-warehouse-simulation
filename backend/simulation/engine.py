@@ -784,6 +784,29 @@ class WarehouseSimulation:
             buffered_cells=self._dock_buffer_cell_set,
         )
 
+    def _planner_environment_with_stationary_robot_blocks(self, *, exclude_robot_id: Optional[int] = None) -> PlannerEnvironment:
+        navigability = [list(row) for row in self.navigability]
+        for robot in self.robots:
+            if exclude_robot_id is not None and robot.id == exclude_robot_id:
+                continue
+            is_stationary = len(robot.path) <= 1 or robot.state in {"CHARGING", "OFFLINE", "MAINTENANCE"}
+            if not is_stationary:
+                continue
+            cell = robot.cell
+            navigability[cell["row"]][cell["col"]] = False
+        return PlannerEnvironment(
+            navigability=navigability,
+            one_way_aisles=self._one_way_aisles_cache,
+            choke_points=self._choke_point_set,
+            buffered_cells=self._dock_buffer_cell_set,
+        )
+
+    def _route_avoiding_stationary_robots(self, robot: RobotRecord, goal: dict) -> list[dict]:
+        environment = self._planner_environment_with_stationary_robot_blocks(exclude_robot_id=robot.id)
+        environment.navigability[robot.cell["row"]][robot.cell["col"]] = True
+        environment.navigability[goal["row"]][goal["col"]] = True
+        return self.planner.route_single_agent(robot.cell, goal, environment)
+
     def _one_way_aisles(self) -> list[dict]:
         return self._one_way_aisles_cache
 
@@ -1253,6 +1276,10 @@ class WarehouseSimulation:
                 package.location = "BIN"
                 package.bin_id = current_bin_id
                 package.queue_entered_at = self.current_tick
+                if package.inventory_state == "received":
+                    self._set_package_inventory_state(package, "staged")
+                self._enqueue_package(self.stow_ready_queue, package.id)
+                self.metrics["workflowCounts"]["stowReady"] += 1
             self._push_event("info", "inbound", f"Package {package_id} dropped into {current_bin_id}")
 
         if "" not in self.loop_conveyor_slots:
@@ -2086,7 +2113,21 @@ class WarehouseSimulation:
             robot for robot in self.robots
             if not robot.task_id and robot.state == "IDLE" and robot.health_status == "ok" and not self._robot_needs_charge(robot)
         ]
-        available_spots = [dict(spot) for spot in PARKING_SPOTS]
+        claimed_parking_keys = {
+            (robot.charging_assignment["col"], robot.charging_assignment["row"])
+            for robot in self.robots
+            if robot.charging_assignment is not None
+        }
+        occupied_parking_keys = {
+            (robot.cell["col"], robot.cell["row"])
+            for robot in self.robots
+            if robot.cell in PARKING_SPOTS
+        }
+        available_spots = [
+            dict(spot)
+            for spot in PARKING_SPOTS
+            if (spot["col"], spot["row"]) not in claimed_parking_keys | occupied_parking_keys
+        ]
 
         for robot in sorted(idle_robots, key=lambda entry: entry.id):
             current_target = None
@@ -2108,7 +2149,7 @@ class WarehouseSimulation:
 
             target = self._nearest_option(robot.cell, available_spots)
             available_spots.remove(target)
-            next_path = self.planner.route_single_agent(robot.cell, target, self._planner_environment())
+            next_path = self._route_avoiding_stationary_robots(robot, target)
             if robot.path != next_path:
                 robot.path = next_path
                 robot.planned_path = list(next_path)
@@ -2565,7 +2606,7 @@ class WarehouseSimulation:
 
             target = charger_cell or queue_cell
             if target and not robot.task_id and robot.state not in {"OFFLINE", "MAINTENANCE"}:
-                next_path = self.planner.route_single_agent(robot.cell, target, self._planner_environment())
+                next_path = self._route_avoiding_stationary_robots(robot, target)
                 if next_path:
                     path_changed = robot.path != next_path or robot.planned_path != next_path or robot.state != "TO_CHARGE"
                     robot.state = "TO_CHARGE"

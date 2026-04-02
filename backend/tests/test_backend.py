@@ -716,6 +716,31 @@ def test_loop_package_drops_into_selected_generic_bin() -> None:
     assert simulation.bin_queues[target_bin["id"]] == [package.id]
     assert simulation.packages[package.id].location == "BIN"
     assert simulation.packages[package.id].bin_id == target_bin["id"]
+    assert simulation.packages[package.id].inventory_state == "staged"
+    assert package.id in simulation.stow_ready_queue
+
+
+def test_bin_drop_into_multiple_bins_creates_store_tasks_for_available_robots() -> None:
+    simulation.reset()
+    simulation.tasks.clear()
+    simulation.inbound_queue.clear()
+    simulation.stow_ready_queue.clear()
+    simulation.loop_conveyor_slots = [""] * len(simulation.loop_conveyor_slots)
+
+    target_bins = ["BIN-1", "BIN-2", "BIN-3"]
+    for item_type, bin_id in zip(["A", "B", "C"], target_bins):
+        package = simulation._new_package(item_type, "LOOP_CONVEYOR")
+        simulation.loop_conveyor_slots[simulation.bin_loop_index[bin_id]] = package.id
+
+    simulation._advance_loop_conveyor()
+    simulation.control_system.pre_motion_step()
+
+    store_tasks = [task for task in simulation.tasks if task.type == "STORE"]
+    task_packages = {task.package_id for task in store_tasks}
+    expected_packages = {simulation.bin_queues[bin_id][0] for bin_id in target_bins}
+
+    assert expected_packages.issubset(set(simulation.stow_ready_queue))
+    assert expected_packages.issubset(task_packages)
 
 
 def test_loop_recirculates_when_all_bins_are_full() -> None:
@@ -1468,6 +1493,47 @@ def test_low_battery_robot_diverts_to_charge_and_recovers() -> None:
     simulation._dispatch_charging_and_maintenance()
     assert robot.health_status == "ok"
     assert robot.state == "IDLE"
+
+
+def test_support_route_avoids_stationary_robot_in_charging_row() -> None:
+    simulation.reset()
+    mover = simulation.robots[0]
+    blocker = simulation.robots[1]
+
+    mover.cell = {"col": 11, "row": 32}
+    mover.path = [dict(mover.cell)]
+    mover.planned_path = list(mover.path)
+
+    blocker.cell = {"col": 14, "row": 32}
+    blocker.path = [dict(blocker.cell)]
+    blocker.planned_path = list(blocker.path)
+    blocker.state = "IDLE"
+
+    path = simulation._route_avoiding_stationary_robots(mover, {"col": 17, "row": 32})
+
+    assert path[0] == {"col": 11, "row": 32}
+    assert path[-1] == {"col": 17, "row": 32}
+    assert {"col": 14, "row": 32} not in path[1:]
+
+
+def test_idle_parking_does_not_claim_charging_spot_occupied_by_other_robot() -> None:
+    simulation.reset()
+    parked = simulation.robots[0]
+    mover = simulation.robots[1]
+
+    parked.cell = {"col": 12, "row": 32}
+    parked.path = [dict(parked.cell)]
+    parked.planned_path = list(parked.path)
+    parked.state = "IDLE"
+
+    mover.cell = {"col": 10, "row": 32}
+    mover.path = [dict(mover.cell)]
+    mover.planned_path = list(mover.path)
+    mover.state = "IDLE"
+
+    simulation._park_idle_robots()
+
+    assert mover.path[-1] != {"col": 12, "row": 32}
 
 
 def test_faulted_robot_releases_task_and_recovers() -> None:
