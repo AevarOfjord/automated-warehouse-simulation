@@ -7,6 +7,7 @@ const PLAYFIELD_WIDTH = GRID.WIDTH * GRID.CELL_SIZE;
 const PLAYFIELD_HEIGHT = GRID.HEIGHT * GRID.CELL_SIZE;
 const PACKAGE_PIXELS_PER_SECOND = (GRID.CELL_SIZE * EVENTS.TICK_RATE * 0.5) / ROBOT.TICKS_PER_CELL;
 const WORKER_CYCLE_MS = 950;
+const PACKAGE_TRANSITION_GRACE_MS = 220;
 const LOCATION_CLASS_COLORS = {
   fast_pick: '#D8A32C',
   reserve: '#7A7A73',
@@ -616,7 +617,7 @@ function drawInboundFlow(ctx, inboundFlow, warehouse) {
   }
 
   for (const pkg of inboundFlow.loopConveyor ?? []) {
-    drawPackageMarker(ctx, pkg, pkg.itemType, { inset: 7, rounded: true });
+    drawPackageMarker(ctx, pkg, pkg.itemType, { inset: 7 });
   }
 
   const runtimeBinsById = new Map((inboundFlow.bins ?? []).map((bin) => [bin.id, bin]));
@@ -654,6 +655,17 @@ function drawOutboundFlow(ctx, outboundFlow) {
   }
   for (const pkg of outboundFlow.conveyor ?? []) {
     drawPackageMarker(ctx, pkg, pkg.itemType, { inset: 7, rounded: true });
+  }
+  ctx.restore();
+}
+
+function drawTransientPackages(ctx, packages = []) {
+  if (!packages.length) {
+    return;
+  }
+  ctx.save();
+  for (const pkg of packages) {
+    drawPackageMarker(ctx, pkg, pkg.itemType, { inset: 7 });
   }
   ctx.restore();
 }
@@ -843,6 +855,15 @@ function animatePackages(entries, motionMap, deltaSeconds) {
       pixelPos,
     };
   });
+}
+
+function carriedPackagePixelPos(worker) {
+  const center = worker.pixelPos ?? cellCenter(worker.cell);
+  const facingAngle = worker.facingAngle ?? -Math.PI / 2;
+  return {
+    x: center.x + Math.cos(facingAngle) * 12,
+    y: center.y + Math.sin(facingAngle) * 12,
+  };
 }
 
 function animateInboundFlow(inboundFlow, warehouse, motionMap, visiblePackageIds, deltaSeconds) {
@@ -1074,21 +1095,75 @@ function buildAnimatedRenderState(renderState, renderStateRef, timestamp) {
 
   const motionMap = renderStateRef.packageMotion ?? new Map();
   renderStateRef.packageMotion = motionMap;
+  const packageRegistry = renderStateRef.packageRegistry ?? new Map();
+  renderStateRef.packageRegistry = packageRegistry;
   const visiblePackageIds = new Set();
+  const markVisiblePackage = (pkg) => {
+    if (!pkg?.id) {
+      return;
+    }
+    visiblePackageIds.add(pkg.id);
+    packageRegistry.set(pkg.id, {
+      itemType: pkg.itemType,
+      lastSeenAt: timestamp,
+    });
+  };
 
   const inboundFlow = animateInboundFlow(renderState.inboundFlow, renderState.warehouse, motionMap, visiblePackageIds, deltaSeconds);
   const outboundFlow = animateOutboundFlow(renderState.outboundFlow, motionMap, visiblePackageIds, deltaSeconds);
-  for (const packageId of Array.from(motionMap.keys())) {
-    if (!visiblePackageIds.has(packageId)) {
-      motionMap.delete(packageId);
+  const workers = animateWorkers(renderState.workers, { ...renderState, inboundFlow, outboundFlow }, timestamp);
+
+  for (const pkg of inboundFlow?.straightConveyor ?? []) {
+    markVisiblePackage(pkg);
+  }
+  for (const pkg of inboundFlow?.loopConveyor ?? []) {
+    markVisiblePackage(pkg);
+  }
+  for (const bin of inboundFlow?.bins ?? []) {
+    for (const pkg of bin.occupiedSlots ?? []) {
+      markVisiblePackage(pkg);
     }
+  }
+  for (const pkg of outboundFlow?.placementBand ?? []) {
+    markVisiblePackage(pkg);
+  }
+  for (const pkg of outboundFlow?.conveyor ?? []) {
+    markVisiblePackage(pkg);
+  }
+  for (const worker of workers) {
+    const pkg = worker.carryingPackage;
+    if (!pkg?.id || !pkg?.itemType) {
+      continue;
+    }
+    const pixelPos = carriedPackagePixelPos(worker);
+    motionMap.set(pkg.id, pixelPos);
+    markVisiblePackage({ id: pkg.id, itemType: pkg.itemType, pixelPos });
+  }
+
+  const transientPackages = [];
+  for (const [packageId, info] of Array.from(packageRegistry.entries())) {
+    if (visiblePackageIds.has(packageId)) {
+      continue;
+    }
+    const pixelPos = motionMap.get(packageId);
+    if (pixelPos && timestamp - info.lastSeenAt <= PACKAGE_TRANSITION_GRACE_MS) {
+      transientPackages.push({
+        id: packageId,
+        itemType: info.itemType,
+        pixelPos,
+      });
+      continue;
+    }
+    motionMap.delete(packageId);
+    packageRegistry.delete(packageId);
   }
 
   return {
     ...renderState,
     inboundFlow,
     outboundFlow,
-    workers: animateWorkers(renderState.workers, { ...renderState, inboundFlow, outboundFlow }, timestamp),
+    transientPackages,
+    workers,
   };
 }
 
@@ -1126,6 +1201,7 @@ export function drawDynamicScene(ctx, state) {
   drawStagedInbound(ctx, state.stagedInbound ?? [], state.warehouse.receivingStaging);
   drawInboundFlow(ctx, state.inboundFlow, state.warehouse);
   drawOutboundFlow(ctx, state.outboundFlow);
+  drawTransientPackages(ctx, state.transientPackages ?? []);
   drawOutboundOrders(ctx, state.outboundQueue, state.warehouse.truckDocks, state.dockModes ?? {});
   drawPaths(ctx, state.robots);
   drawGoalMarkers(ctx, state.robots);

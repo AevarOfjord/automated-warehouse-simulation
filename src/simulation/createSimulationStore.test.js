@@ -343,8 +343,22 @@ function createFrame(snapshotId, currentTick = snapshotId) {
     robots: [],
     workers: [],
     inboundQueue: [],
+    inboundFlow: {
+      dockHold: [],
+      straightConveyor: [{ id: `PKG-IN-${snapshotId}`, itemType: 'A', cell: { col: 0, row: 27 }, labeled: true, scanned: false, loopCycles: 0 }],
+      loopConveyor: [],
+      bins: [],
+      persistentHoldActive: false,
+      saturationTicks: 0,
+    },
     stagedInbound: [],
     outboundQueue: [],
+    outboundFlow: {
+      placementBand: [{ id: `PKG-OUT-${snapshotId}`, itemType: 'B', cell: { col: 34, row: 10 }, checkoutScanned: false }],
+      conveyor: [],
+      handoffBlocked: false,
+      unloadCooldownTicks: 0,
+    },
     primaryRacks: [{ id: 'A1', itemType: 'A', homeItemType: 'A', locationClass: 'reserve', stockLevel: snapshotId, slots: [{ index: 0, itemType: 'A', packageId: `A-${snapshotId}`, locationClass: 'reserve' }] }],
     bufferRacks: [{ id: 'BUF1', itemType: '', homeItemType: '', locationClass: 'overflow', stockLevel: 0, slots: [{ index: 0, itemType: '', packageId: null, locationClass: 'overflow' }] }],
     safetySummary: {
@@ -417,6 +431,8 @@ test('createSimulationStore refreshes all endpoints and rejects stale frame snap
 
     await store.refresh();
     assert.equal(store.getFrame().currentSnapshot.snapshotId, 3);
+    assert.equal(store.getFrame().currentSnapshot.inboundFlow.straightConveyor[0].id, 'PKG-IN-3');
+    assert.equal(store.getFrame().currentSnapshot.outboundFlow.placementBand[0].id, 'PKG-OUT-3');
     assert(fetch.calls.includes('/frame'));
     assert(fetch.calls.includes('/dashboard'));
     assert(fetch.calls.includes('/health'));
