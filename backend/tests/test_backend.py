@@ -23,6 +23,7 @@ from backend.simulation.engine import (
     DOCK_WORKER_PLACE_TICKS,
     DOCK_WORKER_TURN_TICKS,
     LEGAL_INVENTORY_TRANSITIONS,
+    TaskRecord,
     TICKS_PER_CELL,
     WarehouseSimulation,
 )
@@ -577,6 +578,53 @@ def test_ready_chain_moves_commit_together_without_false_blocking() -> None:
     assert second.cell == {"col": 18, "row": 7}
     assert first.move_timer == 0
     assert second.move_timer == 0
+
+
+def test_robot_motion_priority_rank_follows_conflict_rule_order() -> None:
+    simulation.reset()
+    carrying, outbound, inbound, charging = simulation.robots[:4]
+
+    carrying.carrying_package_id = "PKG-CARRY"
+
+    outbound_task = TaskRecord(id="TASK-OUT", type="RETRIEVE", item_type="A", package_id="PKG-OUT")
+    inbound_task = TaskRecord(id="TASK-IN", type="STORE", item_type="B", package_id="PKG-IN")
+    simulation.tasks.extend([outbound_task, inbound_task])
+    outbound.task_id = outbound_task.id
+    outbound.state = "TO_PICKUP"
+    inbound.task_id = inbound_task.id
+    inbound.state = "TO_PICKUP"
+    charging.state = "TO_CHARGE"
+
+    ranks = {
+        carrying.id: simulation._robot_motion_priority_rank(carrying),
+        outbound.id: simulation._robot_motion_priority_rank(outbound),
+        inbound.id: simulation._robot_motion_priority_rank(inbound),
+        charging.id: simulation._robot_motion_priority_rank(charging),
+    }
+
+    assert ranks[carrying.id] < ranks[outbound.id] < ranks[inbound.id] < ranks[charging.id]
+
+
+def test_same_cell_conflict_gives_priority_to_robot_carrying_package() -> None:
+    simulation.reset()
+    high, low = simulation.robots[:2]
+
+    high.cell = {"col": 15, "row": 17}
+    low.cell = {"col": 17, "row": 17}
+    high.path = [dict(high.cell), {"col": 16, "row": 17}]
+    low.path = [dict(low.cell), {"col": 16, "row": 17}]
+    high.planned_path = list(high.path)
+    low.planned_path = list(low.path)
+    high.carrying_package_id = "PKG-HIGH"
+    low.state = "TO_CHARGE"
+    high.move_timer = simulation._ticks_per_cell_for_robot(high) - 1
+    low.move_timer = simulation._ticks_per_cell_for_robot(low) - 1
+
+    simulation._advance_robots()
+
+    assert high.cell == {"col": 16, "row": 17}
+    assert low.cell == {"col": 17, "row": 17}
+    assert low.blocked_ticks >= 1
 
 
 def test_robot_must_reach_pickup_cell_before_picking() -> None:

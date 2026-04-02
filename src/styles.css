@@ -244,6 +244,16 @@ canvas {
   color: var(--color-muted);
 }
 
+.board-row-detail {
+  grid-template-columns: minmax(0, 1fr) auto auto;
+}
+
+.board-row-detail span:last-child {
+  grid-column: 1 / -1;
+  font-size: 0.82rem;
+  color: var(--color-muted);
+}
+
 .board-row strong {
   color: var(--color-text);
 }

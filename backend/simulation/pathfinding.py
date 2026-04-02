@@ -236,7 +236,7 @@ def prioritized_plan(
     ordered = sorted(
         active,
         key=lambda robot: (
-            {"CROSS_DOCK": 0, "RETRIEVE": 1, "STORE": 2, "REPLENISH": 3, "PARK": 4}.get(robot.get("taskType", "PARK"), 5),
+            robot.get("priorityRank", {"CROSS_DOCK": 0, "RETRIEVE": 1, "STORE": 2, "REPLENISH": 3, "PARK": 4}.get(robot.get("taskType", "PARK"), 5)),
             distance(robot["cell"], goals[robot["id"]]),
             robot["id"],
         ),

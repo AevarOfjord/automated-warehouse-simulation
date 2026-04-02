@@ -1,4 +1,4 @@
-import { GRID } from '../constants';
+import { EVENTS, GRID } from '../constants';
 
 export function cellToPixel(col, row, cellSize = GRID.CELL_SIZE) {
   return {
@@ -46,6 +46,34 @@ export function formatSimTime(totalSeconds) {
   const seconds = Math.floor(totalSeconds % 60);
   const tenths = Math.floor((totalSeconds - Math.floor(totalSeconds)) * 10);
   return `${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}.${tenths}`;
+}
+
+const WAREHOUSE_DAY_START_HOUR = 6;
+
+export function tickToSeconds(tick) {
+  return tick / EVENTS.TICK_RATE;
+}
+
+export function formatWarehouseClock(totalSeconds) {
+  const wholeSeconds = Math.max(0, Math.floor(totalSeconds));
+  const totalMinutes = Math.floor(wholeSeconds / 60);
+  const hours = (WAREHOUSE_DAY_START_HOUR + Math.floor(totalMinutes / 60)) % 24;
+  const minutes = totalMinutes % 60;
+  return `${String(hours).padStart(2, '0')}:${String(minutes).padStart(2, '0')}`;
+}
+
+export function formatTickClock(tick) {
+  return formatWarehouseClock(tickToSeconds(tick));
+}
+
+export function formatEtaFromTick(targetTick, simulationSeconds) {
+  const deltaSeconds = Math.max(0, tickToSeconds(targetTick) - simulationSeconds);
+  const minutes = Math.floor(deltaSeconds / 60);
+  const seconds = Math.floor(deltaSeconds % 60);
+  if (minutes <= 0) {
+    return `in ${seconds}s`;
+  }
+  return `in ${minutes}m ${String(seconds).padStart(2, '0')}s`;
 }
 
 export function average(values) {

@@ -2449,7 +2449,14 @@ class WarehouseSimulation:
 
             if has_stable_goal:
                 preferred_paths[robot.id] = [dict(cell) for cell in robot.path]
-            active.append({"id": robot.id, "cell": dict(robot.cell), "taskType": self._robot_task_type(robot)})
+            active.append(
+                {
+                    "id": robot.id,
+                    "cell": dict(robot.cell),
+                    "taskType": self._robot_task_type(robot),
+                    "priorityRank": self._robot_motion_priority_rank(robot),
+                }
+            )
 
         if not active and not fixed_paths:
             self.needs_replan = False
@@ -2527,13 +2534,27 @@ class WarehouseSimulation:
             target_counts[key] = target_counts.get(key, 0) + 1
 
         blocked: set[int] = set()
+        ready_by_id = {robot.id: robot for robot, _ in ready_moves}
+        priority_by_id = {robot.id: self._robot_motion_priority_key(robot) for robot, _ in ready_moves}
+        target_winners: dict[tuple[int, int], int] = {}
+        for target_key, count in target_counts.items():
+            if count <= 1:
+                continue
+            contenders = [
+                robot.id
+                for robot, next_cell in ready_moves
+                if (next_cell["col"], next_cell["row"]) == target_key
+            ]
+            target_winners[target_key] = min(contenders, key=lambda robot_id: priority_by_id[robot_id])
+
         for robot, next_cell in ready_moves:
             if self._is_worker_priority_stop(robot, next_cell):
                 blocked.add(robot.id)
                 continue
 
             target_key = (next_cell["col"], next_cell["row"])
-            if target_counts[target_key] > 1:
+            winner = target_winners.get(target_key)
+            if winner is not None and winner != robot.id:
                 blocked.add(robot.id)
                 continue
 
@@ -2547,7 +2568,21 @@ class WarehouseSimulation:
                 continue
 
             if occupant_next["col"] == robot.cell["col"] and occupant_next["row"] == robot.cell["row"]:
-                blocked.add(robot.id)
+                occupant_robot = ready_by_id.get(occupant_id)
+                if occupant_robot is None:
+                    blocked.add(robot.id)
+                    continue
+                robot_priority = priority_by_id[robot.id]
+                occupant_priority = priority_by_id[occupant_id]
+                if robot_priority < occupant_priority:
+                    blocked.add(occupant_id)
+                    blocked.add(robot.id)
+                elif occupant_priority < robot_priority:
+                    blocked.add(robot.id)
+                    blocked.add(occupant_id)
+                else:
+                    blocked.add(robot.id)
+                    blocked.add(occupant_id)
 
         for robot, next_cell in ready_moves:
             if robot.id in blocked:
@@ -2894,6 +2929,21 @@ class WarehouseSimulation:
             return "RECOVERY"
         task = self._get_task(robot.task_id)
         return task.type if task else "PARK"
+
+    def _robot_motion_priority_rank(self, robot: RobotRecord) -> int:
+        if robot.carrying_package_id:
+            return 0
+        task = self._get_task(robot.task_id)
+        if task is not None and task.type in {"RETRIEVE", "CROSS_DOCK"}:
+            return 1
+        if task is not None and task.type == "STORE":
+            return 2
+        if robot.state in {"TO_CHARGE", "CHARGING"}:
+            return 3
+        return 4
+
+    def _robot_motion_priority_key(self, robot: RobotRecord) -> tuple[int, int]:
+        return (self._robot_motion_priority_rank(robot), robot.id)
 
     def _select_assignment(
         self,

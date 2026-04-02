@@ -250,17 +250,8 @@ class NativeRollingHorizonPlanner(PythonRollingHorizonPlanner):
         fixed_paths = [f"{robot_id} {_encode_path(path)}" for robot_id, path in sorted(request.fixed_paths.items())]
         preferred_paths = [f"{robot_id} {_encode_path(path)}" for robot_id, path in sorted(request.preferred_paths.items())]
 
-        priority_rank = {
-            "CROSS_DOCK": 0,
-            "RETRIEVE": 1,
-            "STORE": 2,
-            "REPLENISH": 3,
-            "CHARGE": 4,
-            "RECOVERY": 5,
-            "PARK": 6,
-        }
         active = [
-            f"{robot['id']} {robot['cell']['col']} {robot['cell']['row']} {priority_rank.get(robot.get('taskType', 'PARK'), 7)}"
+            f"{robot['id']} {robot['cell']['col']} {robot['cell']['row']} {robot.get('priorityRank', {'CROSS_DOCK': 0, 'RETRIEVE': 1, 'STORE': 2, 'REPLENISH': 3, 'CHARGE': 4, 'RECOVERY': 5, 'PARK': 6}.get(robot.get('taskType', 'PARK'), 7))}"
             for robot in request.active
         ]
         goals = [f"{robot_id} {goal['col']} {goal['row']}" for robot_id, goal in sorted(request.goals.items())]

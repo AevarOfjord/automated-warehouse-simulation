@@ -8,12 +8,13 @@ import { RackStatusGrid } from './components/RackStatusGrid';
 import { EventLog } from './components/EventLog';
 import { OperationsConsole } from './components/OperationsConsole';
 import { OperationsBoards } from './components/OperationsBoards';
-import { formatSimTime } from './utils/geometry';
+import { formatSimTime, formatWarehouseClock } from './utils/geometry';
 
 const InfoBar = memo(function InfoBar({ dashboard, status }) {
   return (
     <section className="info-bar">
       <span>Sim time: {formatSimTime(dashboard.simulationSeconds)}</span>
+      <span>Warehouse time: {formatWarehouseClock(dashboard.simulationSeconds)}</span>
       <span>Speed: {status.speed}x</span>
       <span>API: {status.connection}</span>
       <span>Packages in: {dashboard.metrics.inboundReceived}</span>
@@ -116,6 +117,7 @@ export default function App() {
               outboundBacklogSummary={dashboardState.outboundBacklogSummary}
               activeShippingWaves={dashboardState.activeShippingWaves}
               dockAssignments={dashboardState.dockAssignments}
+              simulationSeconds={dashboardState.simulationSeconds}
             />
           </aside>
         </section>
