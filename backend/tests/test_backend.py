@@ -88,6 +88,11 @@ def test_dashboard_endpoint_contains_metrics_and_events() -> None:
     assert "inboundFlow" in payload
     assert "outboundFlow" in payload
     assert "packageLocations" in payload
+    assert "activeInboundTrucks" in payload
+    assert "waitingInboundTrucks" in payload
+    assert "outboundBacklogSummary" in payload
+    assert "activeShippingWaves" in payload
+    assert "dockAssignments" in payload
     assert "workers" in payload
     assert payload["workers"][0]["handledDockCells"]
     assert payload["workers"][0]["handledConveyorCells"]
@@ -119,6 +124,7 @@ def test_dashboard_endpoint_contains_metrics_and_events() -> None:
     assert payload["controlSummary"]["dockOccupancy"]
     assert payload["controlSummary"]["predictiveFlowControl"]["actions"]["inboundReleaseIntervalTicks"] >= 1
     assert "dockUtilization" in payload["analyticsSummary"]
+    assert "backlog" in payload["ordersSummary"]
 
 
 def test_scenarios_endpoint_exposes_catalog() -> None:
@@ -131,6 +137,9 @@ def test_scenarios_endpoint_exposes_catalog() -> None:
     assert any(entry["id"] == "inbound_surge" for entry in payload["scenarios"])
     assert any(entry["id"] == "station_slowdown" for entry in payload["scenarios"])
     assert payload["scenarios"][0]["parameters"]
+    assert normal_day["parameters"]["shiftDurationSeconds"] == 24.0
+    assert normal_day["parameters"]["inboundTrucksPerShift"] == [2, 3, 2]
+    assert normal_day["parameters"]["shippingWavesPerShift"] == [1, 2, 2]
     assert normal_day["parameters"]["faultMeanSeconds"] == 60.0
     assert normal_day["parameters"]["workerPriorityCrossingInterval"] == 60
     assert normal_day["parameters"]["degradedThroughputUnhealthyThreshold"] == 5
@@ -1047,6 +1056,9 @@ def test_dock_switches_mode_only_after_its_queue_clears() -> None:
     assert any(mode == "delivery" for mode in delivery_modes.values())
 
     simulation.inbound_queue.clear()
+    wave = simulation.shipping_waves[0]
+    wave.state = "active"
+    wave.assigned_dock_id = "SHIP-1"
     package = simulation._new_package("A", "OUTBOUND_CONVEYOR", inventory_state="packed")
     simulation.outbound_conveyor_slots[simulation.outbound_handoff_index] = package.id
 
@@ -1105,21 +1117,58 @@ def test_dashboard_snapshot_exposes_bin_slot_occupancy_cells() -> None:
 
 def test_outbound_demand_creates_structured_order_records() -> None:
     simulation.reset()
-    simulation.outbound_queue.clear()
+    simulation.outbound_backlog.clear()
     simulation.orders.clear()
 
     simulation._create_outbound_order()
 
-    assert len(simulation.outbound_queue) == 1
-    order = simulation.outbound_queue[0]
+    assert len(simulation.outbound_backlog) == 1
+    order = simulation.outbound_backlog[0]
     assert order.id in simulation.orders
-    assert order.status == "queued"
+    assert order.status == "backlog"
     assert order.priority in {"normal", "rush"}
     assert order.sla_tick > simulation.current_tick
     assert len(order.line_items) == 1
     assert order.line_items[0].quantity == 1
     assert order.line_items[0].allocated_quantity == 0
     assert order.line_items[0].picked_quantity == 0
+
+
+def test_inbound_truck_arrival_assigns_first_available_receiving_dock() -> None:
+    simulation.reset()
+    for truck in simulation.inbound_trucks:
+        truck.state = "scheduled"
+        truck.assigned_dock_id = ""
+        truck.eta_tick = 1
+
+    simulation.step(1)
+
+    active_trucks = [truck for truck in simulation.inbound_trucks if truck.state in {"docked", "unloading"}]
+    assert active_trucks
+    assert active_trucks[0].assigned_dock_id in {"RECV-1", "RECV-2"}
+    simulation._refresh_dock_modes()
+    assert simulation.dock_modes[active_trucks[0].assigned_dock_id] == "delivery"
+    assert all(
+        simulation.packages[package_id].target_dock_id in {truck.assigned_dock_id for truck in active_trucks}
+        for package_id in simulation.inbound_queue
+    )
+
+
+def test_shipping_wave_releases_backlog_orders_and_claims_shipping_dock() -> None:
+    simulation.reset()
+    wave = simulation.shipping_waves[0]
+    wave.release_tick = 1
+
+    simulation.step(1)
+
+    assert wave.state == "active"
+    assert wave.assigned_dock_id in {"SHIP-1", "SHIP-2"}
+    released_orders = [simulation.orders[order_id] for order_id in wave.order_ids]
+    assert released_orders
+    assert all(order.status in {"queued", "allocated", "picking"} for order in released_orders)
+    assert all(order.target_dock_id == wave.assigned_dock_id for order in released_orders)
+    simulation._refresh_dock_modes()
+    assert simulation.dock_modes[wave.assigned_dock_id] == "pickup"
 
 
 def test_retrieve_tasks_use_outbound_conveyor_placement_band() -> None:
@@ -1134,6 +1183,10 @@ def test_retrieve_tasks_use_outbound_conveyor_placement_band() -> None:
         "A",
     )
     order = simulation._new_order(stored_item)
+    order.wave_id = "WAVE-TEST"
+    order.target_dock_id = "SHIP-1"
+    for line in order.line_items:
+        line.target_dock_id = "SHIP-1"
     simulation.outbound_queue.append(order)
 
     simulation._generate_retrieve_tasks()
@@ -1375,6 +1428,7 @@ def test_dashboard_snapshot_reports_order_and_inventory_state_summaries() -> Non
     payload = simulation.dashboard_snapshot()
 
     assert payload["ordersSummary"]["total"] == 3
+    assert payload["ordersSummary"]["backlog"] == 0
     assert payload["ordersSummary"]["queued"] == 1
     assert payload["ordersSummary"]["allocated"] == 1
     assert payload["ordersSummary"]["shipped"] == 1

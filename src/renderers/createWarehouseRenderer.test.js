@@ -51,6 +51,11 @@ function createCanvas() {
 
 function createDashboardState() {
   return {
+    activeInboundTrucks: [],
+    waitingInboundTrucks: [],
+    outboundBacklogSummary: { orderCount: 0, lineCount: 0, unitsByItemType: {} },
+    activeShippingWaves: [],
+    dockAssignments: [],
     warehouse: {
       width: 36,
       height: 33,

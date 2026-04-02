@@ -31,7 +31,8 @@ LEGAL_INVENTORY_TRANSITIONS: dict[str, frozenset[str]] = {
     "shipped": frozenset(),
     "awaiting_inspection": frozenset({"received", "staged", "stored", "picked", "packed", "shipped"}),
 }
-ORDER_STATUSES = ("queued", "allocated", "picking", "packing", "ready_to_ship", "shipped", "exception")
+ORDER_STATUSES = ("backlog", "queued", "allocated", "picking", "packing", "ready_to_ship", "shipped", "exception")
+SHIFT_NAMES = ("morning", "day", "evening")
 NORMAL_STORAGE_CLASSES = ("fast_pick", "reserve", "overflow")
 SPECIAL_STORAGE_CLASSES = ("quarantine", "exception_inventory")
 TICK_RATE = 10
@@ -56,7 +57,6 @@ DOCK_WORKER_PICK_TICKS = 4
 DOCK_WORKER_PLACE_TICKS = 4
 DOCK_WORKER_TURN_TICKS = 2
 INITIAL_STOCK_PER_RACK = 2
-INITIAL_INBOUND_QUEUE = 5
 REPLENISHMENT_THRESHOLD = 2
 MAX_SIMULTANEOUS_REPLENISH = 4
 MAX_TASKS_IN_FLIGHT = 18
@@ -116,6 +116,8 @@ class PackageRecord:
     target_dock_id: str = ""
     target_dock_cell: Optional[dict] = None
     target_worker_id: str = ""
+    source_truck_id: str = ""
+    wave_id: str = ""
 
 
 @dataclass
@@ -135,7 +137,7 @@ class OrderRecord:
     id: str
     priority: str
     created_at: int = 0
-    status: str = "queued"
+    status: str = "backlog"
     line_items: list[OrderLineRecord] = field(default_factory=list)
     sla_tick: int = 0
     allocated_at: int = -1
@@ -146,6 +148,9 @@ class OrderRecord:
     queue_entered_at: int = 0
     waiting_for_stock: bool = False
     waiting_logged: bool = False
+    wave_id: str = ""
+    target_dock_id: str = ""
+    source_shift: str = ""
 
     @property
     def item_type(self) -> str:
@@ -171,6 +176,36 @@ class TaskRecord:
     created_at: int = 0
     assigned_at: int = -1
     completed_at: int = -1
+
+
+@dataclass
+class InboundManifestEntry:
+    package_id: str
+    item_type: str
+
+
+@dataclass
+class InboundTruckRecord:
+    id: str
+    shift_name: str
+    eta_tick: int
+    arrival_tick: int = -1
+    assigned_dock_id: str = ""
+    state: str = "scheduled"
+    manifest: list[InboundManifestEntry] = field(default_factory=list)
+    remaining_package_count: int = 0
+
+
+@dataclass
+class ShippingWaveRecord:
+    id: str
+    truck_id: str
+    shift_name: str
+    release_tick: int
+    state: str = "scheduled"
+    assigned_dock_id: str = ""
+    target_ship_count: int = 0
+    order_ids: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -295,11 +330,22 @@ class WarehouseSimulation:
         self.replan_min_interval_ticks = self.policy_bundle.replan_min_interval_ticks
         self.storage_policy_interval_ticks = self.policy_bundle.storage_policy_interval_ticks
         self.dock_approach_limit = min(self.scenario_profile.dock_approach_limit, self.policy_bundle.dock_approach_limit)
-        self.next_inbound_tick = self._next_interval_ticks(self.inbound_mean_seconds)
-        self.next_outbound_tick = self._next_interval_ticks(self.outbound_mean_seconds)
+        self.shift_duration_ticks = max(60, int(round(self.scenario_profile.shift_duration_seconds * TICK_RATE)))
+        self.inbound_trucks_per_shift = tuple(self.scenario_profile.inbound_trucks_per_shift)
+        self.outbound_backlog_orders_per_shift = tuple(self.scenario_profile.outbound_backlog_orders_per_shift)
+        self.shipping_waves_per_shift = tuple(self.scenario_profile.shipping_waves_per_shift)
+        self.inbound_manifest_size_range = tuple(self.scenario_profile.inbound_manifest_size_range)
+        self.shipping_wave_order_count_range = tuple(self.scenario_profile.shipping_wave_order_count_range)
+        self.outbound_order_lines_range = tuple(self.scenario_profile.outbound_order_lines_range)
         self.next_fault_tick = self._next_interval_ticks(self.fault_mean_seconds)
         self.packages: dict[str, PackageRecord] = {}
         self.orders: dict[str, OrderRecord] = {}
+        self.inbound_trucks: list[InboundTruckRecord] = []
+        self.shipping_waves: list[ShippingWaveRecord] = []
+        self.outbound_backlog: list[OrderRecord] = []
+        self.shift_schedule_cursor = 0
+        self.truck_counter = 0
+        self.wave_counter = 0
         self.demand_history: list[tuple[int, str]] = []
         self.storage_policy: dict[str, Any] = {
             "lastRefreshTick": 0,
@@ -494,6 +540,7 @@ class WarehouseSimulation:
         self._build_traffic_index()
         self.control_system.reset_state()
 
+        self._seed_shift_schedule()
         self._seed_initial_state()
         self._apply_scenario_post_seed()
         self.control_system.refresh_inventory_truth(force_storage_policy=True)
@@ -1088,6 +1135,11 @@ class WarehouseSimulation:
             "outboundFlow": self._outbound_flow_snapshot(),
             "stagedInbound": [self._package_queue_item(package_id) for package_id in self.staged_inbound if package_id in self.packages],
             "outboundQueue": [self._order_queue_item(order) for order in self.outbound_queue],
+            "activeInboundTrucks": self._active_inbound_truck_snapshot(),
+            "waitingInboundTrucks": self._waiting_inbound_truck_snapshot(),
+            "outboundBacklogSummary": self._outbound_backlog_summary_snapshot(),
+            "activeShippingWaves": self._active_shipping_wave_snapshot(),
+            "dockAssignments": self._dock_assignment_snapshot(),
             "primaryRacks": [self._compact_rack_snapshot(rack) for rack in self.primary_racks],
             "bufferRacks": [self._compact_rack_snapshot(rack) for rack in self.buffer_racks],
             "safetySummary": self._safety_summary_snapshot(),
@@ -1112,6 +1164,11 @@ class WarehouseSimulation:
             "outboundQueue": [self._order_queue_item(order) for order in self.outbound_queue],
             "waitingInbound": [self._package_queue_item(package_id) for package_id in self.waiting_inbound if package_id in self.packages],
             "waitingOutbound": [self._order_queue_item(order) for order in self.waiting_outbound],
+            "activeInboundTrucks": self._active_inbound_truck_snapshot(),
+            "waitingInboundTrucks": self._waiting_inbound_truck_snapshot(),
+            "outboundBacklogSummary": self._outbound_backlog_summary_snapshot(),
+            "activeShippingWaves": self._active_shipping_wave_snapshot(),
+            "dockAssignments": self._dock_assignment_snapshot(),
             "stations": [self._station_snapshot(station) for station in self.stations],
             "workers": [self._worker_snapshot(worker) for worker in self.workers],
             "queueAges": self._queue_age_snapshot(),
@@ -1148,9 +1205,9 @@ class WarehouseSimulation:
                 slot["packageId"] = package.id
                 slot["itemType"] = item_type
             self._update_rack_stock_level(rack)
-
-        for _ in range(INITIAL_INBOUND_QUEUE):
-            self._create_inbound_package()
+        self._activate_due_inbound_trucks()
+        self._activate_due_shipping_waves()
+        self._replenish_inbound_dock_queues()
 
     def _simulation_step(self) -> None:
         self.current_tick += 1
@@ -1158,20 +1215,16 @@ class WarehouseSimulation:
         self._update_robot_energy_and_health()
         self._maybe_inject_fault()
         self._recover_robots()
-
-        if self.current_tick >= self.next_inbound_tick:
-            self._create_inbound_package()
-            inbound_mean = self.inbound_mean_seconds + (1.0 if self.degraded_throughput_mode else 0.0)
-            self.next_inbound_tick = self.current_tick + self._next_interval_ticks(inbound_mean)
-
-        if self.current_tick >= self.next_outbound_tick:
-            self._create_outbound_order()
-            outbound_mean = self.outbound_mean_seconds + (1.0 if self.degraded_throughput_mode else 0.0)
-            self.next_outbound_tick = self.current_tick + self._next_interval_ticks(outbound_mean)
+        self._seed_shift_schedule()
+        self._activate_due_inbound_trucks()
+        self._activate_due_shipping_waves()
+        self._replenish_inbound_dock_queues()
 
         self.control_system.update_predictive_flow()
         self._advance_inbound_flow()
         self._advance_outbound_flow()
+        self._replenish_inbound_dock_queues()
+        self._complete_finished_trucks_and_waves()
         self.control_system.pre_motion_step()
 
         # Robot motion and action handling
@@ -1190,43 +1243,254 @@ class WarehouseSimulation:
 
     # ── Task generation ──────────────────────────────────────────────────────
 
-    def _create_inbound_package(self) -> None:
-        item_type = self._weighted_random_item()
-        package = self._new_package(item_type, "TRUCK_DELIVERY", inventory_state="received")
-        self.inbound_queue.append(package.id)
-        self.metrics["inboundReceived"] += 1
-        self.metrics["workflowCounts"]["received"] += 1
-        self._push_event("info", "truck", f"Truck delivery arrived: Item {item_type} ({package.id})")
+    def _current_shift_index(self) -> int:
+        return self.current_tick // self.shift_duration_ticks
 
-    def _create_outbound_order(self) -> None:
-        if self.generator.random() < 0.20:
-            self._create_multi_line_order()
+    def _shift_name_for_index(self, shift_index: int) -> str:
+        return SHIFT_NAMES[shift_index % len(SHIFT_NAMES)]
+
+    def _seed_shift_schedule(self) -> None:
+        horizon = self._current_shift_index() + 2
+        while self.shift_schedule_cursor <= horizon:
+            self._schedule_shift(self.shift_schedule_cursor)
+            self.shift_schedule_cursor += 1
+
+    def _schedule_shift(self, shift_index: int) -> None:
+        shift_name = self._shift_name_for_index(shift_index)
+        shift_start = shift_index * self.shift_duration_ticks
+        shift_end = shift_start + self.shift_duration_ticks
+        inbound_count = self.inbound_trucks_per_shift[shift_index % len(self.inbound_trucks_per_shift)]
+        backlog_count = self.outbound_backlog_orders_per_shift[shift_index % len(self.outbound_backlog_orders_per_shift)]
+        wave_count = self.shipping_waves_per_shift[shift_index % len(self.shipping_waves_per_shift)]
+
+        for index in range(inbound_count):
+            eta_tick = 0 if shift_index == 0 and index == 0 else self._staggered_shift_tick(shift_start, shift_end, index, inbound_count)
+            manifest_size = self.generator.randint(*self.inbound_manifest_size_range)
+            manifest = [
+                InboundManifestEntry(package_id=self._next_manifest_package_id(), item_type=self._weighted_random_item())
+                for _ in range(manifest_size)
+            ]
+            self.inbound_trucks.append(
+                InboundTruckRecord(
+                    id=self._next_truck_id("IN"),
+                    shift_name=shift_name,
+                    eta_tick=eta_tick,
+                    manifest=manifest,
+                    remaining_package_count=len(manifest),
+                )
+            )
+
+        created_order_ids: list[str] = []
+        for _ in range(backlog_count):
+            order = self._create_backlog_order(shift_name)
+            self.outbound_backlog.append(order)
+            created_order_ids.append(order.id)
+
+        if wave_count <= 0 or not created_order_ids:
             return
-        item_type = self._weighted_random_item()
-        self._record_demand_signal(item_type)
-        order = self._new_order(item_type)
-        self.outbound_queue.append(order)
-        self._push_event("info", "order", f"Outbound order queued: Item {item_type} ({order.id})")
 
-    def _create_multi_line_order(self) -> None:
-        n_lines = self.generator.randint(2, 3)
-        item_types = self.generator.sample(ITEM_TYPES, n_lines)
+        cursor = 0
+        remaining_orders = len(created_order_ids)
+        for index in range(wave_count):
+            release_tick = self._staggered_shift_tick(shift_start, shift_end, index, wave_count)
+            remaining_waves = wave_count - index
+            min_wave = min(self.shipping_wave_order_count_range)
+            max_wave = max(self.shipping_wave_order_count_range)
+            base_target = self.generator.randint(min_wave, max_wave)
+            if remaining_waves == 1:
+                target_count = remaining_orders
+            else:
+                max_allowed = remaining_orders - max(0, remaining_waves - 1)
+                target_count = max(1, min(base_target, max_allowed))
+            order_ids = created_order_ids[cursor:cursor + target_count]
+            cursor += target_count
+            remaining_orders -= len(order_ids)
+            if not order_ids:
+                break
+            self.shipping_waves.append(
+                ShippingWaveRecord(
+                    id=self._next_wave_id(),
+                    truck_id=self._next_truck_id("OUT"),
+                    shift_name=shift_name,
+                    release_tick=release_tick,
+                    target_ship_count=len(order_ids),
+                    order_ids=order_ids,
+                )
+            )
+
+    def _staggered_shift_tick(self, shift_start: int, shift_end: int, index: int, total: int) -> int:
+        if total <= 0:
+            return shift_start
+        usable_start = shift_start + max(1, self.shift_duration_ticks // 12)
+        usable_end = shift_end - max(1, self.shift_duration_ticks // 12)
+        span = max(1, usable_end - usable_start)
+        slot = span / max(total, 1)
+        midpoint = usable_start + int(round(slot * index + slot * 0.5))
+        jitter = max(0, int(round(slot * 0.15)))
+        return max(shift_start, min(shift_end - 1, midpoint + self.generator.randint(-jitter, jitter)))
+
+    def _create_backlog_order(self, shift_name: str) -> OrderRecord:
+        min_lines, max_lines = self.outbound_order_lines_range
+        n_lines = self.generator.randint(min_lines, max_lines)
+        item_types = self.generator.sample(ITEM_TYPES, n_lines) if n_lines > 1 else [self._weighted_random_item()]
         priority = "rush" if self.generator.random() < 0.15 else "normal"
         sla_seconds = 18 if priority == "rush" else 32
         order = OrderRecord(
             id=self._next_order_id(),
             priority=priority,
             created_at=self.current_tick,
-            status="queued",
-            line_items=[OrderLineRecord(item_type=t, quantity=1) for t in item_types],
+            status="backlog",
+            line_items=[OrderLineRecord(item_type=item_type, quantity=1) for item_type in item_types],
             sla_tick=self.current_tick + max(TICK_RATE * 4, int(round(sla_seconds * TICK_RATE))),
             queue_entered_at=self.current_tick,
+            source_shift=shift_name,
         )
         self.orders[order.id] = order
-        for item_type in item_types:
-            self._record_demand_signal(item_type)
-        self.outbound_queue.append(order)
-        self._push_event("info", "order", f"Multi-line outbound order queued: {n_lines} items ({order.id})")
+        return order
+
+    def _create_outbound_order(self) -> None:
+        order = self._create_backlog_order(self._shift_name_for_index(self._current_shift_index()))
+        self.outbound_backlog.append(order)
+
+    def _activate_due_inbound_trucks(self) -> None:
+        for truck in self.inbound_trucks:
+            if truck.state == "scheduled" and truck.eta_tick <= self.current_tick:
+                truck.arrival_tick = self.current_tick
+                truck.state = "waiting_for_dock"
+                self._push_event("info", "truck", f"{truck.id} arrived with {truck.remaining_package_count} packages")
+        self._assign_waiting_inbound_trucks_to_docks()
+
+    def _assign_waiting_inbound_trucks_to_docks(self) -> None:
+        available = [
+            dock["id"]
+            for dock in self._docks_for_role("receiving")
+            if not any(truck.assigned_dock_id == dock["id"] and truck.state in {"docked", "unloading"} for truck in self.inbound_trucks)
+        ]
+        for truck in self.inbound_trucks:
+            if truck.state != "waiting_for_dock" or not available:
+                continue
+            truck.assigned_dock_id = available.pop(0)
+            truck.state = "docked"
+            self._push_event("info", "truck", f"{truck.id} assigned to {truck.assigned_dock_id}")
+
+    def _activate_due_shipping_waves(self) -> None:
+        for wave in self.shipping_waves:
+            if wave.state != "scheduled" or wave.release_tick > self.current_tick:
+                continue
+            wave.state = "active"
+            released_orders = [order for order in self.outbound_backlog if order.id in wave.order_ids]
+            for order in released_orders:
+                order.wave_id = wave.id
+                order.status = "queued"
+                order.queue_entered_at = self.current_tick
+                for line in order.line_items:
+                    self._record_demand_signal(line.item_type)
+                self.outbound_queue.append(order)
+            self.outbound_backlog = [order for order in self.outbound_backlog if order.id not in wave.order_ids]
+            self._push_event("info", "wave", f"{wave.id} released {len(released_orders)} outbound orders")
+        self._assign_active_waves_to_docks()
+
+    def _assign_active_waves_to_docks(self) -> None:
+        available = [
+            dock["id"]
+            for dock in self._docks_for_role("shipping")
+            if not any(wave.assigned_dock_id == dock["id"] and wave.state == "active" for wave in self.shipping_waves)
+        ]
+        for wave in self.shipping_waves:
+            if wave.state != "active" or wave.assigned_dock_id or not available:
+                continue
+            wave.assigned_dock_id = available.pop(0)
+            for order in self.orders.values():
+                if order.wave_id != wave.id:
+                    continue
+                order.target_dock_id = wave.assigned_dock_id
+            self._push_event("info", "wave", f"{wave.id} assigned to {wave.assigned_dock_id}")
+
+    def _replenish_inbound_dock_queues(self) -> None:
+        for truck in self.inbound_trucks:
+            if truck.state not in {"docked", "unloading"} or not truck.assigned_dock_id:
+                continue
+            dock = next((entry for entry in self._docks_for_role("receiving") if entry["id"] == truck.assigned_dock_id), None)
+            if dock is None:
+                continue
+            truck_queue_ids = [
+                package_id
+                for package_id in self.inbound_queue
+                if self.packages.get(package_id) and self.packages[package_id].source_truck_id == truck.id
+            ]
+            active_worker_packages = sum(
+                1
+                for worker in self._receiving_workers()
+                if worker.current_package_id and self.packages.get(worker.current_package_id) and self.packages[worker.current_package_id].source_truck_id == truck.id
+            )
+            available_slots = max(0, len(dock["handoffCells"]) - len(truck_queue_ids))
+            if available_slots <= 0:
+                truck.state = "unloading"
+                continue
+            while available_slots > 0 and truck.manifest:
+                entry = truck.manifest.pop(0)
+                package = self._materialize_manifest_package(entry, truck)
+                self.inbound_queue.append(package.id)
+                available_slots -= 1
+                truck.state = "unloading"
+            truck.remaining_package_count = len(truck.manifest) + len(truck_queue_ids) + active_worker_packages
+
+    def _materialize_manifest_package(self, entry: InboundManifestEntry, truck: InboundTruckRecord) -> PackageRecord:
+        package = PackageRecord(
+            id=entry.package_id,
+            item_type=entry.item_type,
+            location="TRUCK_DELIVERY",
+            inventory_state="received",
+            created_at=self.current_tick,
+            queue_entered_at=self.current_tick,
+            source_truck_id=truck.id,
+            target_dock_id=truck.assigned_dock_id,
+        )
+        self.packages[package.id] = package
+        self.metrics["inboundReceived"] += 1
+        self.metrics["workflowCounts"]["received"] += 1
+        self._push_event("info", "truck", f"{truck.id} unloaded {package.item_type} ({package.id}) to {truck.assigned_dock_id}")
+        return package
+
+    def _complete_finished_trucks_and_waves(self) -> None:
+        for truck in self.inbound_trucks:
+            if truck.state not in {"docked", "unloading"}:
+                continue
+            outstanding_queue_count = sum(
+                1
+                for package_id in self.inbound_queue
+                if self.packages.get(package_id) and self.packages[package_id].source_truck_id == truck.id
+            )
+            worker_holds_count = sum(
+                1
+                for worker in self._receiving_workers()
+                if worker.current_package_id
+                and self.packages.get(worker.current_package_id)
+                and self.packages[worker.current_package_id].source_truck_id == truck.id
+            )
+            truck.remaining_package_count = len(truck.manifest) + outstanding_queue_count + worker_holds_count
+            if truck.manifest or outstanding_queue_count or worker_holds_count:
+                continue
+            truck.state = "departed"
+            self._push_event("success", "truck", f"{truck.id} departed from {truck.assigned_dock_id}")
+            truck.assigned_dock_id = ""
+
+        for wave in self.shipping_waves:
+            if wave.state != "active":
+                continue
+            open_orders = [
+                order for order in self.orders.values()
+                if order.wave_id == wave.id and order.status != "shipped"
+            ]
+            active_packages = [
+                package for package in self.packages.values()
+                if package.wave_id == wave.id and package.inventory_state != "shipped"
+            ]
+            if open_orders or active_packages:
+                continue
+            wave.state = "complete"
+            self._push_event("success", "wave", f"{wave.id} completed on {wave.assigned_dock_id or 'unassigned dock'}")
+            wave.assigned_dock_id = ""
 
     def _advance_inbound_flow(self) -> None:
         conveyor_step_due = self._consume_conveyor_cooldown("inbound")
@@ -1940,6 +2204,9 @@ class WarehouseSimulation:
         for order in list(self.outbound_queue):
             if order.status not in {"queued", "allocated"}:
                 continue
+            if not order.target_dock_id:
+                self._ensure_waiting_outbound(order)
+                continue
             for line in order.line_items:
                 if line.allocated_quantity >= line.quantity:
                     continue
@@ -1953,6 +2220,7 @@ class WarehouseSimulation:
                 if package is not None:
                     self._set_package_inventory_state(package, "reserved")
                     package.order_id = order.id
+                    package.wave_id = order.wave_id
                     package.target_dock_id = line.target_dock_id
                     package.target_dock_cell = dict(line.target_dock_cell) if line.target_dock_cell else None
                     package.target_worker_id = line.target_worker_id
@@ -3528,6 +3796,17 @@ class WarehouseSimulation:
         self.task_counter += 1
         return f"task_{self.task_counter:04d}"
 
+    def _next_truck_id(self, prefix: str) -> str:
+        self.truck_counter += 1
+        return f"{prefix}-TRK-{self.truck_counter:03d}"
+
+    def _next_wave_id(self) -> str:
+        self.wave_counter += 1
+        return f"WAVE-{self.wave_counter:03d}"
+
+    def _next_manifest_package_id(self) -> str:
+        return self._next_package_id()
+
     def _record_demand_signal(self, item_type: str) -> None:
         self.demand_history.append((self.current_tick, item_type))
         cutoff = self.current_tick - DEMAND_HISTORY_WINDOW_TICKS
@@ -3588,6 +3867,7 @@ class WarehouseSimulation:
     def _orders_summary_snapshot(self) -> dict[str, int]:
         counts = {
             "total": len(self.orders),
+            "backlog": 0,
             "queued": 0,
             "allocated": 0,
             "picking": 0,
@@ -3598,6 +3878,9 @@ class WarehouseSimulation:
             "overdue": 0,
         }
         for order in self.orders.values():
+            if order.status == "backlog":
+                counts["backlog"] += 1
+                continue
             if order.status == "ready_to_ship":
                 counts["readyToShip"] += 1
             elif order.status in counts:
@@ -3608,6 +3891,130 @@ class WarehouseSimulation:
             elif self.current_tick > order.sla_tick and order.status != "exception":
                 counts["overdue"] += 1
         return counts
+
+    def _active_inbound_truck_snapshot(self) -> list[dict[str, Any]]:
+        trucks = [
+            truck for truck in self.inbound_trucks
+            if truck.state in {"docked", "unloading"}
+        ]
+        return [self._inbound_truck_snapshot(truck) for truck in trucks]
+
+    def _waiting_inbound_truck_snapshot(self) -> list[dict[str, Any]]:
+        trucks = [
+            truck for truck in self.inbound_trucks
+            if truck.state == "waiting_for_dock"
+        ]
+        return [self._inbound_truck_snapshot(truck) for truck in trucks]
+
+    def _inbound_truck_snapshot(self, truck: InboundTruckRecord) -> dict[str, Any]:
+        manifest_preview = [
+            {"id": entry.package_id, "itemType": entry.item_type}
+            for entry in truck.manifest[:6]
+        ]
+        return {
+            "truckId": truck.id,
+            "shiftName": truck.shift_name,
+            "etaTick": truck.eta_tick,
+            "arrivalTick": truck.arrival_tick,
+            "assignedDockId": truck.assigned_dock_id or None,
+            "state": truck.state,
+            "remainingPackageCount": truck.remaining_package_count,
+            "manifest": manifest_preview,
+        }
+
+    def _active_shipping_wave_snapshot(self) -> list[dict[str, Any]]:
+        waves = [
+            wave for wave in self.shipping_waves
+            if wave.state == "active"
+        ]
+        return [self._shipping_wave_snapshot(wave) for wave in waves]
+
+    def _shipping_wave_snapshot(self, wave: ShippingWaveRecord) -> dict[str, Any]:
+        active_orders = [self.orders[order_id] for order_id in wave.order_ids if order_id in self.orders]
+        active_order_count = sum(1 for order in active_orders if order.status != "shipped")
+        return {
+            "waveId": wave.id,
+            "truckId": wave.truck_id,
+            "shiftName": wave.shift_name,
+            "releaseTick": wave.release_tick,
+            "assignedDockId": wave.assigned_dock_id or None,
+            "state": wave.state,
+            "targetShipCount": wave.target_ship_count,
+            "activeOrderCount": active_order_count,
+        }
+
+    def _outbound_backlog_summary_snapshot(self) -> dict[str, Any]:
+        item_counts: dict[str, int] = {}
+        for order in self.outbound_backlog:
+            for line in order.line_items:
+                item_counts[line.item_type] = item_counts.get(line.item_type, 0) + line.quantity
+        return {
+            "orderCount": len(self.outbound_backlog),
+            "lineCount": sum(len(order.line_items) for order in self.outbound_backlog),
+            "unitsByItemType": item_counts,
+        }
+
+    def _dock_assignment_snapshot(self) -> list[dict[str, Any]]:
+        assignments: list[dict[str, Any]] = []
+        for dock in self.warehouse["truckDocks"]:
+            truck = next((entry for entry in self.inbound_trucks if entry.assigned_dock_id == dock["id"] and entry.state in {"docked", "unloading"}), None)
+            wave = next((entry for entry in self.shipping_waves if entry.assigned_dock_id == dock["id"] and entry.state == "active"), None)
+            assignment: dict[str, Any] = {
+                "dockId": dock["id"],
+                "mode": self.dock_modes.get(dock["id"], "idle"),
+            }
+            if truck is not None:
+                assignment.update({
+                    "entityType": "inboundTruck",
+                    "entityId": truck.id,
+                    "remainingCount": truck.remaining_package_count,
+                })
+            elif wave is not None:
+                assignment.update({
+                    "entityType": "shippingWave",
+                    "entityId": wave.id,
+                    "remainingCount": sum(
+                        1
+                        for order_id in wave.order_ids
+                        if order_id in self.orders and self.orders[order_id].status != "shipped"
+                    ),
+                })
+            else:
+                assignment.update({"entityType": "idle", "entityId": "", "remainingCount": 0})
+            assignments.append(assignment)
+        return assignments
+
+    def _scheduled_inbound_units(self, window_ticks: int) -> int:
+        horizon = self.current_tick + max(0, window_ticks)
+        total = 0
+        for truck in self.inbound_trucks:
+            if truck.state in {"departed", "complete"}:
+                continue
+            if truck.state in {"docked", "unloading", "waiting_for_dock"}:
+                total += truck.remaining_package_count
+            elif truck.state == "scheduled" and truck.eta_tick <= horizon:
+                total += truck.remaining_package_count
+        return total
+
+    def _scheduled_outbound_units(self, window_ticks: int) -> int:
+        horizon = self.current_tick + max(0, window_ticks)
+        total = 0
+        for wave in self.shipping_waves:
+            if wave.state == "complete":
+                continue
+            if wave.state == "active":
+                total += sum(
+                    len(order.line_items)
+                    for order in self.orders.values()
+                    if order.wave_id == wave.id and order.status != "shipped"
+                )
+            elif wave.state == "scheduled" and wave.release_tick <= horizon:
+                total += sum(
+                    len(self.orders[order_id].line_items)
+                    for order_id in wave.order_ids
+                    if order_id in self.orders
+                )
+        return total
 
     def _inventory_state_summary_snapshot(self) -> dict[str, int]:
         counts = {state: 0 for state in INVENTORY_STATES}
@@ -3737,6 +4144,8 @@ class WarehouseSimulation:
                 "inboundScanned": package.scanned,
                 "pickupConfirmed": package.pickup_confirmed,
                 "checkoutScanned": package.checkout_scanned,
+                "sourceTruckId": package.source_truck_id,
+                "waveId": package.wave_id,
             }
         return locations
 
@@ -3822,7 +4231,14 @@ class WarehouseSimulation:
         }
 
     def _order_queue_item(self, order: OrderRecord) -> dict:
-        return {"id": order.id, "itemType": order.item_type, "status": order.status, "priority": order.priority}
+        return {
+            "id": order.id,
+            "itemType": order.item_type,
+            "status": order.status,
+            "priority": order.priority,
+            "waveId": order.wave_id or None,
+            "targetDockId": order.target_dock_id or None,
+        }
 
     def _rack_snapshot(self, rack: dict) -> dict:
         return {
@@ -4135,22 +4551,14 @@ class WarehouseSimulation:
         docks = self.warehouse["truckDocks"]
         if not docks:
             return
-
-        recv_docks = self._docks_for_role("receiving")
-        ship_docks = self._docks_for_role("shipping")
-
-        recv_capacity = max(1, len(recv_docks[0]["serviceCells"])) if recv_docks else 4
-        ship_capacity = max(1, len(ship_docks[0]["serviceCells"])) if ship_docks else 4
-        inbound_carrying = sum(1 for worker in self._receiving_workers() if worker.current_package_id or worker.current_work_id)
-        outbound_carrying = sum(1 for worker in self._shipping_workers() if worker.current_package_id or worker.current_work_id)
-        delivery_needed = min(len(recv_docks), (len(self.inbound_queue) + inbound_carrying + recv_capacity - 1) // recv_capacity) if (self.inbound_queue or inbound_carrying) else 0
-        outbound_active_count = len(self._outbound_active_packages()) + outbound_carrying
-        pickup_needed = min(len(ship_docks), (outbound_active_count + ship_capacity - 1) // ship_capacity) if outbound_active_count else 0
-
-        self._trim_dock_modes("delivery", delivery_needed, recv_docks)
-        self._trim_dock_modes("pickup", pickup_needed, ship_docks)
-        self._assign_idle_docks("delivery", delivery_needed, recv_docks)
-        self._assign_idle_docks("pickup", pickup_needed, ship_docks)
+        for dock in docks:
+            self.dock_modes[dock["id"]] = "idle"
+        for truck in self.inbound_trucks:
+            if truck.state in {"docked", "unloading"} and truck.assigned_dock_id:
+                self.dock_modes[truck.assigned_dock_id] = "delivery"
+        for wave in self.shipping_waves:
+            if wave.state == "active" and wave.assigned_dock_id:
+                self.dock_modes[wave.assigned_dock_id] = "pickup"
 
     def _trim_dock_modes(self, mode: str, needed: int, pool: list[dict] | None = None) -> None:
         candidates = pool if pool is not None else self.warehouse["truckDocks"]
@@ -4190,13 +4598,23 @@ class WarehouseSimulation:
         return None
 
     def _truck_delivery_cell_for_package(self, package_id: str) -> Optional[dict]:
-        if package_id not in self.inbound_queue:
+        package = self.packages.get(package_id)
+        if package is None or package_id not in self.inbound_queue or not package.target_dock_id:
             return None
-        index = self.inbound_queue.index(package_id)
-        delivery_cells = self._dock_cells_for_mode("delivery", "handoffCells")
-        if index >= len(delivery_cells):
+        dock = next((entry for entry in self._docks_for_role("receiving") if entry["id"] == package.target_dock_id), None)
+        if dock is None:
             return None
-        return dict(delivery_cells[index])
+        dock_queue = [
+            queued_id
+            for queued_id in self.inbound_queue
+            if self.packages.get(queued_id) and self.packages[queued_id].target_dock_id == package.target_dock_id
+        ]
+        if package_id not in dock_queue:
+            return None
+        index = dock_queue.index(package_id)
+        if index >= len(dock["handoffCells"]):
+            return None
+        return dict(dock["handoffCells"][index])
 
     def _inbound_conveyor_entry_index_for_package(self, package_id: str) -> Optional[int]:
         worker = self._receiving_worker_for_package(package_id)
@@ -4242,12 +4660,16 @@ class WarehouseSimulation:
         return cells
 
     def _refresh_outbound_line_targets(self) -> None:
-        ordered_cells = self._ordered_outbound_dropoff_cells()
-        if not ordered_cells:
-            return
-
-        assigned_keys: set[tuple[int, int]] = set()
         for order in self.outbound_queue:
+            dock_id = order.target_dock_id or self._assigned_dock_for_wave(order.wave_id) or self._default_shipping_dock_id()
+            if not dock_id:
+                continue
+            order.target_dock_id = dock_id
+            dock = next((entry for entry in self._docks_for_role("shipping") if entry["id"] == dock_id), None)
+            if dock is None:
+                continue
+            ordered_cells = [dict(cell) for cell in dock["handoffCells"]]
+            assigned_keys: set[tuple[int, int]] = set()
             for line in order.line_items:
                 if line.shipped_quantity >= line.quantity:
                     continue
@@ -4269,10 +4691,24 @@ class WarehouseSimulation:
                     chosen = dict(line.target_dock_cell)
                 worker = self._worker_for_dropoff_cell(chosen)
                 line.target_dock_cell = dict(chosen)
-                line.target_dock_id = self._dock_for_cell(chosen) or ""
+                line.target_dock_id = dock_id
                 line.target_worker_id = worker.id if worker is not None else ""
                 assigned_keys.add((chosen["col"], chosen["row"]))
                 self._sync_outbound_package_targets(order.id, line)
+
+    def _assigned_dock_for_wave(self, wave_id: str) -> str:
+        if not wave_id:
+            return ""
+        wave = next((entry for entry in self.shipping_waves if entry.id == wave_id), None)
+        return wave.assigned_dock_id if wave is not None else ""
+
+    def _default_shipping_dock_id(self) -> str:
+        self._refresh_dock_modes()
+        active = [dock["id"] for dock in self._docks_for_role("shipping") if self.dock_modes.get(dock["id"]) == "pickup"]
+        if active:
+            return active[0]
+        docks = self._docks_for_role("shipping")
+        return docks[0]["id"] if docks else ""
 
     def _sync_outbound_package_targets(self, order_id: str, line: OrderLineRecord) -> None:
         if not line.target_worker_id or line.target_dock_cell is None:

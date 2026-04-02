@@ -253,6 +253,8 @@ class PackageLocationModel(BaseModel):
     inboundScanned: bool = False
     pickupConfirmed: bool = False
     checkoutScanned: bool = False
+    sourceTruckId: str = ""
+    waveId: str = ""
 
 
 class QueueOrderModel(BaseModel):
@@ -260,6 +262,49 @@ class QueueOrderModel(BaseModel):
     itemType: str
     status: str = "queued"
     priority: str = "normal"
+    waveId: Optional[str] = None
+    targetDockId: Optional[str] = None
+
+
+class ManifestPackageModel(BaseModel):
+    id: str
+    itemType: str
+
+
+class InboundTruckModel(BaseModel):
+    truckId: str
+    shiftName: str
+    etaTick: int
+    arrivalTick: int = -1
+    assignedDockId: Optional[str] = None
+    state: str
+    remainingPackageCount: int
+    manifest: list[ManifestPackageModel] = Field(default_factory=list)
+
+
+class ShippingWaveModel(BaseModel):
+    waveId: str
+    truckId: str
+    shiftName: str
+    releaseTick: int
+    assignedDockId: Optional[str] = None
+    state: str
+    targetShipCount: int
+    activeOrderCount: int
+
+
+class OutboundBacklogSummaryModel(BaseModel):
+    orderCount: int
+    lineCount: int
+    unitsByItemType: dict[str, int] = Field(default_factory=dict)
+
+
+class DockAssignmentModel(BaseModel):
+    dockId: str
+    mode: str
+    entityType: str
+    entityId: str
+    remainingCount: int = 0
 
 
 class RobotTaskModel(BaseModel):
@@ -515,6 +560,7 @@ class QueueDepthModel(BaseModel):
 
 class OrdersSummaryModel(BaseModel):
     total: int
+    backlog: int
     queued: int
     allocated: int
     picking: int
@@ -635,6 +681,11 @@ class FrameResponse(BaseModel):
     outboundFlow: OutboundFlowModel
     stagedInbound: list[QueuePackageModel]
     outboundQueue: list[QueueOrderModel]
+    activeInboundTrucks: list[InboundTruckModel] = Field(default_factory=list)
+    waitingInboundTrucks: list[InboundTruckModel] = Field(default_factory=list)
+    outboundBacklogSummary: OutboundBacklogSummaryModel = Field(default_factory=lambda: OutboundBacklogSummaryModel(orderCount=0, lineCount=0))
+    activeShippingWaves: list[ShippingWaveModel] = Field(default_factory=list)
+    dockAssignments: list[DockAssignmentModel] = Field(default_factory=list)
     primaryRacks: list[CompactRackModel]
     bufferRacks: list[CompactRackModel]
     safetySummary: SafetySummaryModel
@@ -654,6 +705,11 @@ class DashboardResponse(BaseModel):
     outboundQueue: list[QueueOrderModel]
     waitingInbound: list[QueuePackageModel]
     waitingOutbound: list[QueueOrderModel]
+    activeInboundTrucks: list[InboundTruckModel] = Field(default_factory=list)
+    waitingInboundTrucks: list[InboundTruckModel] = Field(default_factory=list)
+    outboundBacklogSummary: OutboundBacklogSummaryModel = Field(default_factory=lambda: OutboundBacklogSummaryModel(orderCount=0, lineCount=0))
+    activeShippingWaves: list[ShippingWaveModel] = Field(default_factory=list)
+    dockAssignments: list[DockAssignmentModel] = Field(default_factory=list)
     stations: list[StationModel]
     workers: list[WorkerModel]
     queueAges: dict[str, float]

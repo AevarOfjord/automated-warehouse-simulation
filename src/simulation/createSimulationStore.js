@@ -164,6 +164,15 @@ function createPlaceholderDashboard() {
     outboundQueue: [],
     waitingInbound: [],
     waitingOutbound: [],
+    activeInboundTrucks: [],
+    waitingInboundTrucks: [],
+    outboundBacklogSummary: {
+      orderCount: 0,
+      lineCount: 0,
+      unitsByItemType: {},
+    },
+    activeShippingWaves: [],
+    dockAssignments: [],
     stations: [],
     queueAges: {
       truckInbound: 0,
@@ -179,6 +188,7 @@ function createPlaceholderDashboard() {
     },
     ordersSummary: {
       total: 0,
+      backlog: 0,
       queued: 0,
       allocated: 0,
       picking: 0,

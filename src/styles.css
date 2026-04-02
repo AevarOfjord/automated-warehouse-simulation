@@ -195,8 +195,48 @@ canvas {
 
 .metrics-panel,
 .event-panel,
-.rack-panel {
+.rack-panel,
+.boards-panel {
   padding: 14px;
+}
+
+.boards-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.boards-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.board-card {
+  border: 1px solid rgba(211, 200, 181, 0.65);
+  border-radius: 16px;
+  padding: 12px;
+  background: rgba(255, 255, 255, 0.5);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.board-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  gap: 10px;
+  font-size: 0.9rem;
+  color: var(--color-muted);
+}
+
+.board-row strong {
+  color: var(--color-text);
+}
+
+.board-kpi {
+  margin: 0;
+  color: var(--color-muted);
 }
 
 .panel-header,
@@ -553,7 +593,8 @@ canvas {
   }
 
   .metrics-copy,
-  .metric-grid {
+  .metric-grid,
+  .boards-grid {
     grid-template-columns: 1fr;
   }
 

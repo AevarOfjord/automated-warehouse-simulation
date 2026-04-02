@@ -132,6 +132,15 @@ function createDashboard() {
     outboundQueue: [],
     waitingInbound: [],
     waitingOutbound: [],
+    activeInboundTrucks: [],
+    waitingInboundTrucks: [],
+    outboundBacklogSummary: {
+      orderCount: 0,
+      lineCount: 0,
+      unitsByItemType: {},
+    },
+    activeShippingWaves: [],
+    dockAssignments: [],
     workers: [
       {
         id: 'worker-rx',
@@ -182,6 +191,7 @@ function createDashboard() {
     },
     ordersSummary: {
       total: 0,
+      backlog: 0,
       queued: 0,
       allocated: 0,
       picking: 0,

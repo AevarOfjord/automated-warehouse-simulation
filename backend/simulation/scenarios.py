@@ -16,6 +16,13 @@ class ScenarioProfile:
     label: str
     description: str
     default_seed: int
+    shift_duration_seconds: float = 24.0
+    inbound_trucks_per_shift: tuple[int, int, int] = (2, 3, 2)
+    outbound_backlog_orders_per_shift: tuple[int, int, int] = (8, 10, 9)
+    shipping_waves_per_shift: tuple[int, int, int] = (1, 2, 2)
+    inbound_manifest_size_range: tuple[int, int] = (8, 14)
+    shipping_wave_order_count_range: tuple[int, int] = (3, 5)
+    outbound_order_lines_range: tuple[int, int] = (1, 3)
     inbound_mean_seconds: float = 5.5
     outbound_mean_seconds: float = 4.5
     fault_mean_seconds: float = 18.0
@@ -45,6 +52,13 @@ class ScenarioProfile:
             "parameters": {
                 "inboundMeanSeconds": self.inbound_mean_seconds,
                 "outboundMeanSeconds": self.outbound_mean_seconds,
+                "shiftDurationSeconds": self.shift_duration_seconds,
+                "inboundTrucksPerShift": list(self.inbound_trucks_per_shift),
+                "outboundBacklogOrdersPerShift": list(self.outbound_backlog_orders_per_shift),
+                "shippingWavesPerShift": list(self.shipping_waves_per_shift),
+                "inboundManifestSizeRange": list(self.inbound_manifest_size_range),
+                "shippingWaveOrderCountRange": list(self.shipping_wave_order_count_range),
+                "outboundOrderLinesRange": list(self.outbound_order_lines_range),
                 "faultMeanSeconds": self.fault_mean_seconds,
                 "workerExceptionProbability": self.worker_exception_probability,
                 "packDelayProbability": self.pack_delay_probability,
@@ -76,6 +90,13 @@ def _load_scenario_catalog() -> tuple[str, dict[str, ScenarioProfile]]:
             label=entry["label"],
             description=entry["description"],
             default_seed=int(entry["defaultSeed"]),
+            shift_duration_seconds=float(params.get("shiftDurationSeconds", 24.0)),
+            inbound_trucks_per_shift=tuple(int(value) for value in params.get("inboundTrucksPerShift", [2, 3, 2])),
+            outbound_backlog_orders_per_shift=tuple(int(value) for value in params.get("outboundBacklogOrdersPerShift", [8, 10, 9])),
+            shipping_waves_per_shift=tuple(int(value) for value in params.get("shippingWavesPerShift", [1, 2, 2])),
+            inbound_manifest_size_range=tuple(int(value) for value in params.get("inboundManifestSizeRange", [8, 14])),
+            shipping_wave_order_count_range=tuple(int(value) for value in params.get("shippingWaveOrderCountRange", [3, 5])),
+            outbound_order_lines_range=tuple(int(value) for value in params.get("outboundOrderLinesRange", [1, 3])),
             inbound_mean_seconds=float(params.get("inboundMeanSeconds", 5.5)),
             outbound_mean_seconds=float(params.get("outboundMeanSeconds", 4.5)),
             fault_mean_seconds=float(params.get("faultMeanSeconds", 18.0)),

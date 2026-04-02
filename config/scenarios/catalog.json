@@ -7,6 +7,13 @@
       "description": "Balanced inbound, outbound, labor, and traffic conditions.",
       "defaultSeed": 1337,
       "parameters": {
+        "shiftDurationSeconds": 24,
+        "inboundTrucksPerShift": [2, 3, 2],
+        "outboundBacklogOrdersPerShift": [8, 10, 9],
+        "shippingWavesPerShift": [1, 2, 2],
+        "inboundManifestSizeRange": [8, 14],
+        "shippingWaveOrderCountRange": [3, 5],
+        "outboundOrderLinesRange": [1, 3],
         "inboundMeanSeconds": 6.4,
         "outboundMeanSeconds": 5.4,
         "faultMeanSeconds": 60.0,
@@ -31,6 +38,13 @@
       "description": "Frequent truck receiving pushes receiving and stow into congestion.",
       "defaultSeed": 2031,
       "parameters": {
+        "shiftDurationSeconds": 24,
+        "inboundTrucksPerShift": [4, 5, 4],
+        "outboundBacklogOrdersPerShift": [6, 7, 6],
+        "shippingWavesPerShift": [1, 1, 2],
+        "inboundManifestSizeRange": [10, 18],
+        "shippingWaveOrderCountRange": [3, 4],
+        "outboundOrderLinesRange": [1, 3],
         "inboundMeanSeconds": 2.8,
         "outboundMeanSeconds": 6.8,
         "dockApproachLimit": 4
@@ -42,6 +56,13 @@
       "description": "Outbound orders spike before carrier cutoff.",
       "defaultSeed": 2032,
       "parameters": {
+        "shiftDurationSeconds": 24,
+        "inboundTrucksPerShift": [1, 2, 1],
+        "outboundBacklogOrdersPerShift": [10, 12, 14],
+        "shippingWavesPerShift": [1, 2, 3],
+        "inboundManifestSizeRange": [7, 12],
+        "shippingWaveOrderCountRange": [4, 6],
+        "outboundOrderLinesRange": [1, 3],
         "inboundMeanSeconds": 8.0,
         "outboundMeanSeconds": 2.7,
         "packDelayProbability": 0.24
@@ -53,6 +74,13 @@
       "description": "Fast-pick inventory starts thin and replenishment pressure dominates.",
       "defaultSeed": 2033,
       "parameters": {
+        "shiftDurationSeconds": 24,
+        "inboundTrucksPerShift": [2, 2, 2],
+        "outboundBacklogOrdersPerShift": [8, 9, 8],
+        "shippingWavesPerShift": [1, 2, 2],
+        "inboundManifestSizeRange": [8, 13],
+        "shippingWaveOrderCountRange": [3, 5],
+        "outboundOrderLinesRange": [1, 3],
         "inboundMeanSeconds": 6.5,
         "outboundMeanSeconds": 3.6,
         "stockTrimItems": ["A", "B", "D", "E", "F"]
@@ -64,6 +92,13 @@
       "description": "Aisle blockage and degraded robots force traffic management to adapt.",
       "defaultSeed": 2034,
       "parameters": {
+        "shiftDurationSeconds": 24,
+        "inboundTrucksPerShift": [2, 3, 2],
+        "outboundBacklogOrdersPerShift": [8, 10, 9],
+        "shippingWavesPerShift": [1, 2, 2],
+        "inboundManifestSizeRange": [8, 14],
+        "shippingWaveOrderCountRange": [3, 5],
+        "outboundOrderLinesRange": [1, 3],
         "faultMeanSeconds": 12.0,
         "initialDegradedRobotIds": [0, 1]
       }
@@ -74,6 +109,13 @@
       "description": "Several robots start near low battery and compete for charging capacity.",
       "defaultSeed": 2035,
       "parameters": {
+        "shiftDurationSeconds": 24,
+        "inboundTrucksPerShift": [2, 3, 2],
+        "outboundBacklogOrdersPerShift": [7, 9, 8],
+        "shippingWavesPerShift": [1, 2, 2],
+        "inboundManifestSizeRange": [8, 14],
+        "shippingWaveOrderCountRange": [3, 5],
+        "outboundOrderLinesRange": [1, 3],
         "outboundMeanSeconds": 4.0,
         "initialLowBatteryRobotIds": [0, 1, 2, 3]
       }
@@ -84,6 +126,13 @@
       "description": "Worker breaks and packing delays create station-side bottlenecks.",
       "defaultSeed": 2036,
       "parameters": {
+        "shiftDurationSeconds": 24,
+        "inboundTrucksPerShift": [2, 3, 2],
+        "outboundBacklogOrdersPerShift": [8, 10, 9],
+        "shippingWavesPerShift": [1, 2, 2],
+        "inboundManifestSizeRange": [8, 14],
+        "shippingWaveOrderCountRange": [3, 5],
+        "outboundOrderLinesRange": [1, 3],
         "workerBreakCheckInterval": 24,
         "workerBreakDurationTicks": 30,
         "packDelayProbability": 0.38,
@@ -96,6 +145,13 @@
       "description": "Manual inspection and exception routing spike across multiple stations.",
       "defaultSeed": 2037,
       "parameters": {
+        "shiftDurationSeconds": 24,
+        "inboundTrucksPerShift": [2, 3, 2],
+        "outboundBacklogOrdersPerShift": [8, 10, 9],
+        "shippingWavesPerShift": [1, 2, 2],
+        "inboundManifestSizeRange": [8, 14],
+        "shippingWaveOrderCountRange": [3, 5],
+        "outboundOrderLinesRange": [1, 3],
         "workerExceptionProbability": 0.22,
         "packDelayProbability": 0.28,
         "faultMeanSeconds": 14.0

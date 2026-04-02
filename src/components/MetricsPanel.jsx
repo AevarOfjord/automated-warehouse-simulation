@@ -150,10 +150,11 @@ export const MetricsPanel = memo(function MetricsPanel({
       <div className="metrics-copy">
         <div>
           <h3>Orders</h3>
-          <p>Total / queued / allocated: {ordersSummary.total} / {ordersSummary.queued} / {ordersSummary.allocated}</p>
-          <p>Picking / packing: {ordersSummary.picking} / {ordersSummary.packing}</p>
-          <p>Ready to ship / shipped: {ordersSummary.readyToShip} / {ordersSummary.shipped}</p>
-          <p>Overdue / exception: {ordersSummary.overdue} / {ordersSummary.exception}</p>
+          <p>Total / backlog / queued: {ordersSummary.total} / {ordersSummary.backlog} / {ordersSummary.queued}</p>
+          <p>Allocated / picking: {ordersSummary.allocated} / {ordersSummary.picking}</p>
+          <p>Packing / ready to ship: {ordersSummary.packing} / {ordersSummary.readyToShip}</p>
+          <p>Shipped / overdue: {ordersSummary.shipped} / {ordersSummary.overdue}</p>
+          <p>Exception: {ordersSummary.exception}</p>
         </div>
         <div>
           <h3>Storage</h3>

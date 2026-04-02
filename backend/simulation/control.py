@@ -343,8 +343,6 @@ class PredictiveFlowControlService:
     shift_forecast_confidence = 0.42
 
     def evaluate(self, simulation: WarehouseSimulation) -> None:
-        inbound_mean = max(0.5, simulation.inbound_mean_seconds + (1.0 if simulation.degraded_throughput_mode else 0.0))
-        outbound_mean = max(0.5, simulation.outbound_mean_seconds + (1.0 if simulation.degraded_throughput_mode else 0.0))
         straight_occupancy = sum(1 for package_id in simulation.straight_conveyor_slots if package_id)
         loop_occupancy = sum(1 for package_id in simulation.loop_conveyor_slots if package_id)
         total_bin_slots = sum(bin_def["capacity"] for bin_def in simulation.bin_definitions.values())
@@ -361,10 +359,10 @@ class PredictiveFlowControlService:
         outbound_placement_occupancy = sum(1 for package_id in simulation.outbound_placement_slots if package_id)
         outbound_conveyor_occupancy = sum(1 for package_id in simulation.outbound_conveyor_slots if package_id)
         checkout_to_dock_blocked = bool(simulation.outbound_conveyor_slots[simulation.outbound_handoff_index]) and simulation.outbound_unload_cooldown > 0
-        inbound_near_forecast = round((self.near_term_window_ticks / self.tick_rate) / inbound_mean, 2)
-        outbound_near_forecast = round((self.near_term_window_ticks / self.tick_rate) / outbound_mean, 2)
-        inbound_shift_forecast = round((self.shift_window_ticks / self.tick_rate) / inbound_mean, 2)
-        outbound_shift_forecast = round((self.shift_window_ticks / self.tick_rate) / outbound_mean, 2)
+        inbound_near_forecast = float(simulation._scheduled_inbound_units(self.near_term_window_ticks))
+        outbound_near_forecast = float(simulation._scheduled_outbound_units(self.near_term_window_ticks))
+        inbound_shift_forecast = float(simulation._scheduled_inbound_units(self.shift_window_ticks))
+        outbound_shift_forecast = float(simulation._scheduled_outbound_units(self.shift_window_ticks))
         weighted_inbound_forecast = round(
             inbound_near_forecast * self.near_term_confidence + inbound_shift_forecast * self.shift_forecast_confidence,
             2,

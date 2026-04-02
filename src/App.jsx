@@ -7,6 +7,7 @@ import { MetricsPanel } from './components/MetricsPanel';
 import { RackStatusGrid } from './components/RackStatusGrid';
 import { EventLog } from './components/EventLog';
 import { OperationsConsole } from './components/OperationsConsole';
+import { OperationsBoards } from './components/OperationsBoards';
 import { formatSimTime } from './utils/geometry';
 
 const InfoBar = memo(function InfoBar({ dashboard, status }) {
@@ -109,6 +110,13 @@ export default function App() {
         </section>
 
         <aside className="sidebar">
+          <OperationsBoards
+            activeInboundTrucks={dashboardState.activeInboundTrucks}
+            waitingInboundTrucks={dashboardState.waitingInboundTrucks}
+            outboundBacklogSummary={dashboardState.outboundBacklogSummary}
+            activeShippingWaves={dashboardState.activeShippingWaves}
+            dockAssignments={dashboardState.dockAssignments}
+          />
           <MetricsPanel
             metrics={dashboardState.metrics}
             popularity={dashboardState.popularity}
