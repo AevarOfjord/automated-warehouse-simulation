@@ -277,6 +277,41 @@ def test_backend_benchmark_script_emits_parseable_json() -> None:
     assert payload["planning"]["calls"] >= 0
 
 
+def test_stress_capacity_script_emits_parseable_json() -> None:
+    repo_root = Path(__file__).resolve().parents[2]
+    result = subprocess.run(
+        [
+            sys.executable,
+            "scripts/stress_capacity.py",
+            "--horizon-shifts",
+            "1",
+            "--inbound-cases",
+            "2,4",
+            "--outbound-cases",
+            "2,4",
+            "--combined-cases",
+            "2x2,4x4",
+            "--json",
+        ],
+        cwd=repo_root,
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    payload = json.loads(result.stdout)
+
+    assert payload["scenarioId"] == "normal_day"
+    assert payload["policyId"] == "throughput"
+    assert payload["horizonShifts"] == 1
+    assert payload["assumptions"]["faultsDisabled"] is True
+    assert len(payload["runs"]["inboundOnly"]) == 2
+    assert len(payload["runs"]["outboundOnly"]) == 2
+    assert len(payload["runs"]["combined"]) == 2
+    assert "maxClearInboundPackages" in payload["thresholds"]
+    assert "maxClearOutboundLines" in payload["thresholds"]
+    assert "maxClearCombined" in payload["thresholds"]
+
+
 def test_run_artifact_generation_is_structurally_deterministic() -> None:
     first = generate_run_artifact(seed=9, scenario_id="normal_day", policy_id="balanced", warmup_ticks=4, measured_steps=10, ticks_per_step=2)
     second = generate_run_artifact(seed=9, scenario_id="normal_day", policy_id="balanced", warmup_ticks=4, measured_steps=10, ticks_per_step=2)
