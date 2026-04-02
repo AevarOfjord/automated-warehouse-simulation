@@ -213,6 +213,20 @@ function drawBins(ctx, bins = []) {
       labelCell.col * GRID.CELL_SIZE + GRID.CELL_SIZE / 2,
       labelCell.row * GRID.CELL_SIZE + GRID.CELL_SIZE / 2,
     );
+
+    if (bin.pickupFace) {
+      const pickup = bin.pickupFace;
+      ctx.strokeStyle = withAlpha(COLORS.loopConveyor, 0.65);
+      ctx.lineWidth = 1.5;
+      ctx.setLineDash([4, 3]);
+      ctx.strokeRect(
+        pickup.col * GRID.CELL_SIZE + 3,
+        pickup.row * GRID.CELL_SIZE + 3,
+        GRID.CELL_SIZE - 6,
+        GRID.CELL_SIZE - 6,
+      );
+      ctx.setLineDash([]);
+    }
   }
   ctx.restore();
 }
@@ -480,9 +494,6 @@ function drawParkingSpots(ctx, parkingSpots) {
   ctx.strokeStyle = withAlpha(COLORS.textSecondary, 0.45);
   ctx.fillStyle = withAlpha('#ffffff', 0.65);
   ctx.lineWidth = 1.5;
-  ctx.font = '700 9px "Avenir Next", "Trebuchet MS", sans-serif';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
 
   parkingSpots.forEach((spot) => {
     const x = spot.col * GRID.CELL_SIZE + GRID.CELL_SIZE / 2;
@@ -491,9 +502,6 @@ function drawParkingSpots(ctx, parkingSpots) {
     ctx.arc(x, y, 7, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
-    ctx.fillStyle = withAlpha(COLORS.textSecondary, 0.7);
-    ctx.fillText('P', x, y + 0.5);
-    ctx.fillStyle = withAlpha('#ffffff', 0.65);
   });
 
   ctx.restore();

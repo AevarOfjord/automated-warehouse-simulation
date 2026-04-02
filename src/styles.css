@@ -150,10 +150,19 @@ button {
   gap: 12px;
 }
 
+.dashboard-top-row,
+.dashboard-bottom-row {
+  display: grid;
+  grid-template-columns: minmax(0, 3fr) minmax(300px, 1fr);
+  gap: 12px;
+  align-items: start;
+}
+
 .simulation-column {
   display: flex;
   flex-direction: column;
   gap: 12px;
+  min-width: 0;
 }
 
 .canvas-section {
@@ -163,7 +172,7 @@ button {
 .canvas-viewport {
   width: 100%;
   display: flex;
-  justify-content: center;
+  justify-content: flex-start;
 }
 
 .canvas-wrapper {
@@ -193,6 +202,10 @@ canvas {
   gap: 12px;
 }
 
+.operations-sidebar {
+  min-width: 0;
+}
+
 .metrics-panel,
 .event-panel,
 .rack-panel,
@@ -204,11 +217,12 @@ canvas {
   display: flex;
   flex-direction: column;
   gap: 12px;
+  height: 100%;
 }
 
 .boards-grid {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: minmax(0, 1fr);
   gap: 12px;
 }
 
@@ -516,6 +530,14 @@ canvas {
 
 .operations-grid-secondary {
   grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+@media (max-width: 1240px) {
+  .dashboard-top-row,
+  .dashboard-bottom-row,
+  .sidebar {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 .ops-card {

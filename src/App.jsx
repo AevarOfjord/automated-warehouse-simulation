@@ -102,37 +102,47 @@ export default function App() {
       />
 
       <main className="dashboard">
-        <section className="simulation-column">
-          <section className="canvas-section panel">
-            <WarehouseCanvas store={store} />
+        <section className="dashboard-top-row">
+          <section className="simulation-column">
+            <section className="canvas-section panel">
+              <WarehouseCanvas store={store} />
+            </section>
           </section>
-          <RackStatusGrid primaryRacks={dashboardState.primaryRacks} bufferRacks={dashboardState.bufferRacks} />
+
+          <aside className="operations-sidebar">
+            <OperationsBoards
+              activeInboundTrucks={dashboardState.activeInboundTrucks}
+              waitingInboundTrucks={dashboardState.waitingInboundTrucks}
+              outboundBacklogSummary={dashboardState.outboundBacklogSummary}
+              activeShippingWaves={dashboardState.activeShippingWaves}
+              dockAssignments={dashboardState.dockAssignments}
+            />
+          </aside>
         </section>
 
-        <aside className="sidebar">
-          <OperationsBoards
-            activeInboundTrucks={dashboardState.activeInboundTrucks}
-            waitingInboundTrucks={dashboardState.waitingInboundTrucks}
-            outboundBacklogSummary={dashboardState.outboundBacklogSummary}
-            activeShippingWaves={dashboardState.activeShippingWaves}
-            dockAssignments={dashboardState.dockAssignments}
-          />
-          <MetricsPanel
-            metrics={dashboardState.metrics}
-            popularity={dashboardState.popularity}
-            primaryRacks={dashboardState.primaryRacks}
-            bufferRacks={dashboardState.bufferRacks}
-            storagePolicy={dashboardState.storagePolicy}
-            ordersSummary={dashboardState.ordersSummary}
-            stations={dashboardState.stations}
-            workers={dashboardState.workers}
-            queueAges={dashboardState.queueAges}
-            trafficSummary={dashboardState.trafficSummary}
-            safetySummary={dashboardState.safetySummary}
-            exceptionSummary={dashboardState.exceptionSummary}
-          />
-          <EventLog events={dashboardState.eventLog} />
-        </aside>
+        <section className="dashboard-bottom-row">
+          <section className="simulation-column">
+            <RackStatusGrid primaryRacks={dashboardState.primaryRacks} bufferRacks={dashboardState.bufferRacks} />
+          </section>
+
+          <aside className="sidebar">
+            <MetricsPanel
+              metrics={dashboardState.metrics}
+              popularity={dashboardState.popularity}
+              primaryRacks={dashboardState.primaryRacks}
+              bufferRacks={dashboardState.bufferRacks}
+              storagePolicy={dashboardState.storagePolicy}
+              ordersSummary={dashboardState.ordersSummary}
+              stations={dashboardState.stations}
+              workers={dashboardState.workers}
+              queueAges={dashboardState.queueAges}
+              trafficSummary={dashboardState.trafficSummary}
+              safetySummary={dashboardState.safetySummary}
+              exceptionSummary={dashboardState.exceptionSummary}
+            />
+            <EventLog events={dashboardState.eventLog} />
+          </aside>
+        </section>
       </main>
     </div>
   );

@@ -1103,6 +1103,9 @@ class WarehouseSimulation:
             assignments.append((robot, *assignment_by_robot.get(robot.id, (None, None))))
         return assignments
 
+    def _robot_home_charge_cell(self, robot: RobotRecord) -> dict:
+        return dict(robot.home_cell)
+
     def pause(self) -> None:
         self.paused = True
 
@@ -2381,42 +2384,14 @@ class WarehouseSimulation:
             robot for robot in self.robots
             if not robot.task_id and robot.state == "IDLE" and robot.health_status == "ok" and not self._robot_needs_charge(robot)
         ]
-        claimed_parking_keys = {
-            (robot.charging_assignment["col"], robot.charging_assignment["row"])
-            for robot in self.robots
-            if robot.charging_assignment is not None
-        }
-        occupied_parking_keys = {
-            (robot.cell["col"], robot.cell["row"])
-            for robot in self.robots
-            if robot.cell in PARKING_SPOTS
-        }
-        available_spots = [
-            dict(spot)
-            for spot in PARKING_SPOTS
-            if (spot["col"], spot["row"]) not in claimed_parking_keys | occupied_parking_keys
-        ]
 
         for robot in sorted(idle_robots, key=lambda entry: entry.id):
-            current_target = None
-            if robot.cell in PARKING_SPOTS:
-                current_target = dict(robot.cell)
-            elif robot.path and robot.path[-1] in PARKING_SPOTS:
-                current_target = dict(robot.path[-1])
-
-            if current_target and current_target in available_spots:
-                # This robot keeps ownership of its unique current/claimed spot.
-                available_spots.remove(current_target)
-                if robot.cell == current_target and robot.path != [dict(robot.cell)]:
+            target = self._robot_home_charge_cell(robot)
+            if robot.cell == target:
+                if robot.path != [dict(robot.cell)]:
                     robot.path = [dict(robot.cell)]
                     robot.planned_path = [dict(robot.cell)]
                 continue
-
-            if not available_spots:
-                continue
-
-            target = self._nearest_option(robot.cell, available_spots)
-            available_spots.remove(target)
             next_path = self._route_avoiding_stationary_robots(robot, target)
             if robot.path != next_path:
                 robot.path = next_path
@@ -2853,9 +2828,10 @@ class WarehouseSimulation:
             robot for robot in self.robots
             if robot.health_status in {"low_battery", "charging"} or (not robot.task_id and self._robot_needs_charge(robot))
         ]
-        for robot, charger_cell, queue_cell in self._support_zone_assignments(charging_candidates, self._charging_area()):
-            robot.charging_assignment = dict(charger_cell) if charger_cell else None
-            robot.charging_queue_assignment = dict(queue_cell) if queue_cell else None
+        for robot in charging_candidates:
+            charger_cell = self._robot_home_charge_cell(robot)
+            robot.charging_assignment = dict(charger_cell)
+            robot.charging_queue_assignment = None
 
             if robot.health_status == "charging" and robot.battery_level >= BATTERY_RESUME_THRESHOLD:
                 self._clear_robot_fault(robot)
@@ -2872,7 +2848,7 @@ class WarehouseSimulation:
                 robot.planned_path = list(robot.path)
                 continue
 
-            target = charger_cell or queue_cell
+            target = charger_cell
             if target and not robot.task_id and robot.state not in {"OFFLINE", "MAINTENANCE"}:
                 next_path = self._route_avoiding_stationary_robots(robot, target)
                 if next_path:

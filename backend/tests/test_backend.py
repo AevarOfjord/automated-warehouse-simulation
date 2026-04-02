@@ -205,7 +205,7 @@ def test_control_layer_is_swappable() -> None:
     assert payload["controlSummary"]["taskGenerationService"] == "recording_task_generation"
 
 
-def test_charging_assignments_remain_stable_for_waiting_robots() -> None:
+def test_charging_assignments_use_fixed_home_cells() -> None:
     sim = WarehouseSimulation()
     try:
         charging_candidates = sim.robots[:6]
@@ -215,26 +215,13 @@ def test_charging_assignments_remain_stable_for_waiting_robots() -> None:
             robot.health_status = "low_battery"
             robot.task_id = ""
             robot.state = "IDLE"
-
-        zone = sim.warehouse["chargingArea"]
-        charging_candidates[0].charging_assignment = dict(zone["serviceCells"][0])
-        charging_candidates[1].charging_assignment = dict(zone["serviceCells"][1])
-        charging_candidates[2].charging_assignment = dict(zone["serviceCells"][2])
-        charging_candidates[3].charging_assignment = dict(zone["serviceCells"][3])
-
-        assignments = sim._support_zone_assignments(charging_candidates, zone)
+        sim._dispatch_charging_and_maintenance()
     finally:
         sim.close()
 
-    assignment_map = {
-        robot.id: (service_cell, queue_cell)
-        for robot, service_cell, queue_cell in assignments
-    }
-
-    assert assignment_map[charging_candidates[0].id][0] == zone["serviceCells"][0]
-    assert assignment_map[charging_candidates[1].id][0] == zone["serviceCells"][1]
-    assert assignment_map[charging_candidates[4].id][0] == zone["serviceCells"][4]
-    assert assignment_map[charging_candidates[5].id][0] == zone["serviceCells"][5]
+    for robot in charging_candidates:
+        assert robot.charging_assignment == robot.home_cell
+        assert robot.charging_queue_assignment is None
 
 
 def test_pause_resume_and_speed_controls() -> None:
@@ -1535,6 +1522,7 @@ def test_low_battery_robot_diverts_to_charge_and_recovers() -> None:
     assert robot.health_status == "low_battery"
     assert robot.state == "TO_CHARGE"
     assert robot.charging_assignment is not None
+    assert robot.charging_assignment == robot.home_cell
 
     robot.cell = dict(robot.charging_assignment)
     robot.path = [dict(robot.cell)]
@@ -1588,6 +1576,7 @@ def test_idle_parking_does_not_claim_charging_spot_occupied_by_other_robot() -> 
     simulation._park_idle_robots()
 
     assert mover.path[-1] != {"col": 12, "row": 32}
+    assert mover.path[-1] == mover.home_cell
 
 
 def test_faulted_robot_releases_task_and_recovers() -> None:
