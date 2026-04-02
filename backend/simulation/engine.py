@@ -2414,7 +2414,22 @@ class WarehouseSimulation:
                 dock_load[dropoff_dock] = dock_load.get(dropoff_dock, 0) + 1
             self._request_replan()
 
+    def _has_pending_robot_work(self) -> bool:
+        if self.stow_ready_queue or self.waiting_inbound:
+            return True
+        if self.waiting_outbound:
+            return True
+        for task in self.tasks:
+            if task.status == "DONE":
+                continue
+            if task.type in {"STORE", "RETRIEVE", "CROSS_DOCK", "REPLENISH"}:
+                return True
+        return False
+
     def _park_idle_robots(self) -> None:
+        if self._has_pending_robot_work():
+            return
+
         idle_robots = [
             robot for robot in self.robots
             if not robot.task_id and robot.state == "IDLE" and robot.health_status == "ok" and not self._robot_needs_charge(robot)

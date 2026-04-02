@@ -1695,6 +1695,29 @@ def test_idle_parking_does_not_claim_charging_spot_occupied_by_other_robot() -> 
     assert mover.path[-1] == mover.home_cell
 
 
+def test_idle_robots_do_not_park_while_stow_backlog_exists() -> None:
+    simulation.reset()
+    robot = simulation.robots[0]
+    robot.cell = {"col": 18, "row": 20}
+    robot.path = [dict(robot.cell)]
+    robot.planned_path = list(robot.path)
+    robot.state = "IDLE"
+    robot.task_id = ""
+    robot.health_status = "ok"
+    robot.battery_level = 90.0
+    robot.battery_status = "ready"
+
+    package = simulation._new_package("A", "BIN", inventory_state="staged")
+    package.bin_id = "B1"
+    simulation.stow_ready_queue.append(package.id)
+    simulation.bin_queues["B1"] = [package.id]
+
+    simulation._park_idle_robots()
+
+    assert robot.path == [dict(robot.cell)]
+    assert robot.planned_path == [dict(robot.cell)]
+
+
 def test_faulted_robot_releases_task_and_recovers() -> None:
     simulation.reset()
     simulation.tasks.clear()
