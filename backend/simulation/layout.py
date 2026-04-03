@@ -3,7 +3,7 @@ from __future__ import annotations
 from copy import deepcopy
 
 GRID_WIDTH = 36
-GRID_HEIGHT = 33
+GRID_HEIGHT = 27
 CELL_SIZE = 24
 AXIS_MARGIN = 20
 CANVAS_WIDTH = GRID_WIDTH * CELL_SIZE + AXIS_MARGIN * 2
@@ -17,9 +17,9 @@ CANVAS_HEIGHT = GRID_HEIGHT * CELL_SIZE + AXIS_MARGIN * 2
 
 RACK_COLS = [13, 16, 19, 22, 25, 28]
 
-LEVEL_1_ROW_START = 6
-LEVEL_2_ROW_START = 13
-LEVEL_3_ROW_START = 20
+LEVEL_1_ROW_START = 0
+LEVEL_2_ROW_START = 7
+LEVEL_3_ROW_START = 14
 
 _LEVEL_ROW_STARTS = [LEVEL_1_ROW_START, LEVEL_2_ROW_START, LEVEL_3_ROW_START]
 
@@ -52,16 +52,16 @@ TRANSFER_LANES = [
         "id": "LANE-PAIR-1",
         "label": "Transfer Lane Pair 1",
         "lanes": [
-            {"row": 11, "colStart": 12, "colEnd": 29, "direction": "west"},
-            {"row": 12, "colStart": 12, "colEnd": 29, "direction": "east"},
+            {"row": 5, "colStart": 12, "colEnd": 29, "direction": "west"},
+            {"row": 6, "colStart": 12, "colEnd": 29, "direction": "east"},
         ],
     },
     {
         "id": "LANE-PAIR-2",
         "label": "Transfer Lane Pair 2",
         "lanes": [
-            {"row": 18, "colStart": 12, "colEnd": 29, "direction": "west"},
-            {"row": 19, "colStart": 12, "colEnd": 29, "direction": "east"},
+            {"row": 12, "colStart": 12, "colEnd": 29, "direction": "west"},
+            {"row": 13, "colStart": 12, "colEnd": 29, "direction": "east"},
         ],
     },
 ]
@@ -75,23 +75,23 @@ STRAIGHT_INBOUND_CONVEYOR = {
     "label": "Inbound Conveyor",
     "type": "straight",
     "cells": [
-        {"col": 0, "row": 26},
-        {"col": 0, "row": 27},
-        {"col": 1, "row": 27},
-        {"col": 2, "row": 27},
-        {"col": 3, "row": 27},
-        {"col": 4, "row": 27},
-        {"col": 5, "row": 27},
-        {"col": 6, "row": 27},
-        {"col": 7, "row": 27},
-        {"col": 8, "row": 27},
-        {"col": 9, "row": 27},
+        {"col": 0, "row": 20},
+        {"col": 0, "row": 21},
+        {"col": 1, "row": 21},
+        {"col": 2, "row": 21},
+        {"col": 3, "row": 21},
+        {"col": 4, "row": 21},
+        {"col": 5, "row": 21},
+        {"col": 6, "row": 21},
+        {"col": 7, "row": 21},
+        {"col": 8, "row": 21},
+        {"col": 9, "row": 21},
     ],
     "direction": "west",
-    "labelGateCell": {"col": 0, "row": 27},
-    "scanGateCell": {"col": 0, "row": 26},
-    "loopEntryCell": {"col": 0, "row": 25},
-    "loopInjectionWatchCells": [{"col": 1, "row": 25}, {"col": 2, "row": 25}],
+    "labelGateCell": {"col": 0, "row": 21},
+    "scanGateCell": {"col": 0, "row": 20},
+    "loopEntryCell": {"col": 0, "row": 19},
+    "loopInjectionWatchCells": [{"col": 1, "row": 19}, {"col": 2, "row": 19}],
 }
 
 LOOP_CONVEYOR = {
@@ -99,11 +99,11 @@ LOOP_CONVEYOR = {
     "label": "Loop Conveyor",
     "type": "loop",
     "cells": (
-        [{"col": 0, "row": 25}]
-        + [{"col": 0, "row": r} for r in range(24, 5, -1)]
-        + [{"col": c, "row": 6} for c in range(1, 4)]
-        + [{"col": 3, "row": r} for r in range(7, 26)]
-        + [{"col": c, "row": 25} for c in range(2, 0, -1)]
+        [{"col": 0, "row": 19}]
+        + [{"col": 0, "row": r} for r in range(18, -1, -1)]
+        + [{"col": c, "row": 0} for c in range(1, 4)]
+        + [{"col": 3, "row": r} for r in range(1, 20)]
+        + [{"col": c, "row": 19} for c in range(2, 0, -1)]
     ),
 }
 
@@ -111,10 +111,10 @@ OUTBOUND_CONVEYOR = {
     "id": "CONV-OUTBOUND",
     "label": "Outbound Conveyor",
     "type": "outbound",
-    "cells": [{"col": 35, "row": r} for r in range(6, 28)] + [{"col": c, "row": 27} for c in range(26, 35)],
-    "placementCells": [{"col": 34, "row": r} for r in range(6, 23)],
+    "cells": [{"col": 35, "row": r} for r in range(0, 22)] + [{"col": c, "row": 21} for c in range(26, 35)],
+    "placementCells": [{"col": 34, "row": r} for r in range(0, 17)],
     "direction": "south",
-    "checkoutGateCell": {"col": 35, "row": 26},
+    "checkoutGateCell": {"col": 35, "row": 20},
 }
 
 # ---------------------------------------------------------------------------
@@ -126,11 +126,11 @@ BINS = [
     {
         "id": f"BIN-{i + 1}",
         "label": f"Bin {i + 1}",
-        "cell": {"col": 4, "row": 6 + i},
-        "cells": [{"col": c, "row": 6 + i} for c in range(4, 7)],
+        "cell": {"col": 4, "row": i},
+        "cells": [{"col": c, "row": i} for c in range(4, 7)],
         "capacity": 3,
-        "conveyorFace": {"col": 3, "row": 6 + i},
-        "pickupFace": {"col": 7, "row": 6 + i},
+        "conveyorFace": {"col": 3, "row": i},
+        "pickupFace": {"col": 7, "row": i},
     }
     for i in range(18)
 ]
@@ -146,11 +146,11 @@ def _dock_template(dock_id: str, label: str, dock_type: str, col_start: int) -> 
         "label": label,
         "dockType": dock_type,
         "colStart": col_start,
-        "rowStart": 30,
+        "rowStart": 24,
         "width": 4,
         "height": 3,
-        "handoffCells": [{"col": col_start + offset, "row": 29} for offset in range(4)],
-        "serviceCells": [{"col": col_start + offset, "row": 28} for offset in range(4)],
+        "handoffCells": [{"col": col_start + offset, "row": 23} for offset in range(4)],
+        "serviceCells": [{"col": col_start + offset, "row": 22} for offset in range(4)],
     }
 
 
@@ -172,8 +172,8 @@ TRUCK_DOCKS = RECEIVING_DOCKS + SHIPPING_DOCKS
 
 CHARGING_AREA = {
     "label": "Charging",
-    "cells": [{"col": c, "row": 32} for c in range(12, 20)],
-    "serviceCells": [{"col": c, "row": 32} for c in range(12, 20)],
+    "cells": [{"col": c, "row": 26} for c in range(12, 20)],
+    "serviceCells": [{"col": c, "row": 26} for c in range(12, 20)],
     "queueCells": [],
 }
 
@@ -183,8 +183,8 @@ CHARGING_AREA = {
 
 MAINTENANCE_AREA = {
     "label": "Maintenance",
-    "cells": [{"col": c, "row": 32} for c in range(22, 24)],
-    "serviceCells": [{"col": c, "row": 32} for c in range(22, 24)],
+    "cells": [{"col": c, "row": 26} for c in range(22, 24)],
+    "serviceCells": [{"col": c, "row": 26} for c in range(22, 24)],
     "queueCells": [],
 }
 
@@ -192,7 +192,7 @@ MAINTENANCE_AREA = {
 # Parking / robot home spots — aligned with charging service cells.
 # ---------------------------------------------------------------------------
 
-PARKING_SPOTS = [{"col": c, "row": 32} for c in range(12, 20)]
+PARKING_SPOTS = [{"col": c, "row": 26} for c in range(12, 20)]
 
 # ---------------------------------------------------------------------------
 # Receiving staging — internal queue state only; no dedicated floor strip.
@@ -209,10 +209,10 @@ RECEIVING_STAGING = {
 # ---------------------------------------------------------------------------
 
 ONE_WAY_AISLES = [
-    {"row": 11, "colStart": 12, "colEnd": 29, "direction": "west"},
-    {"row": 12, "colStart": 12, "colEnd": 29, "direction": "east"},
-    {"row": 18, "colStart": 12, "colEnd": 29, "direction": "west"},
-    {"row": 19, "colStart": 12, "colEnd": 29, "direction": "east"},
+    {"row": 5, "colStart": 12, "colEnd": 29, "direction": "west"},
+    {"row": 6, "colStart": 12, "colEnd": 29, "direction": "east"},
+    {"row": 12, "colStart": 12, "colEnd": 29, "direction": "west"},
+    {"row": 13, "colStart": 12, "colEnd": 29, "direction": "east"},
 ]
 
 # ---------------------------------------------------------------------------
@@ -220,24 +220,24 @@ ONE_WAY_AISLES = [
 # ---------------------------------------------------------------------------
 
 TRANSFER_LANE_CHOKE_POINTS = [
-    {"col": 12, "row": 11},
+    {"col": 12, "row": 5},
+    {"col": 12, "row": 6},
+    {"col": 29, "row": 5},
+    {"col": 29, "row": 6},
     {"col": 12, "row": 12},
-    {"col": 29, "row": 11},
+    {"col": 12, "row": 13},
     {"col": 29, "row": 12},
-    {"col": 12, "row": 18},
-    {"col": 12, "row": 19},
-    {"col": 29, "row": 18},
-    {"col": 29, "row": 19},
+    {"col": 29, "row": 13},
 ]
 
 OUTBOUND_HOTSPOT_CHOKE_POINTS = (
-    [{"col": 34, "row": r} for r in range(6, 23)]
-    + [{"col": 33, "row": r} for r in range(18, 22)]
-    + [{"col": 34, "row": r} for r in range(24, 28)]
+    [{"col": 34, "row": r} for r in range(0, 17)]
+    + [{"col": 33, "row": r} for r in range(12, 16)]
+    + [{"col": 34, "row": r} for r in range(18, 22)]
 )
 
 SUPPORT_APPROACH_CHOKE_POINTS = [
-    {"col": c, "row": 31}
+    {"col": c, "row": 25}
     for c in list(range(12, 20)) + list(range(22, 24))
 ]
 
@@ -258,33 +258,33 @@ SLOW_ZONES = []
 # ---------------------------------------------------------------------------
 
 RECEIVING_STATION = {
-    "queueCells": [{"col": c, "row": 27} for c in range(6, 10)],
-    "serviceCells": [{"col": c, "row": 28} for c in range(6, 10)],
+    "queueCells": [{"col": c, "row": 21} for c in range(6, 10)],
+    "serviceCells": [{"col": c, "row": 22} for c in range(6, 10)],
 }
 
 STOW_STATION = {
-    "queueCells": [{"col": 8, "row": r} for r in range(11, 15)],
-    "serviceCells": [{"col": 9, "row": r} for r in range(11, 15)],
+    "queueCells": [{"col": 8, "row": r} for r in range(5, 9)],
+    "serviceCells": [{"col": 9, "row": r} for r in range(5, 9)],
 }
 
 PICK_STATION = {
-    "queueCells": [{"col": 33, "row": r} for r in range(18, 22)],
-    "serviceCells": [{"col": 32, "row": r} for r in range(18, 22)],
+    "queueCells": [{"col": 33, "row": r} for r in range(12, 16)],
+    "serviceCells": [{"col": 32, "row": r} for r in range(12, 16)],
 }
 
 PACK_STATION = {
-    "queueCells": [{"col": 34, "row": r} for r in range(24, 28)],
-    "serviceCells": [{"col": 35, "row": r} for r in range(24, 28)],
+    "queueCells": [{"col": 34, "row": r} for r in range(18, 22)],
+    "serviceCells": [{"col": 35, "row": r} for r in range(18, 22)],
 }
 
 SHIPPING_STATION = {
-    "queueCells": [{"col": 34, "row": r} for r in range(25, 29)],
-    "serviceCells": [{"col": 35, "row": r} for r in range(25, 29)],
+    "queueCells": [{"col": 34, "row": r} for r in range(19, 23)],
+    "serviceCells": [{"col": 35, "row": r} for r in range(19, 23)],
 }
 
 EXCEPTION_STATION = {
-    "queueCells": [{"col": 34, "row": r} for r in range(25, 29)],
-    "serviceCells": [{"col": 35, "row": r} for r in range(25, 29)],
+    "queueCells": [{"col": 34, "row": r} for r in range(19, 23)],
+    "serviceCells": [{"col": 35, "row": r} for r in range(19, 23)],
 }
 
 # ---------------------------------------------------------------------------
@@ -295,12 +295,12 @@ HUMAN_ZONES = [
     {
         "id": "HUMAN-RECV",
         "label": "Receiving dock zone",
-        "cells": [{"col": c, "row": r} for r in range(28, 33) for c in range(0, 10)],
+        "cells": [{"col": c, "row": r} for r in range(22, 27) for c in range(0, 10)],
     },
     {
         "id": "HUMAN-OUTBOUND",
         "label": "Outbound dock zone",
-        "cells": [{"col": c, "row": r} for r in range(28, 33) for c in range(26, 38)],
+        "cells": [{"col": c, "row": r} for r in range(22, 27) for c in range(26, 38)],
     },
 ]
 
@@ -308,17 +308,17 @@ ROBOT_ZONES = [
     {
         "id": "ROBOT-RACK",
         "label": "Rack field",
-        "cells": [{"col": c, "row": r} for r in range(1, 24) for c in range(9, 27)],
+        "cells": [{"col": c, "row": r} for r in range(0, 18) for c in range(9, 27)],
     },
     {
         "id": "ROBOT-LOOP",
         "label": "Loop and bin area",
-        "cells": [{"col": c, "row": r} for r in range(5, 28) for c in range(0, 7)],
+        "cells": [{"col": c, "row": r} for r in range(0, 22) for c in range(0, 7)],
     },
     {
         "id": "ROBOT-CORRIDOR",
         "label": "Robot travel corridor",
-        "cells": [{"col": c, "row": r} for r in range(5, 29) for c in range(27, 35)],
+        "cells": [{"col": c, "row": r} for r in range(0, 23) for c in range(27, 35)],
     },
 ]
 
@@ -330,26 +330,26 @@ STATION_INTERFACES = [
     {
         "id": "IF-RECV-CONV",
         "label": "Receiving \u2192 Conveyor",
-        "humanSide": [{"col": c, "row": 28} for c in range(6, 10)],
-        "robotSide": [{"col": c, "row": 27} for c in range(6, 10)],
+        "humanSide": [{"col": c, "row": 22} for c in range(6, 10)],
+        "robotSide": [{"col": c, "row": 21} for c in range(6, 10)],
     },
     {
         "id": "IF-BIN-STOW",
         "label": "Bin \u2192 Rack handoff",
-        "humanSide": [{"col": 7, "row": r} for r in range(11, 15)],
-        "robotSide": [{"col": 8, "row": r} for r in range(11, 15)],
+        "humanSide": [{"col": 7, "row": r} for r in range(5, 9)],
+        "robotSide": [{"col": 8, "row": r} for r in range(5, 9)],
     },
     {
         "id": "IF-RACK-OUT",
         "label": "Rack \u2192 Outbound conveyor",
-        "humanSide": [{"col": 33, "row": r} for r in range(18, 22)],
-        "robotSide": [{"col": 32, "row": r} for r in range(18, 22)],
+        "humanSide": [{"col": 33, "row": r} for r in range(12, 16)],
+        "robotSide": [{"col": 32, "row": r} for r in range(12, 16)],
     },
     {
         "id": "IF-OUT-DOCK",
         "label": "Outbound conveyor \u2192 Dock",
-        "humanSide": [{"col": c, "row": 28} for c in range(26, 30)],
-        "robotSide": [{"col": c, "row": 27} for c in range(26, 30)],
+        "humanSide": [{"col": c, "row": 22} for c in range(26, 30)],
+        "robotSide": [{"col": c, "row": 21} for c in range(26, 30)],
     },
 ]
 

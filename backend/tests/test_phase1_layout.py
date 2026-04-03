@@ -44,14 +44,14 @@ from backend.simulation.layout import (
 
 def test_grid_dimensions() -> None:
     assert GRID_WIDTH == 36
-    assert GRID_HEIGHT == 33
+    assert GRID_HEIGHT == 27
 
 
 def test_receiving_docks() -> None:
     assert len(RECEIVING_DOCKS) == 2
     for dock in RECEIVING_DOCKS:
         assert dock["dockType"] == "receiving"
-        assert dock["rowStart"] == 30
+        assert dock["rowStart"] == 24
         assert dock["height"] == 3
         assert dock["width"] == 4
 
@@ -60,7 +60,7 @@ def test_shipping_docks() -> None:
     assert len(SHIPPING_DOCKS) == 2
     for dock in SHIPPING_DOCKS:
         assert dock["dockType"] == "shipping"
-        assert dock["rowStart"] == 30
+        assert dock["rowStart"] == 24
         assert dock["height"] == 3
         assert dock["width"] == 4
 
@@ -82,9 +82,9 @@ def test_rack_field_18_racks_in_3_levels_of_6() -> None:
     assert len(level_1) == 6
     assert len(level_2) == 6
     assert len(level_3) == 6
-    assert {rack["rowStart"] for rack in level_1} == {6}
-    assert {rack["rowStart"] for rack in level_2} == {13}
-    assert {rack["rowStart"] for rack in level_3} == {20}
+    assert {rack["rowStart"] for rack in level_1} == {0}
+    assert {rack["rowStart"] for rack in level_2} == {7}
+    assert {rack["rowStart"] for rack in level_3} == {14}
 
 
 def test_rack_dimensions_1_wide_5_tall() -> None:
@@ -117,10 +117,10 @@ def test_transfer_lanes_are_two_pairs_of_two_directional_rows() -> None:
         assert lanes[0]["direction"] == "west"
         assert lanes[1]["direction"] == "east"
         assert abs(lanes[1]["row"] - lanes[0]["row"]) == 1
-    assert TRANSFER_LANES[0]["lanes"][0]["row"] == 11
-    assert TRANSFER_LANES[0]["lanes"][1]["row"] == 12
-    assert TRANSFER_LANES[1]["lanes"][0]["row"] == 18
-    assert TRANSFER_LANES[1]["lanes"][1]["row"] == 19
+    assert TRANSFER_LANES[0]["lanes"][0]["row"] == 5
+    assert TRANSFER_LANES[0]["lanes"][1]["row"] == 6
+    assert TRANSFER_LANES[1]["lanes"][0]["row"] == 12
+    assert TRANSFER_LANES[1]["lanes"][1]["row"] == 13
 
 
 def test_straight_inbound_conveyor() -> None:
@@ -130,21 +130,21 @@ def test_straight_inbound_conveyor() -> None:
     assert len(conv["cells"]) >= 6
     assert conv["scanGateCell"] is not None
     assert conv["labelGateCell"] is not None
-    assert conv["loopEntryCell"] == {"col": 0, "row": 25}
-    assert conv["loopInjectionWatchCells"] == [{"col": 1, "row": 25}, {"col": 2, "row": 25}]
-    assert conv["cells"][0] == {"col": 0, "row": 26}
-    assert conv["cells"][-1] == {"col": 9, "row": 27}
-    assert conv["labelGateCell"] == {"col": 0, "row": 27}
-    assert conv["scanGateCell"] == {"col": 0, "row": 26}
+    assert conv["loopEntryCell"] == {"col": 0, "row": 19}
+    assert conv["loopInjectionWatchCells"] == [{"col": 1, "row": 19}, {"col": 2, "row": 19}]
+    assert conv["cells"][0] == {"col": 0, "row": 20}
+    assert conv["cells"][-1] == {"col": 9, "row": 21}
+    assert conv["labelGateCell"] == {"col": 0, "row": 21}
+    assert conv["scanGateCell"] == {"col": 0, "row": 20}
 
 
 def test_loop_conveyor() -> None:
     conv = LOOP_CONVEYOR
     assert conv["type"] == "loop"
     assert len(conv["cells"]) >= 20
-    assert conv["cells"][0] == {"col": 0, "row": 25}
-    assert {"col": 0, "row": 6} in conv["cells"]
-    assert {"col": 3, "row": 25} in conv["cells"]
+    assert conv["cells"][0] == {"col": 0, "row": 19}
+    assert {"col": 0, "row": 0} in conv["cells"]
+    assert {"col": 3, "row": 19} in conv["cells"]
 
 
 def test_outbound_conveyor_exists_with_checkout_gate() -> None:
@@ -153,18 +153,18 @@ def test_outbound_conveyor_exists_with_checkout_gate() -> None:
 
     assert outbound["type"] == "outbound"
     assert outbound["checkoutGateCell"] is not None
-    assert outbound["placementCells"][0] == {"col": 34, "row": 6}
-    assert outbound["placementCells"][-1] == {"col": 34, "row": 22}
+    assert outbound["placementCells"][0] == {"col": 34, "row": 0}
+    assert outbound["placementCells"][-1] == {"col": 34, "row": 16}
     assert any(cell["col"] == 35 for cell in outbound["cells"])
-    assert {"col": 26, "row": 27} in outbound["cells"]
-    assert {"col": 35, "row": 27} in outbound["cells"]
+    assert {"col": 26, "row": 21} in outbound["cells"]
+    assert {"col": 35, "row": 21} in outbound["cells"]
     assert outbound["checkoutGateCell"]["col"] == 35
 
 
 def test_18_generic_bins_with_capacity_3() -> None:
     assert len(BINS) == 18
-    assert BINS[0]["cell"]["row"] == 6
-    assert BINS[-1]["cell"]["row"] == 23
+    assert BINS[0]["cell"]["row"] == 0
+    assert BINS[-1]["cell"]["row"] == 17
     for b in BINS:
         assert b["capacity"] == 3
         assert len(b["cells"]) == 3
@@ -179,8 +179,8 @@ def test_charging_row_8_spots() -> None:
     assert len(PARKING_SPOTS) == 8
     assert len(CHARGING_AREA["serviceCells"]) == 8
     assert len(CHARGING_AREA["queueCells"]) == 0
-    assert {(cell["col"], cell["row"]) for cell in CHARGING_AREA["cells"]} == {(c, 32) for c in range(12, 20)}
-    assert {(cell["col"], cell["row"]) for cell in PARKING_SPOTS} == {(c, 32) for c in range(12, 20)}
+    assert {(cell["col"], cell["row"]) for cell in CHARGING_AREA["cells"]} == {(c, 26) for c in range(12, 20)}
+    assert {(cell["col"], cell["row"]) for cell in PARKING_SPOTS} == {(c, 26) for c in range(12, 20)}
 
 
 def test_maintenance_2_spots_with_2_col_gap() -> None:
@@ -197,7 +197,7 @@ def test_maintenance_2_spots_with_2_col_gap() -> None:
 def test_shipping_station_is_at_outbound_docks() -> None:
     for cell in SHIPPING_STATION["queueCells"] + SHIPPING_STATION["serviceCells"]:
         assert cell["col"] >= 34
-        assert cell["row"] >= 25
+        assert cell["row"] >= 19
 
 
 def test_no_exception_area_in_phase1_layout() -> None:
@@ -259,7 +259,7 @@ def test_navigability_grid_blocks_docks_racks_conveyors_bins() -> None:
 def test_build_warehouse_includes_all_phase1_elements() -> None:
     wh = build_warehouse()
     assert wh["width"] == 36
-    assert wh["height"] == 33
+    assert wh["height"] == 27
     assert len(wh["truckDocks"]) == 4
     assert len(wh["receivingDocks"]) == 2
     assert len(wh["shippingDocks"]) == 2

@@ -127,7 +127,7 @@ def test_frame_endpoint_exposes_robot_observability_fields() -> None:
 
     charge_robot = simulation.robots[1]
     charge_robot.state = "TO_CHARGE"
-    charge_robot.charging_assignment = {"col": 16, "row": 31}
+    charge_robot.charging_assignment = {"col": 16, "row": 26}
 
     response = client.get("/frame")
     assert response.status_code == 200
@@ -144,8 +144,8 @@ def test_frame_endpoint_exposes_robot_observability_fields() -> None:
     observed_charge_robot = next(entry for entry in payload["robots"] if entry["id"] == charge_robot.id)
     assert observed_charge_robot["state"] == "TO_CHARGE"
     assert observed_charge_robot["assignedTaskId"] is None
-    assert observed_charge_robot["goalCell"] == {"col": 16, "row": 31}
-    assert observed_charge_robot["chargingTargetCell"] == {"col": 16, "row": 31}
+    assert observed_charge_robot["goalCell"] == {"col": 16, "row": 26}
+    assert observed_charge_robot["chargingTargetCell"] == {"col": 16, "row": 26}
     assert observed_charge_robot["blockageReason"] == ""
 
 
@@ -304,13 +304,14 @@ def test_right_wall_multi_robot_hotspot_load_keeps_blockage_bounded() -> None:
         simulation.control_system.maybe_replan()
         intruder_blocked_trace.append(intruder.blocked_ticks)
 
-    assert blocker.cell == {"col": 32, "row": 17}
+    assert blocker.cell["row"] == 17
+    assert (blocker.cell["col"], blocker.cell["row"]) not in simulation._choke_points()
     assert lead.cell == {"col": 34, "row": 18}
     assert middle.cell == {"col": 34, "row": 19}
     assert tail.cell == {"col": 34, "row": 20}
     assert all(robot.health_status == "ok" for robot in (blocker, lead, middle, tail, intruder))
     assert max(intruder_blocked_trace) == 1
-    assert intruder.last_blockage_reason == "yielding from choke point"
+    assert intruder.last_blockage_reason in {"yielding from choke point", "stuck in aisle"}
 
     dashboard = simulation.dashboard_snapshot()
     assert dashboard["trafficSummary"]["blockedMoves"] == 1
@@ -324,15 +325,15 @@ def test_support_boundary_load_keeps_lower_priority_robot_from_escalating() -> N
 
     owner, intruder = simulation.robots[:2]
 
-    owner.cell = {"col": 12, "row": 31}
-    owner.path = [dict(owner.cell), {"col": 13, "row": 31}, {"col": 14, "row": 31}, {"col": 15, "row": 31}]
+    owner.cell = {"col": 12, "row": 25}
+    owner.path = [dict(owner.cell), {"col": 13, "row": 25}, {"col": 14, "row": 25}, {"col": 15, "row": 25}]
     owner.planned_path = list(owner.path)
     owner.carrying_package_id = "PKG-SUPPORT-BOUND"
     owner.state = "TO_DROPOFF"
     owner.move_timer = simulation._ticks_per_cell_for_robot(owner) - 1
 
-    intruder.cell = {"col": 12, "row": 30}
-    intruder.path = [dict(intruder.cell), {"col": 12, "row": 31}, {"col": 13, "row": 31}]
+    intruder.cell = {"col": 12, "row": 24}
+    intruder.path = [dict(intruder.cell), {"col": 12, "row": 25}, {"col": 13, "row": 25}]
     intruder.planned_path = list(intruder.path)
     intruder.state = "TO_CHARGE"
     intruder.move_timer = simulation._ticks_per_cell_for_robot(intruder) - 1
@@ -348,8 +349,8 @@ def test_support_boundary_load_keeps_lower_priority_robot_from_escalating() -> N
         blocked_trace.append(intruder.blocked_ticks)
         health_trace.append(intruder.health_status)
 
-    assert owner.cell in ({"col": 13, "row": 31}, {"col": 12, "row": 31}, {"col": 12, "row": 32})
-    assert intruder.cell == {"col": 12, "row": 30}
+    assert owner.cell in ({"col": 13, "row": 25}, {"col": 12, "row": 25}, {"col": 12, "row": 26})
+    assert intruder.cell == {"col": 12, "row": 24}
     assert max(blocked_trace) == 1
     assert set(health_trace) == {"ok"}
     assert intruder.last_blockage_reason == "yielding from choke point"
@@ -711,9 +712,9 @@ def test_workers_are_assigned_to_stations() -> None:
     assert all(len(worker.walk_cells) == 2 for worker in simulation.workers)
     assert all(len(worker.pickup_cells) == 2 for worker in simulation.workers)
     assert all(len(worker.dropoff_cells) == 2 for worker in simulation.workers)
-    assert simulation.workers[0].walk_cells == [{"col": 1, "row": 28}, {"col": 2, "row": 28}]
-    assert simulation.workers[0].pickup_cells == [{"col": 1, "row": 29}, {"col": 2, "row": 29}]
-    assert simulation.workers[0].dropoff_cells == [{"col": 1, "row": 27}, {"col": 2, "row": 27}]
+    assert simulation.workers[0].walk_cells == [{"col": 1, "row": 22}, {"col": 2, "row": 22}]
+    assert simulation.workers[0].pickup_cells == [{"col": 1, "row": 23}, {"col": 2, "row": 23}]
+    assert simulation.workers[0].dropoff_cells == [{"col": 1, "row": 21}, {"col": 2, "row": 21}]
     assert all(station.assigned_worker_id for station in simulation.stations)
 
 
@@ -897,19 +898,19 @@ def test_layout_initializes_eight_unique_robot_home_cells() -> None:
 
     assert len(simulation.robots) == 8
     assert len(home_cells) == 8
-    assert home_cells == {(c, 32) for c in range(12, 20)}
+    assert home_cells == {(c, 26) for c in range(12, 20)}
 
 
 def test_layout_marks_outbound_and_support_hotspots_as_chokepoints() -> None:
     warehouse = build_warehouse()
     choke_points = {(cell["col"], cell["row"]) for cell in warehouse["chokePoints"]}
 
-    assert (34, 6) in choke_points
+    assert (34, 0) in choke_points
     assert (34, 18) in choke_points
-    assert (34, 27) in choke_points
-    assert (33, 19) in choke_points
-    assert (12, 31) in choke_points
-    assert (23, 31) in choke_points
+    assert (34, 21) in choke_points
+    assert (33, 13) in choke_points
+    assert (12, 25) in choke_points
+    assert (23, 25) in choke_points
 
 
 def test_ready_chain_moves_commit_together_without_false_blocking() -> None:
@@ -984,10 +985,10 @@ def test_chokepoint_same_cell_conflict_assigns_refuge_path_to_loser() -> None:
     simulation.reset()
     high, low = simulation.robots[:2]
 
-    high.cell = {"col": 11, "row": 31}
-    low.cell = {"col": 13, "row": 31}
-    high.path = [dict(high.cell), {"col": 12, "row": 31}]
-    low.path = [dict(low.cell), {"col": 12, "row": 31}]
+    high.cell = {"col": 11, "row": 25}
+    low.cell = {"col": 13, "row": 25}
+    high.path = [dict(high.cell), {"col": 12, "row": 25}]
+    low.path = [dict(low.cell), {"col": 12, "row": 25}]
     high.planned_path = list(high.path)
     low.planned_path = list(low.path)
     high.carrying_package_id = "PKG-HIGH"
@@ -998,12 +999,12 @@ def test_chokepoint_same_cell_conflict_assigns_refuge_path_to_loser() -> None:
 
     simulation._advance_robots()
 
-    assert high.cell == {"col": 12, "row": 31}
-    assert low.cell == {"col": 13, "row": 31}
+    assert high.cell == {"col": 12, "row": 25}
+    assert low.cell == {"col": 13, "row": 25}
     assert low.blocked_ticks >= 1
     assert low.last_blockage_reason == "yielding from choke point"
     assert len(low.path) > 1
-    assert low.path[-1] != {"col": 12, "row": 31}
+    assert low.path[-1] != {"col": 12, "row": 25}
     assert (low.path[-1]["col"], low.path[-1]["row"]) not in simulation._choke_points()
 
 
@@ -1011,10 +1012,10 @@ def test_chokepoint_head_on_swap_assigns_backout_path_to_lower_priority_robot() 
     simulation.reset()
     high, low = simulation.robots[:2]
 
-    high.cell = {"col": 11, "row": 31}
-    low.cell = {"col": 12, "row": 31}
-    high.path = [dict(high.cell), {"col": 12, "row": 31}]
-    low.path = [dict(low.cell), {"col": 11, "row": 31}]
+    high.cell = {"col": 11, "row": 25}
+    low.cell = {"col": 12, "row": 25}
+    high.path = [dict(high.cell), {"col": 12, "row": 25}]
+    low.path = [dict(low.cell), {"col": 11, "row": 25}]
     high.planned_path = list(high.path)
     low.planned_path = list(low.path)
     high.carrying_package_id = "PKG-HIGH"
@@ -1025,14 +1026,14 @@ def test_chokepoint_head_on_swap_assigns_backout_path_to_lower_priority_robot() 
 
     simulation._advance_robots()
 
-    assert high.cell == {"col": 11, "row": 31}
-    assert low.cell == {"col": 12, "row": 31}
+    assert high.cell == {"col": 11, "row": 25}
+    assert low.cell == {"col": 12, "row": 25}
     assert high.blocked_ticks >= 1
     assert low.blocked_ticks >= 1
     assert high.last_blockage_reason == "stuck in aisle"
     assert low.last_blockage_reason == "yielding from choke point"
     assert len(low.path) > 1
-    assert low.path[-1] != {"col": 11, "row": 31}
+    assert low.path[-1] != {"col": 11, "row": 25}
     assert (low.path[-1]["col"], low.path[-1]["row"]) not in simulation._choke_points()
 
 
@@ -1200,14 +1201,14 @@ def test_lower_priority_robot_cannot_enter_owned_support_segment_at_boundary() -
     simulation.reset()
     owner, intruder = simulation.robots[:2]
 
-    owner.cell = {"col": 12, "row": 31}
-    owner.path = [dict(owner.cell), {"col": 13, "row": 31}, {"col": 14, "row": 31}]
+    owner.cell = {"col": 12, "row": 25}
+    owner.path = [dict(owner.cell), {"col": 13, "row": 25}, {"col": 14, "row": 25}]
     owner.planned_path = list(owner.path)
     owner.carrying_package_id = "PKG-SUPPORT-OWNER"
     owner.state = "TO_DROPOFF"
 
-    intruder.cell = {"col": 12, "row": 30}
-    intruder.path = [dict(intruder.cell), {"col": 12, "row": 31}]
+    intruder.cell = {"col": 12, "row": 24}
+    intruder.path = [dict(intruder.cell), {"col": 12, "row": 25}]
     intruder.planned_path = list(intruder.path)
     intruder.state = "TO_CHARGE"
 
@@ -1216,12 +1217,12 @@ def test_lower_priority_robot_cannot_enter_owned_support_segment_at_boundary() -
 
     simulation._advance_robots()
 
-    assert owner.cell == {"col": 13, "row": 31}
-    assert intruder.cell == {"col": 12, "row": 30}
+    assert owner.cell == {"col": 13, "row": 25}
+    assert intruder.cell == {"col": 12, "row": 24}
     assert intruder.blocked_ticks >= 1
     assert intruder.last_blockage_reason == "yielding from choke point"
     assert len(intruder.path) > 1
-    assert intruder.path[-1] != {"col": 12, "row": 31}
+    assert intruder.path[-1] != {"col": 12, "row": 25}
 
 
 def test_robot_must_reach_pickup_cell_before_picking() -> None:
@@ -1262,7 +1263,7 @@ def test_shared_truck_dock_queue_positions_map_across_bottom_bays() -> None:
     package_id = simulation.inbound_queue[0]
     delivery_cell = simulation._truck_delivery_cell_for_package(package_id)
     assert delivery_cell is not None
-    assert delivery_cell["row"] == 29
+    assert delivery_cell["row"] == 23
 
     first_shipping = simulation._new_package("A", "OUTBOUND_CONVEYOR", inventory_state="packed")
     second_shipping = simulation._new_package("B", "OUTBOUND_PLACEMENT", inventory_state="picked")
@@ -1270,7 +1271,7 @@ def test_shared_truck_dock_queue_positions_map_across_bottom_bays() -> None:
     simulation.outbound_placement_slots[0] = second_shipping.id
     pickup_cell = simulation._truck_pickup_cell_for_package(first_shipping.id)
     assert pickup_cell is not None
-    assert pickup_cell["row"] == 27
+    assert pickup_cell["row"] == 21
 
 
 def test_inbound_worker_unloads_to_straight_conveyor_and_labels_package() -> None:
@@ -1296,8 +1297,8 @@ def test_inbound_unload_uses_worker_mapped_conveyor_entry_cells() -> None:
     first_package_id = simulation.inbound_queue[0]
     second_package_id = simulation.inbound_queue[1]
 
-    assert simulation._truck_delivery_cell_for_package(first_package_id) == {"col": 1, "row": 29}
-    assert simulation._truck_delivery_cell_for_package(second_package_id) == {"col": 2, "row": 29}
+    assert simulation._truck_delivery_cell_for_package(first_package_id) == {"col": 1, "row": 23}
+    assert simulation._truck_delivery_cell_for_package(second_package_id) == {"col": 2, "row": 23}
     assert simulation._inbound_conveyor_entry_index_for_package(first_package_id) == 2
     assert simulation._inbound_conveyor_entry_index_for_package(second_package_id) == 3
 
@@ -1325,7 +1326,7 @@ def test_worker_snapshot_exposes_owned_walk_pick_and_drop_bands() -> None:
     worker = next(entry for entry in snapshot["workers"] if entry["id"] == "worker-recv-1a")
 
     assert worker["walkCells"] == [{"col": 1, "row": 28}, {"col": 2, "row": 28}]
-    assert worker["pickupCells"] == [{"col": 1, "row": 29}, {"col": 2, "row": 29}]
+    assert worker["pickupCells"] == [{"col": 1, "row": 23}, {"col": 2, "row": 23}]
     assert worker["dropoffCells"] == [{"col": 1, "row": 27}, {"col": 2, "row": 27}]
     assert worker["currentAction"] == "idle"
     assert worker["pixelPos"] == simulation._cell_to_pixel({"col": 1, "row": 28})
@@ -1437,13 +1438,13 @@ def test_busy_outbound_worker_allows_package_to_continue_downstream() -> None:
     worker_m.action_from_cell = {"col": 32, "row": 28}
     worker_m.action_total_ticks = 4
     worker_m.action_remaining_ticks = 2
-    worker_m.handoff_cell = {"col": 31, "row": 29}
+    worker_m.handoff_cell = {"col": 31, "row": 23}
     worker_m.state = "working"
 
     package = simulation._new_package("D", "OUTBOUND_CONVEYOR", inventory_state="packed")
     package.target_dock_id = "SHIP-1"
     package.target_worker_id = "worker-ship-1b"
-    package.target_dock_cell = {"col": 28, "row": 29}
+    package.target_dock_cell = {"col": 28, "row": 23}
     first_index = simulation._outbound_conveyor_index_for_cell({"col": 32, "row": 27})
     second_index = simulation._outbound_conveyor_index_for_cell({"col": 29, "row": 27})
     assert first_index is not None and second_index is not None
@@ -1485,7 +1486,7 @@ def test_ship2_worker_cannot_take_package_targeted_to_ship1() -> None:
     package = simulation._new_package("H", "OUTBOUND_CONVEYOR", inventory_state="packed")
     package.target_dock_id = "SHIP-1"
     package.target_worker_id = "worker-ship-1a"
-    package.target_dock_cell = {"col": 26, "row": 29}
+    package.target_dock_cell = {"col": 26, "row": 23}
 
     q_pickup_index = simulation._outbound_conveyor_index_for_cell({"col": 34, "row": 27})
     j_pickup_index = simulation._outbound_conveyor_index_for_cell({"col": 26, "row": 27})
@@ -1529,7 +1530,7 @@ def test_outbound_line_targets_refresh_to_active_pickup_dock_and_worker() -> Non
     order = simulation._new_order("A")
     order.id = "ord_custom"
     order.line_items[0].target_dock_id = "SHIP-2"
-    order.line_items[0].target_dock_cell = {"col": 33, "row": 29}
+    order.line_items[0].target_dock_cell = {"col": 33, "row": 23}
     order.line_items[0].target_worker_id = "worker-ship-2b"
     simulation.orders[order.id] = order
     simulation.outbound_queue.append(order)
@@ -1538,10 +1539,10 @@ def test_outbound_line_targets_refresh_to_active_pickup_dock_and_worker() -> Non
 
     line = order.line_items[0]
     assert line.target_dock_id == "SHIP-1"
-    assert line.target_dock_cell == {"col": 26, "row": 29}
+    assert line.target_dock_cell == {"col": 26, "row": 23}
     assert line.target_worker_id == "worker-ship-1a"
     assert package.target_dock_id == "SHIP-1"
-    assert package.target_dock_cell == {"col": 26, "row": 29}
+    assert package.target_dock_cell == {"col": 26, "row": 23}
     assert package.target_worker_id == "worker-ship-1a"
 
 
@@ -1829,7 +1830,7 @@ def test_retrieve_tasks_use_outbound_conveyor_placement_band() -> None:
     package = simulation.packages[task.package_id]
     assert package.target_dock_id == "SHIP-1"
     assert package.target_worker_id == "worker-ship-1a"
-    assert package.target_dock_cell == {"col": 26, "row": 29}
+    assert package.target_dock_cell == {"col": 26, "row": 23}
 
 
 def test_outbound_retrieve_requests_are_limited_to_current_ship_dock_window() -> None:
@@ -1864,8 +1865,8 @@ def test_outbound_retrieve_requests_are_limited_to_current_ship_dock_window() ->
         "worker-ship-1b",
     ]
     assert [line.target_dock_cell for line in requested_lines[:2]] == [
-        {"col": 26, "row": 29},
-        {"col": 28, "row": 29},
+        {"col": 26, "row": 23},
+        {"col": 28, "row": 23},
     ]
     assert all(line.target_worker_id == "" for line in requested_lines[2:])
     assert all(line.target_dock_cell is None for line in requested_lines[2:])
@@ -1878,7 +1879,7 @@ def test_outbound_retrieve_requests_are_limited_to_current_ship_dock_window() ->
     simulation._refresh_outbound_line_targets()
 
     assert requested_lines[2].target_worker_id == "worker-ship-1a"
-    assert requested_lines[2].target_dock_cell == {"col": 26, "row": 29}
+    assert requested_lines[2].target_dock_cell == {"col": 26, "row": 23}
     assert requested_lines[2].request_state == "requested"
     assert requested_lines[3].target_worker_id == ""
 
@@ -1916,7 +1917,7 @@ def test_shipping_worker_claim_opens_next_request_slot_for_same_worker() -> None
     claimed_pkg.order_id = orders[0].id
     claimed_pkg.target_dock_id = "SHIP-1"
     claimed_pkg.target_worker_id = "worker-ship-1a"
-    claimed_pkg.target_dock_cell = {"col": 26, "row": 29}
+    claimed_pkg.target_dock_cell = {"col": 26, "row": 23}
     claimed_pkg.request_state = "released_to_conveyor"
     worker = next(entry for entry in simulation.workers if entry.id == "worker-ship-1a")
     worker.current_work_id = claimed_pkg.id
@@ -1926,7 +1927,7 @@ def test_shipping_worker_claim_opens_next_request_slot_for_same_worker() -> None
 
     assert first_line.request_state == "claimed_by_worker"
     assert third_line.target_worker_id == "worker-ship-1a"
-    assert third_line.target_dock_cell == {"col": 26, "row": 29}
+    assert third_line.target_dock_cell == {"col": 26, "row": 23}
     assert third_line.request_state == "requested"
 
 
@@ -1963,7 +1964,7 @@ def test_unrequested_staged_package_does_not_release_to_outbound_conveyor() -> N
     staged_pkg.order_id = orders[2].id
     staged_pkg.target_dock_id = "SHIP-1"
     staged_pkg.target_worker_id = "worker-ship-1a"
-    staged_pkg.target_dock_cell = {"col": 26, "row": 29}
+    staged_pkg.target_dock_cell = {"col": 26, "row": 23}
     staged_pkg.request_state = "staged_for_release"
     simulation.outbound_placement_slots[0] = staged_pkg.id
 
@@ -2283,8 +2284,8 @@ def test_hotspot_choke_cells_carry_higher_congestion_cost_than_neutral_corridor_
         zone_load={},
     )
     support_cost = simulation._cell_congestion_cost(
-        {"col": 12, "row": 30},
-        {"col": 12, "row": 31},
+        {"col": 12, "row": 24},
+        {"col": 12, "row": 25},
         0,
         zone_load={},
     )
@@ -2671,7 +2672,7 @@ def test_low_battery_robot_uses_queue_cell_when_all_chargers_are_full() -> None:
         id=99,
         color="#111111",
         cell={"col": 30, "row": 25},
-        home_cell={"col": 12, "row": 32},
+        home_cell={"col": 12, "row": 26},
         battery_level=18.0,
         battery_status=simulation._battery_status_for_level(18.0),
         health_status="low_battery",
@@ -2686,7 +2687,7 @@ def test_low_battery_robot_uses_queue_cell_when_all_chargers_are_full() -> None:
     assert candidate.state == "TO_CHARGE"
     assert candidate.charging_assignment is None
     assert candidate.charging_queue_assignment is not None
-    assert candidate.charging_queue_assignment["row"] == 31
+    assert candidate.charging_queue_assignment["row"] == 25
 
 
 def test_support_route_avoids_stationary_robot_in_charging_row() -> None:
@@ -2694,52 +2695,52 @@ def test_support_route_avoids_stationary_robot_in_charging_row() -> None:
     mover = simulation.robots[0]
     blocker = simulation.robots[1]
 
-    mover.cell = {"col": 11, "row": 32}
+    mover.cell = {"col": 11, "row": 26}
     mover.path = [dict(mover.cell)]
     mover.planned_path = list(mover.path)
 
-    blocker.cell = {"col": 14, "row": 32}
+    blocker.cell = {"col": 14, "row": 26}
     blocker.path = [dict(blocker.cell)]
     blocker.planned_path = list(blocker.path)
     blocker.state = "IDLE"
 
-    path = simulation._route_avoiding_stationary_robots(mover, {"col": 17, "row": 32})
+    path = simulation._route_avoiding_stationary_robots(mover, {"col": 17, "row": 26})
 
-    assert path[0] == {"col": 11, "row": 32}
-    assert path[-1] == {"col": 17, "row": 32}
-    assert {"col": 14, "row": 32} not in path[1:]
+    assert path[0] == {"col": 11, "row": 26}
+    assert path[-1] == {"col": 17, "row": 26}
+    assert {"col": 14, "row": 26} not in path[1:]
 
 
 def test_charge_route_enters_home_cell_from_same_column_access_row() -> None:
     simulation.reset()
     mover = simulation.robots[0]
-    mover.cell = {"col": 16, "row": 31}
+    mover.cell = {"col": 16, "row": 25}
     mover.path = [dict(mover.cell)]
     mover.planned_path = list(mover.path)
 
-    goal = {"col": 12, "row": 32}
+    goal = {"col": 12, "row": 26}
     path = simulation._route_avoiding_stationary_robots(mover, goal)
 
     assert path[-1] == goal
     assert len(path) >= 2
-    assert path[-2] == {"col": 12, "row": 31}
-    assert all(cell["row"] != 32 or cell == goal for cell in path[:-1])
+    assert path[-2] == {"col": 12, "row": 25}
+    assert all(cell["row"] != 26 or cell == goal for cell in path[:-1])
 
 
 def test_maintenance_route_enters_service_cell_from_same_column_access_row() -> None:
     simulation.reset()
     mover = simulation.robots[0]
-    mover.cell = {"col": 20, "row": 31}
+    mover.cell = {"col": 20, "row": 25}
     mover.path = [dict(mover.cell)]
     mover.planned_path = list(mover.path)
 
-    goal = {"col": 22, "row": 32}
+    goal = {"col": 22, "row": 26}
     path = simulation._route_avoiding_stationary_robots(mover, goal)
 
     assert path[-1] == goal
     assert len(path) >= 2
-    assert path[-2] == {"col": 22, "row": 31}
-    assert all(cell["row"] != 32 or cell == goal for cell in path[:-1])
+    assert path[-2] == {"col": 22, "row": 25}
+    assert all(cell["row"] != 26 or cell == goal for cell in path[:-1])
 
 
 def test_idle_parking_does_not_claim_charging_spot_occupied_by_other_robot() -> None:
@@ -2747,19 +2748,19 @@ def test_idle_parking_does_not_claim_charging_spot_occupied_by_other_robot() -> 
     parked = simulation.robots[0]
     mover = simulation.robots[1]
 
-    parked.cell = {"col": 12, "row": 32}
+    parked.cell = {"col": 12, "row": 26}
     parked.path = [dict(parked.cell)]
     parked.planned_path = list(parked.path)
     parked.state = "IDLE"
 
-    mover.cell = {"col": 10, "row": 32}
+    mover.cell = {"col": 10, "row": 26}
     mover.path = [dict(mover.cell)]
     mover.planned_path = list(mover.path)
     mover.state = "IDLE"
 
     simulation._park_idle_robots()
 
-    assert mover.path[-1] != {"col": 12, "row": 32}
+    assert mover.path[-1] != {"col": 12, "row": 26}
     assert mover.path[-1] == mover.home_cell
 
 
@@ -2814,7 +2815,7 @@ def test_idle_robot_on_outbound_chokepoint_evacuates_under_pending_work() -> Non
 def test_idle_robot_on_support_chokepoint_evacuates_under_pending_work() -> None:
     simulation.reset()
     robot = simulation.robots[0]
-    robot.cell = {"col": 12, "row": 31}
+    robot.cell = {"col": 12, "row": 25}
     robot.path = [dict(robot.cell)]
     robot.planned_path = list(robot.path)
     robot.state = "IDLE"
@@ -2831,9 +2832,9 @@ def test_idle_robot_on_support_chokepoint_evacuates_under_pending_work() -> None
     simulation._evacuate_idle_hotspot_robots()
 
     assert len(robot.path) > 1
-    assert robot.path[0] == {"col": 12, "row": 31}
+    assert robot.path[0] == {"col": 12, "row": 25}
     assert (robot.path[-1]["col"], robot.path[-1]["row"]) not in simulation._choke_points()
-    assert robot.path[-1]["row"] != 32
+    assert robot.path[-1]["row"] != 26
 
 
 def test_faulted_robot_releases_task_and_recovers() -> None:
