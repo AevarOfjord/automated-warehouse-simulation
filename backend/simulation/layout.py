@@ -17,9 +17,9 @@ CANVAS_HEIGHT = GRID_HEIGHT * CELL_SIZE + AXIS_MARGIN * 2
 
 RACK_COLS = [13, 16, 19, 22, 25, 28]
 
-LEVEL_1_ROW_START = 4
-LEVEL_2_ROW_START = 11
-LEVEL_3_ROW_START = 18
+LEVEL_1_ROW_START = 6
+LEVEL_2_ROW_START = 13
+LEVEL_3_ROW_START = 20
 
 _LEVEL_ROW_STARTS = [LEVEL_1_ROW_START, LEVEL_2_ROW_START, LEVEL_3_ROW_START]
 
@@ -52,16 +52,16 @@ TRANSFER_LANES = [
         "id": "LANE-PAIR-1",
         "label": "Transfer Lane Pair 1",
         "lanes": [
-            {"row": 9, "colStart": 12, "colEnd": 29, "direction": "west"},
-            {"row": 10, "colStart": 12, "colEnd": 29, "direction": "east"},
+            {"row": 11, "colStart": 12, "colEnd": 29, "direction": "west"},
+            {"row": 12, "colStart": 12, "colEnd": 29, "direction": "east"},
         ],
     },
     {
         "id": "LANE-PAIR-2",
         "label": "Transfer Lane Pair 2",
         "lanes": [
-            {"row": 16, "colStart": 12, "colEnd": 29, "direction": "west"},
-            {"row": 17, "colStart": 12, "colEnd": 29, "direction": "east"},
+            {"row": 18, "colStart": 12, "colEnd": 29, "direction": "west"},
+            {"row": 19, "colStart": 12, "colEnd": 29, "direction": "east"},
         ],
     },
 ]
@@ -209,10 +209,10 @@ RECEIVING_STAGING = {
 # ---------------------------------------------------------------------------
 
 ONE_WAY_AISLES = [
-    {"row": 9, "colStart": 12, "colEnd": 29, "direction": "west"},
-    {"row": 10, "colStart": 12, "colEnd": 29, "direction": "east"},
-    {"row": 16, "colStart": 12, "colEnd": 29, "direction": "west"},
-    {"row": 17, "colStart": 12, "colEnd": 29, "direction": "east"},
+    {"row": 11, "colStart": 12, "colEnd": 29, "direction": "west"},
+    {"row": 12, "colStart": 12, "colEnd": 29, "direction": "east"},
+    {"row": 18, "colStart": 12, "colEnd": 29, "direction": "west"},
+    {"row": 19, "colStart": 12, "colEnd": 29, "direction": "east"},
 ]
 
 # ---------------------------------------------------------------------------
@@ -220,14 +220,14 @@ ONE_WAY_AISLES = [
 # ---------------------------------------------------------------------------
 
 TRANSFER_LANE_CHOKE_POINTS = [
-    {"col": 12, "row": 9},
-    {"col": 12, "row": 10},
-    {"col": 29, "row": 9},
-    {"col": 29, "row": 10},
-    {"col": 12, "row": 16},
-    {"col": 12, "row": 17},
-    {"col": 29, "row": 16},
-    {"col": 29, "row": 17},
+    {"col": 12, "row": 11},
+    {"col": 12, "row": 12},
+    {"col": 29, "row": 11},
+    {"col": 29, "row": 12},
+    {"col": 12, "row": 18},
+    {"col": 12, "row": 19},
+    {"col": 29, "row": 18},
+    {"col": 29, "row": 19},
 ]
 
 OUTBOUND_HOTSPOT_CHOKE_POINTS = (

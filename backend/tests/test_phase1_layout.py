@@ -82,9 +82,9 @@ def test_rack_field_18_racks_in_3_levels_of_6() -> None:
     assert len(level_1) == 6
     assert len(level_2) == 6
     assert len(level_3) == 6
-    assert {rack["rowStart"] for rack in level_1} == {4}
-    assert {rack["rowStart"] for rack in level_2} == {11}
-    assert {rack["rowStart"] for rack in level_3} == {18}
+    assert {rack["rowStart"] for rack in level_1} == {6}
+    assert {rack["rowStart"] for rack in level_2} == {13}
+    assert {rack["rowStart"] for rack in level_3} == {20}
 
 
 def test_rack_dimensions_1_wide_5_tall() -> None:
@@ -117,10 +117,10 @@ def test_transfer_lanes_are_two_pairs_of_two_directional_rows() -> None:
         assert lanes[0]["direction"] == "west"
         assert lanes[1]["direction"] == "east"
         assert abs(lanes[1]["row"] - lanes[0]["row"]) == 1
-    assert TRANSFER_LANES[0]["lanes"][0]["row"] == 9
-    assert TRANSFER_LANES[0]["lanes"][1]["row"] == 10
-    assert TRANSFER_LANES[1]["lanes"][0]["row"] == 16
-    assert TRANSFER_LANES[1]["lanes"][1]["row"] == 17
+    assert TRANSFER_LANES[0]["lanes"][0]["row"] == 11
+    assert TRANSFER_LANES[0]["lanes"][1]["row"] == 12
+    assert TRANSFER_LANES[1]["lanes"][0]["row"] == 18
+    assert TRANSFER_LANES[1]["lanes"][1]["row"] == 19
 
 
 def test_straight_inbound_conveyor() -> None:
