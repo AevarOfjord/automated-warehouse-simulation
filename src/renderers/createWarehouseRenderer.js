@@ -122,21 +122,18 @@ function drawAxisLabels(ctx) {
   ctx.restore();
 }
 
-function drawAisleBands(ctx) {
+function drawAisleBands(ctx, transferLanes = []) {
   ctx.save();
   ctx.fillStyle = withAlpha(COLORS.transferLane, 0.10);
-  for (const band of [
-    { row: 9, colStart: 12, colEnd: 29 },
-    { row: 10, colStart: 12, colEnd: 29 },
-    { row: 17, colStart: 12, colEnd: 29 },
-    { row: 18, colStart: 12, colEnd: 29 },
-  ]) {
-    ctx.fillRect(
-      band.colStart * GRID.CELL_SIZE,
-      band.row * GRID.CELL_SIZE,
-      (band.colEnd - band.colStart + 1) * GRID.CELL_SIZE,
-      GRID.CELL_SIZE,
-    );
+  for (const lanePair of transferLanes) {
+    for (const band of lanePair.lanes ?? []) {
+      ctx.fillRect(
+        band.colStart * GRID.CELL_SIZE,
+        band.row * GRID.CELL_SIZE,
+        (band.colEnd - band.colStart + 1) * GRID.CELL_SIZE,
+        GRID.CELL_SIZE,
+      );
+    }
   }
   ctx.restore();
 }
@@ -1189,7 +1186,7 @@ export function drawStaticScene(ctx, state) {
   ctx.save();
   ctx.translate(AXIS_MARGIN, AXIS_MARGIN);
   drawZoneOverlays(ctx, state.warehouse.humanZones ?? [], state.warehouse.robotZones ?? []);
-  drawAisleBands(ctx);
+  drawAisleBands(ctx, state.warehouse.transferLanes ?? []);
   drawGrid(ctx);
   drawConveyors(ctx, state.warehouse.conveyors);
   drawBins(ctx, state.warehouse.bins);
