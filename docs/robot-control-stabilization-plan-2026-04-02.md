@@ -10,7 +10,7 @@ This plan breaks the warehouse robot-control overhaul into sequential phases and
 
 The purpose is not to cosmetically tune robot motion. The purpose is to improve realistic warehouse behavior under load by fixing control correctness first, then relieving hotspot traffic, then reworking charging and dispatch balance, then replacing weak conflict handling, and finally upgrading the control architecture.
 
-**Active phase:** Phase 3
+**Active phase:** Phase 4
 
 ## 2. Current System Diagnosis
 
@@ -137,11 +137,37 @@ The first charging-and-dispatch balancing slice has now landed:
   - safe one-more-task feasibility is now checked before charge recall
   - unsafe low-battery robots still get charge targets immediately
 - fleet dispatch now evaluates task assignment before charge recall so safe low-battery robots can still be considered for pending work
+- task assignment now has explicit workload-balancing floors under mixed backlog:
+  - reserve store capacity when inbound/stow pressure exists
+  - reserve retrieve capacity when outbound pressure exists
+- task assignment now also applies a small charge-pressure reserve when multiple low-battery robots are waiting, so normal work does not consume all inflight capacity while charge demand is rising
+- floor normalization now preserves the stronger side of mixed backlog pressure instead of deleting it while squeezing into the inflight cap
+- inbound-heavy mixed load now raises store floors more aggressively when:
+  - stow or waiting-inbound backlog has aged materially
+  - predictive storage pressure is higher than outbound pressure
+  - storage backlog is clearly outgrowing outbound backlog
 - regression coverage now verifies:
   - low-battery robots still divert to charge and recover normally
   - safe low-battery work remains assignment-feasible
   - unsafe low-battery work is rejected and falls through to charge dispatch
   - a queue target is used when all charger service cells are occupied
+  - mixed store/retrieve backlog no longer collapses into retrieve-only assignment under a tight inflight cap
+  - charge pressure can reserve one inflight task slot when multiple low-battery robots are waiting
+  - a safe low-battery robot keeps accepted stow work instead of being recalled home to charge
+  - aged inbound-heavy mixed load can force full store-slot usage under a three-robot dispatch cap
+
+### Phase 3 Status
+
+Phase 3 is complete enough to move on.
+
+- charging target selection is separated from idle parking target selection
+- charger admission uses service cells first and queue cells when the support row is full
+- low-battery robots only preempt to charge when task completion plus charge reachability is no longer safe
+- task assignment now reserves capacity across store, retrieve, and charge pressure instead of behaving like one greedy global queue
+- inbound-heavy stow pressure now survives floor normalization and drives more aggressive store assignment under mixed load
+- regression coverage now proves both:
+  - safe low-battery robots can keep working
+  - aged inbound pressure drains store work harder instead of collapsing back into retrieve bias
 
 ## 3. Phase Roadmap Table
 

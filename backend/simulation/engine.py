@@ -2525,11 +2525,21 @@ class WarehouseSimulation:
         pending.sort(key=lambda task: (priorities.get(task.type, 9), task.created_at, task.id))
         claimed_cells = self._claimed_task_cells()
         dock_load = self._dock_approach_load()
+        effective_capacity = self._effective_task_assignment_capacity()
+        group_counts = self._inflight_dispatch_group_counts()
+        group_floors = self._desired_dispatch_group_floors(effective_capacity)
         for task in pending:
             if self.controller_delay_outbound_retrieval and task.type == "RETRIEVE":
                 continue
-            if self._inflight_task_count() >= self.max_tasks_in_flight:
+            if self._inflight_task_count() >= effective_capacity:
                 break
+            task_group = self._dispatch_group_for_task(task)
+            if task_group in {"store", "retrieve"}:
+                remaining_slots = effective_capacity - self._inflight_task_count()
+                other_group = "retrieve" if task_group == "store" else "store"
+                missing_other = max(0, group_floors.get(other_group, 0) - group_counts.get(other_group, 0))
+                if missing_other > 0 and remaining_slots <= missing_other:
+                    continue
             idle_robots = [
                 robot for robot in self.robots
                 if (
@@ -2574,6 +2584,8 @@ class WarehouseSimulation:
                 dock_load[pickup_dock] = dock_load.get(pickup_dock, 0) + 1
             if dropoff_dock:
                 dock_load[dropoff_dock] = dock_load.get(dropoff_dock, 0) + 1
+            if task_group in group_counts:
+                group_counts[task_group] += 1
             self._request_replan()
 
     def _has_pending_robot_work(self) -> bool:
@@ -3466,6 +3478,85 @@ class WarehouseSimulation:
 
     def _inflight_task_count(self) -> int:
         return sum(1 for task in self.tasks if task.status == "ASSIGNED")
+
+    def _dispatch_group_for_task(self, task: "TaskRecord") -> str:
+        if task.type in {"STORE", "REPLENISH"}:
+            return "store"
+        if task.type in {"RETRIEVE", "CROSS_DOCK"}:
+            return "retrieve"
+        return "other"
+
+    def _inflight_dispatch_group_counts(self) -> dict[str, int]:
+        counts = {"store": 0, "retrieve": 0}
+        for task in self.tasks:
+            if task.status != "ASSIGNED":
+                continue
+            group = self._dispatch_group_for_task(task)
+            if group in counts:
+                counts[group] += 1
+        return counts
+
+    def _effective_task_assignment_capacity(self) -> int:
+        charge_pressure = sum(
+            1
+            for robot in self.robots
+            if not robot.task_id and robot.health_status == "low_battery"
+        )
+        reserved_charge_slots = 1 if charge_pressure >= 2 else 0
+        return max(1, self.max_tasks_in_flight - reserved_charge_slots)
+
+    def _desired_dispatch_group_floors(self, effective_capacity: int) -> dict[str, int]:
+        floors = {"store": 0, "retrieve": 0}
+        storage_backlog = len(self.stow_ready_queue) + len(self.waiting_inbound)
+        outbound_backlog = len(self.waiting_outbound)
+        stow_ready_age = self._queue_age_seconds(self.stow_ready_queue)
+        waiting_inbound_age = self._queue_age_seconds(self.waiting_inbound)
+        storage_backlog_age = max(stow_ready_age, waiting_inbound_age)
+        predictive_pressures = self.predictive_flow_control.get("pressures", {})
+        storage_pressure = float(predictive_pressures.get("storagePressure", 0.0) or 0.0)
+        outbound_pressure = float(predictive_pressures.get("outboundPressure", 0.0) or 0.0)
+        favor_store_floor = False
+        favor_retrieve_floor = False
+
+        if storage_backlog > 0:
+            floors["store"] = 2 if self.controller_prefer_store_tasks or storage_backlog >= max(3, outbound_backlog + 1) else 1
+            favor_store_floor = (
+                self.controller_prefer_store_tasks
+                or storage_pressure >= max(outbound_pressure, 1.05)
+                or storage_backlog_age >= 20.0
+                or storage_backlog >= max(5, outbound_backlog + 2)
+            )
+            if effective_capacity >= 3 and favor_store_floor:
+                floors["store"] = max(floors["store"], 3)
+        if outbound_backlog > 0:
+            floors["retrieve"] = 2 if self.controller_prefer_retrieve_tasks or outbound_backlog >= max(3, storage_backlog + 1) else 1
+            favor_retrieve_floor = (
+                self.controller_prefer_retrieve_tasks
+                or outbound_pressure >= max(storage_pressure, 1.05)
+                or outbound_backlog >= max(5, storage_backlog + 2)
+            )
+
+        while floors["store"] + floors["retrieve"] > effective_capacity:
+            if favor_store_floor and floors["retrieve"] > 0:
+                floors["retrieve"] -= 1
+            elif favor_retrieve_floor and floors["store"] > 0:
+                floors["store"] -= 1
+            elif floors["retrieve"] > floors["store"]:
+                floors["retrieve"] -= 1
+            elif floors["store"] > floors["retrieve"]:
+                floors["store"] -= 1
+            elif self.controller_prefer_store_tasks and floors["retrieve"] > 0:
+                floors["retrieve"] -= 1
+            elif self.controller_prefer_retrieve_tasks and floors["store"] > 0:
+                floors["store"] -= 1
+            elif floors["retrieve"] > 0:
+                floors["retrieve"] -= 1
+            elif floors["store"] > 0:
+                floors["store"] -= 1
+            else:
+                break
+
+        return floors
 
     def _register_task(self, task: "TaskRecord") -> None:
         self.tasks.append(task)

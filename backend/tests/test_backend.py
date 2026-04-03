@@ -2067,6 +2067,217 @@ def test_dispatch_capacity_counts_only_assigned_tasks() -> None:
     assert simulation.robots[0].task_id in {"task_pending_1", "task_pending_2"}
 
 
+def test_dispatch_reserves_store_capacity_under_mixed_backlog() -> None:
+    simulation.reset()
+    _clear_background_workload()
+    simulation.max_tasks_in_flight = 2
+
+    for robot in simulation.robots[2:]:
+        robot.state = "CHARGING"
+        robot.battery_status = "charging"
+
+    simulation.waiting_inbound.extend(["PKG-WAIT-1", "PKG-WAIT-2", "PKG-WAIT-3"])
+    for _ in range(3):
+        simulation.waiting_outbound.append(simulation._new_order("A"))
+
+    simulation._register_task(
+        TaskRecord(
+            id="task_store_reserved",
+            type="STORE",
+            item_type="A",
+            package_id="PKG-STORE-1",
+            pickup_options=[{"col": 7, "row": 20}],
+            deposit_options=[{"col": 8, "row": 20}],
+            created_at=simulation.current_tick,
+        )
+    )
+    for index in range(3):
+        simulation._register_task(
+            TaskRecord(
+                id=f"task_retrieve_{index}",
+                type="RETRIEVE",
+                item_type="A",
+                package_id=f"PKG-RET-{index}",
+                pickup_options=[{"col": 29, "row": 8 + index}],
+                deposit_options=[{"col": 34, "row": 8 + index}],
+                created_at=simulation.current_tick + index,
+            )
+        )
+
+    simulation._assign_pending_tasks()
+
+    assigned = [task for task in simulation.tasks if task.status == "ASSIGNED"]
+    assigned_types = sorted(task.type for task in assigned)
+    assert len(assigned) == 2
+    assert assigned_types == ["RETRIEVE", "STORE"]
+
+
+def test_dispatch_reserves_one_task_slot_under_multi_robot_charge_pressure() -> None:
+    simulation.reset()
+    _clear_background_workload()
+    simulation.max_tasks_in_flight = 2
+
+    healthy_robot = simulation.robots[0]
+    healthy_robot.cell = {"col": 7, "row": 20}
+    healthy_robot.path = [dict(healthy_robot.cell)]
+    healthy_robot.planned_path = list(healthy_robot.path)
+
+    for robot in simulation.robots[1:3]:
+        robot.cell = {"col": 5, "row": 25}
+        robot.path = [dict(robot.cell)]
+        robot.planned_path = list(robot.path)
+        robot.battery_level = 21.0
+        robot.battery_status = simulation._battery_status_for_level(robot.battery_level)
+        robot.health_status = "low_battery"
+        robot.health_fault = "low_battery"
+
+    for robot in simulation.robots[3:]:
+        robot.state = "CHARGING"
+        robot.battery_status = "charging"
+
+    for index in range(3):
+        simulation._register_task(
+            TaskRecord(
+                id=f"task_store_charge_reserve_{index}",
+                type="STORE",
+                item_type="A",
+                package_id=f"PKG-S-{index}",
+                pickup_options=[{"col": 7, "row": 20}],
+                deposit_options=[{"col": 8 + index, "row": 20}],
+                created_at=simulation.current_tick + index,
+            )
+        )
+
+    assert simulation._effective_task_assignment_capacity() == 1
+
+    simulation._assign_pending_tasks()
+
+    assigned = [task for task in simulation.tasks if task.status == "ASSIGNED"]
+    assert len(assigned) == 1
+    assert healthy_robot.task_id == assigned[0].id
+
+
+def test_aged_stow_backlog_raises_store_floor_under_inbound_pressure() -> None:
+    simulation.reset()
+    _clear_background_workload()
+    simulation.max_tasks_in_flight = 3
+    simulation.current_tick = 300
+
+    for robot in simulation.robots[:3]:
+        robot.cell = {"col": 7, "row": 20 + robot.id}
+        robot.state = "IDLE"
+        robot.task_id = ""
+        robot.battery_level = 100.0
+        robot.battery_status = simulation._battery_status_for_level(robot.battery_level)
+        robot.health_status = "ok"
+        robot.health_fault = ""
+        robot.path = [dict(robot.cell)]
+        robot.planned_path = list(robot.path)
+
+    for robot in simulation.robots[3:]:
+        robot.state = "CHARGING"
+        robot.battery_level = 50.0
+        robot.battery_status = "charging"
+        robot.health_status = "charging"
+        robot.health_fault = "charging"
+
+    for index in range(5):
+        package = simulation._new_package("A", "STOW_READY", inventory_state="staged")
+        package.queue_entered_at = 0
+        simulation.waiting_inbound.append(package.id)
+        simulation._register_task(
+            TaskRecord(
+                id=f"task_store_aged_{index}",
+                type="STORE",
+                item_type="A",
+                package_id=package.id,
+                pickup_options=[{"col": 7, "row": 20 + (index % 3)}],
+                deposit_options=[{"col": 9 + index, "row": 20}],
+                created_at=simulation.current_tick + index,
+            )
+        )
+
+    for index in range(3):
+        simulation.waiting_outbound.append(simulation._new_order("A"))
+        simulation._register_task(
+            TaskRecord(
+                id=f"task_retrieve_pressure_{index}",
+                type="RETRIEVE",
+                item_type="A",
+                package_id=f"PKG-AGED-RET-{index}",
+                pickup_options=[{"col": 28, "row": 8 + index}],
+                deposit_options=[{"col": 34, "row": 8 + index}],
+                created_at=simulation.current_tick + index,
+            )
+        )
+
+    simulation.predictive_flow_control = {
+        "pressures": {
+            "storagePressure": 1.4,
+            "outboundPressure": 0.8,
+        }
+    }
+
+    assert simulation._effective_task_assignment_capacity() == 3
+
+    floors = simulation._desired_dispatch_group_floors(simulation._effective_task_assignment_capacity())
+    assert floors["store"] == 3
+    assert floors["retrieve"] == 0
+
+    simulation._assign_pending_tasks()
+
+    assigned = [task for task in simulation.tasks if task.status == "ASSIGNED"]
+    assigned_types = sorted(task.type for task in assigned)
+    assert len(assigned) == 3
+    assert assigned_types == ["STORE", "STORE", "STORE"]
+
+
+def test_safe_low_battery_robot_keeps_store_work_instead_of_charging_home() -> None:
+    simulation.reset()
+    _clear_background_workload()
+    simulation.max_tasks_in_flight = 1
+
+    robot = simulation.robots[0]
+    robot.cell = {"col": 7, "row": 20}
+    robot.path = [dict(robot.cell)]
+    robot.planned_path = list(robot.path)
+    robot.battery_level = 34.0
+    robot.battery_status = simulation._battery_status_for_level(robot.battery_level)
+    robot.health_status = "low_battery"
+    robot.health_fault = "low_battery"
+
+    for other in simulation.robots[1:]:
+        other.state = "CHARGING"
+        other.battery_status = "charging"
+
+    package = simulation._new_package("A", "STOW_READY", inventory_state="staged")
+    package.queue_entered_at = simulation.current_tick
+    simulation.stow_ready_queue.append(package.id)
+    simulation.waiting_inbound.append(package.id)
+    simulation._register_task(
+        TaskRecord(
+            id="task_safe_low_battery_store",
+            type="STORE",
+            item_type="A",
+            package_id=package.id,
+            pickup_options=[{"col": 7, "row": 20}],
+            deposit_options=[{"col": 8, "row": 20}],
+            created_at=simulation.current_tick,
+        )
+    )
+
+    simulation.control_system.fleet_dispatch_service.dispatch(simulation)
+
+    task = simulation._get_task("task_safe_low_battery_store")
+    assert task is not None
+    assert task.status == "ASSIGNED"
+    assert task.assigned_robot_id == robot.id
+    assert robot.task_id == task.id
+    assert robot.state == "TO_PICKUP"
+    assert robot.charging_assignment is None
+    assert robot.charging_queue_assignment is None
+
+
 def test_dashboard_snapshot_reports_traffic_summary_and_heatmap() -> None:
     simulation.reset()
     simulation.blocked_moves = 4
