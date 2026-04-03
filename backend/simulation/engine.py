@@ -75,9 +75,11 @@ BATTERY_CARRYING_DRAIN = 0.0
 BATTERY_BUSY_DRAIN = 0.04
 BATTERY_IDLE_DRAIN = 0.01
 BATTERY_CHARGE_RATE = 1.25
+BATTERY_TASK_CHARGE_RESERVE = 4.0
 BLOCKED_THRESHOLD_TICKS = 8
 STUCK_THRESHOLD_TICKS = 18
 DEGRADED_RECOVERY_TICKS = 120
+CHOKE_POINT_COST = 1.6
 OFFLINE_RECOVERY_TICKS = 180
 MAINTENANCE_RECOVERY_TICKS = 200
 REPLAN_MIN_INTERVAL_TICKS = 6
@@ -230,6 +232,7 @@ class RobotRecord:
     health_status: str = "ok"
     health_fault: str = ""
     blocked_ticks: int = 0
+    last_blockage_reason: str = ""
     fault_started_at: int = -1
     recovery_tick: int = -1
     maintenance_remaining_ticks: int = 0
@@ -875,14 +878,26 @@ class WarehouseSimulation:
             buffered_cells=self._dock_buffer_cell_set,
         )
 
-    def _route_avoiding_stationary_robots(self, robot: RobotRecord, goal: dict) -> list[dict]:
+    def _route_avoiding_stationary_robots_and_cells(
+        self,
+        robot: RobotRecord,
+        goal: dict,
+        blocked_cells: Optional[list[dict]] = None,
+    ) -> list[dict]:
         environment = self._planner_environment_with_stationary_robot_blocks(
             exclude_robot_id=robot.id,
             allow_support_cells=[robot.cell, goal],
         )
         environment.navigability[robot.cell["row"]][robot.cell["col"]] = True
         environment.navigability[goal["row"]][goal["col"]] = True
+        for blocked in blocked_cells or []:
+            if blocked == robot.cell or blocked == goal:
+                continue
+            environment.navigability[blocked["row"]][blocked["col"]] = False
         return self.planner.route_single_agent(robot.cell, goal, environment)
+
+    def _route_avoiding_stationary_robots(self, robot: RobotRecord, goal: dict) -> list[dict]:
+        return self._route_avoiding_stationary_robots_and_cells(robot, goal)
 
     def _one_way_aisles(self) -> list[dict]:
         return self._one_way_aisles_cache
@@ -941,7 +956,7 @@ class WarehouseSimulation:
         choke_points = choke_points or self._choke_point_set
         dock_buffer_cells = dock_buffer_cells or self._dock_buffer_cell_set
         if key in choke_points:
-            cost += 1.2
+            cost += CHOKE_POINT_COST
         if key in dock_buffer_cells:
             cost += 0.8
         # Discourage entering overloaded support/dock zones when traffic is already dense.
@@ -1054,7 +1069,11 @@ class WarehouseSimulation:
         robot.fault_started_at = -1
         robot.recovery_tick = -1
         robot.maintenance_remaining_ticks = 0
+        self._clear_robot_blockage(robot)
+
+    def _clear_robot_blockage(self, robot: RobotRecord) -> None:
         robot.blocked_ticks = 0
+        robot.last_blockage_reason = ""
 
     def _release_robot_task(self, robot: RobotRecord, reason: str) -> None:
         task = self._get_task(robot.task_id)
@@ -1062,6 +1081,7 @@ class WarehouseSimulation:
             robot.task_id = ""
             robot.current_task_started_at = -1
             robot.current_task_deadline_tick = -1
+            self._clear_robot_blockage(robot)
             return
         if robot.carrying_package_id:
             return
@@ -1074,8 +1094,37 @@ class WarehouseSimulation:
         robot.planned_path = list(robot.path)
         robot.current_task_started_at = -1
         robot.current_task_deadline_tick = -1
+        self._clear_robot_blockage(robot)
         self._request_replan(urgent=True)
         self._push_event("warning", "recovery", f"R{robot.id} released {task.type.lower()} task {task.id} ({reason})")
+
+    def _register_robot_blockage(
+        self,
+        robot: RobotRecord,
+        *,
+        reason: str,
+        heat_weight: float = 1.8,
+        preserve_move_timer: bool = True,
+    ) -> None:
+        if preserve_move_timer:
+            robot.move_timer = max(0, self._ticks_per_cell_for_robot(robot) - 1)
+        else:
+            robot.move_timer = 0
+        robot.blocked_ticks += 1
+        robot.last_blockage_reason = reason
+        self.blocked_moves += 1
+        self.wait_ticks += 1
+        self._record_traffic_heat(robot.cell, heat_weight)
+        if robot.blocked_ticks >= STUCK_THRESHOLD_TICKS:
+            if robot.task_id and not robot.carrying_package_id:
+                self._release_robot_task(robot, reason)
+            self._set_robot_health(robot, "stuck", "stuck", MAINTENANCE_RECOVERY_TICKS)
+            robot.state = "OFFLINE"
+            robot.path = [dict(robot.cell)]
+            robot.planned_path = list(robot.path)
+        elif robot.blocked_ticks >= BLOCKED_THRESHOLD_TICKS and robot.health_status == "ok":
+            self._set_robot_health(robot, "blocked", "blocked", DEGRADED_RECOVERY_TICKS)
+        self._request_replan(urgent=True)
 
     def _task_deadline_for_assignment(self, robot: RobotRecord, pickup_cell: dict, deposit_cell: dict) -> int:
         travel_ticks = (
@@ -1135,6 +1184,113 @@ class WarehouseSimulation:
 
     def _robot_home_charge_cell(self, robot: RobotRecord) -> dict:
         return dict(robot.home_cell)
+
+    def _robot_parking_cell(self, robot: RobotRecord) -> dict:
+        if not PARKING_SPOTS:
+            return dict(robot.home_cell)
+        return dict(PARKING_SPOTS[robot.id % len(PARKING_SPOTS)])
+
+    def _charging_service_cells(self) -> list[dict]:
+        return [dict(cell) for cell in self._charging_area().get("serviceCells", [])]
+
+    def _charging_queue_cells(self) -> list[dict]:
+        configured = [dict(cell) for cell in self._charging_area().get("queueCells", [])]
+        if configured:
+            return configured
+
+        derived: list[dict] = []
+        for service_cell in self._charging_service_cells():
+            queue_row = service_cell["row"] - 1
+            if queue_row < 0 or not self.navigability[queue_row][service_cell["col"]]:
+                continue
+            derived.append({"col": service_cell["col"], "row": queue_row})
+        return derived
+
+    def _charge_assignment_occupancy(
+        self,
+        *,
+        exclude_robot_id: Optional[int] = None,
+    ) -> tuple[set[tuple[int, int]], set[tuple[int, int]]]:
+        occupied_service: set[tuple[int, int]] = set()
+        occupied_queue: set[tuple[int, int]] = set()
+        for other in self.robots:
+            if exclude_robot_id is not None and other.id == exclude_robot_id:
+                continue
+            if other.state == "CHARGING":
+                occupied_service.add((other.cell["col"], other.cell["row"]))
+            if other.charging_assignment is not None:
+                occupied_service.add((other.charging_assignment["col"], other.charging_assignment["row"]))
+            if other.charging_queue_assignment is not None:
+                occupied_queue.add((other.charging_queue_assignment["col"], other.charging_queue_assignment["row"]))
+        return occupied_service, occupied_queue
+
+    def _charge_targets_for_robot(self, robot: RobotRecord) -> tuple[Optional[dict], Optional[dict]]:
+        occupied_service, occupied_queue = self._charge_assignment_occupancy(exclude_robot_id=robot.id)
+
+        service_cells = self._charging_service_cells()
+        free_service = [cell for cell in service_cells if (cell["col"], cell["row"]) not in occupied_service]
+        home_cell = self._robot_home_charge_cell(robot)
+        if free_service:
+            preferred_service = sorted(
+                free_service,
+                key=lambda cell: (
+                    0 if cell == home_cell else 1,
+                    self._step_travel_cost(robot.cell, cell),
+                    cell["row"],
+                    cell["col"],
+                ),
+            )[0]
+            return dict(preferred_service), None
+
+        queue_cells = self._charging_queue_cells()
+        free_queue = [cell for cell in queue_cells if (cell["col"], cell["row"]) not in occupied_queue]
+        if not free_queue:
+            return None, None
+        preferred_queue = sorted(
+            free_queue,
+            key=lambda cell: (
+                0 if cell["col"] == home_cell["col"] else 1,
+                self._step_travel_cost(robot.cell, cell),
+                cell["row"],
+                cell["col"],
+            ),
+        )[0]
+        return None, dict(preferred_queue)
+
+    def _nearest_charge_service_cell(self, cell: dict) -> dict:
+        service_cells = self._charging_service_cells()
+        if not service_cells:
+            return dict(cell)
+        return min(
+            service_cells,
+            key=lambda candidate: (
+                self._step_travel_cost(cell, candidate),
+                candidate["row"],
+                candidate["col"],
+            ),
+        )
+
+    def _battery_margin_after_task(self, robot: RobotRecord, pickup: dict, dropoff: dict) -> float:
+        charge_cell = self._nearest_charge_service_cell(dropoff)
+        projected_drain = (
+            self._step_travel_cost(robot.cell, pickup)
+            + self._step_travel_cost(pickup, dropoff)
+            + self._step_travel_cost(dropoff, charge_cell)
+        ) * BATTERY_MOVE_DRAIN
+        return robot.battery_level - projected_drain
+
+    def _robot_can_accept_task_before_charge(self, robot: RobotRecord, pickup: dict, dropoff: dict) -> bool:
+        if robot.health_status in {"offline", "maintenance", "stuck"}:
+            return False
+        if robot.state in {"TO_CHARGE", "CHARGING", "OFFLINE", "MAINTENANCE"}:
+            return False
+        if robot.battery_level <= BATTERY_CRITICAL_THRESHOLD:
+            return False
+        if robot.health_status != "low_battery":
+            return True
+        return self._battery_margin_after_task(robot, pickup, dropoff) >= (
+            BATTERY_CRITICAL_THRESHOLD + BATTERY_TASK_CHARGE_RESERVE
+        )
 
     def pause(self) -> None:
         self.paused = True
@@ -2372,11 +2528,16 @@ class WarehouseSimulation:
         for task in pending:
             if self.controller_delay_outbound_retrieval and task.type == "RETRIEVE":
                 continue
-            if self._active_task_count() >= self.max_tasks_in_flight:
+            if self._inflight_task_count() >= self.max_tasks_in_flight:
                 break
             idle_robots = [
                 robot for robot in self.robots
-                if robot.state == "IDLE" and not robot.task_id and self._robot_dispatchable(robot) and not self._robot_needs_charge(robot)
+                if (
+                    robot.state == "IDLE"
+                    and not robot.task_id
+                    and robot.health_status not in {"offline", "maintenance", "stuck"}
+                    and robot.battery_level > BATTERY_CRITICAL_THRESHOLD
+                )
             ]
             if not idle_robots:
                 break
@@ -2403,6 +2564,7 @@ class WarehouseSimulation:
             robot.state = "TO_PICKUP"
             robot.current_task_started_at = self.current_tick
             robot.current_task_deadline_tick = self._task_deadline_for_assignment(robot, pickup_cell, deposit_cell)
+            self._clear_robot_blockage(robot)
             if task.order_id:
                 self._mark_order_status(task.order_id, "allocated")
             claimed_cells.add((task.pickup_cell["col"], task.pickup_cell["row"]))
@@ -2426,6 +2588,171 @@ class WarehouseSimulation:
                 return True
         return False
 
+    def _nearest_choke_distance(self, cell: dict) -> int:
+        if not self._choke_point_set:
+            return GRID_WIDTH + GRID_HEIGHT
+        return min(abs(cell["col"] - col) + abs(cell["row"] - row) for col, row in self._choke_point_set)
+
+    def _hotspot_refuge_cells_near(
+        self,
+        anchor: dict,
+        *,
+        max_distance: int,
+        blocked_cells: Optional[list[dict]] = None,
+    ) -> list[dict]:
+        claimed_cells = self._claimed_task_cells()
+        support_cells = self._support_zone_cells()
+        blocked_targets = set(self._choke_point_set) | set(self._dock_buffer_cell_set) | claimed_cells | support_cells
+        blocked_targets.update((cell["col"], cell["row"]) for cell in blocked_cells or [])
+        refuge_cells: dict[tuple[int, int], dict] = {}
+
+        for dc in range(-max_distance, max_distance + 1):
+            for dr in range(-max_distance, max_distance + 1):
+                distance = abs(dc) + abs(dr)
+                if distance == 0 or distance > max_distance:
+                    continue
+                col = anchor["col"] + dc
+                row = anchor["row"] + dr
+                if not (0 <= col < GRID_WIDTH and 0 <= row < GRID_HEIGHT):
+                    continue
+                if not self.navigability[row][col]:
+                    continue
+                key = (col, row)
+                if key in blocked_targets:
+                    continue
+                refuge_cells[key] = {"col": col, "row": row}
+
+        return list(refuge_cells.values())
+
+    def _best_hotspot_refuge_path(
+        self,
+        robot: RobotRecord,
+        *,
+        max_distance: int,
+        blocked_cells: Optional[list[dict]] = None,
+    ) -> list[dict]:
+        robot_zone = self._cell_zone(robot.cell)
+        best_choice: Optional[tuple[tuple[int, int, int, int, int], list[dict]]] = None
+
+        for refuge in self._hotspot_refuge_cells_near(robot.cell, max_distance=max_distance, blocked_cells=blocked_cells):
+            if refuge == robot.cell or self._occupied_by_other(robot.id, refuge):
+                continue
+            path = self._route_avoiding_stationary_robots_and_cells(robot, refuge, blocked_cells)
+            if len(path) <= 1 or path[-1] != refuge:
+                continue
+
+            refuge_zone = self._cell_zone(refuge)
+            zone_penalty = 0 if refuge_zone == robot_zone else 1 if {robot_zone, refuge_zone} <= {"east", "support"} else 2
+            clearance_penalty = 0 if self._nearest_choke_distance(refuge) >= 2 else 1
+            ranking = (
+                clearance_penalty,
+                zone_penalty,
+                len(path),
+                refuge["row"],
+                refuge["col"],
+            )
+            if best_choice is None or ranking < best_choice[0]:
+                best_choice = (ranking, path)
+
+        return best_choice[1] if best_choice is not None else [dict(robot.cell)]
+
+    def _best_idle_hotspot_refuge_path(self, robot: RobotRecord) -> list[dict]:
+        return self._best_hotspot_refuge_path(robot, max_distance=4)
+
+    def _robot_has_active_choke_claim(self, robot: RobotRecord) -> bool:
+        if robot.state in {"OFFLINE", "MAINTENANCE"}:
+            return False
+        if robot.task_id or robot.carrying_package_id:
+            return True
+        return robot.state in {"TO_CHARGE", "CHARGING", "TO_PICKUP", "TO_DROPOFF", "PICKING", "DROPPING"}
+
+    def _hotspot_segment_id(self, cell: dict) -> Optional[str]:
+        col = cell["col"]
+        row = cell["row"]
+        if col == 34 and 6 <= row <= 22:
+            return "outbound_right_wall"
+        if col == 33 and 18 <= row <= 21:
+            return "outbound_right_wall"
+        if row == 31 and (12 <= col <= 19 or 22 <= col <= 23):
+            return "support_approach"
+        return None
+
+    def _active_hotspot_segment_owners(self, horizon: int = 6) -> dict[str, int]:
+        owners: dict[str, int] = {}
+        ordered = sorted(
+            (robot for robot in self.robots if self._robot_has_active_choke_claim(robot)),
+            key=self._robot_motion_priority_key,
+        )
+        for robot in ordered:
+            segment_ids: set[str] = set()
+            current_segment = self._hotspot_segment_id(robot.cell)
+            if current_segment:
+                segment_ids.add(current_segment)
+            for cell in robot.path[1 : horizon + 1]:
+                segment_id = self._hotspot_segment_id(cell)
+                if segment_id:
+                    segment_ids.add(segment_id)
+            for segment_id in sorted(segment_ids):
+                owners.setdefault(segment_id, robot.id)
+        return owners
+
+    def _active_choke_reservation_map(self, horizon: int = 4) -> dict[tuple[int, int], int]:
+        reservations: dict[tuple[int, int], int] = {}
+        ordered = sorted(
+            (robot for robot in self.robots if self._robot_has_active_choke_claim(robot)),
+            key=self._robot_motion_priority_key,
+        )
+        for robot in ordered:
+            choke_cells: list[dict] = []
+            if (robot.cell["col"], robot.cell["row"]) in self._choke_point_set:
+                choke_cells.append(dict(robot.cell))
+            choke_cells.extend(
+                dict(cell)
+                for cell in robot.path[1 : horizon + 1]
+                if (cell["col"], cell["row"]) in self._choke_point_set
+            )
+            for cell in choke_cells:
+                reservations.setdefault((cell["col"], cell["row"]), robot.id)
+        return reservations
+
+    def _maybe_assign_hotspot_yield_path(
+        self,
+        robot: RobotRecord,
+        *,
+        conflict_cells: list[dict],
+        yield_paths: dict[int, list[dict]],
+    ) -> None:
+        if robot.id in yield_paths:
+            return
+        related_cells = [dict(robot.cell), *[dict(cell) for cell in conflict_cells]]
+        if not any((cell["col"], cell["row"]) in self._choke_point_set for cell in related_cells):
+            return
+        backout_path = self._best_hotspot_refuge_path(robot, max_distance=5, blocked_cells=related_cells)
+        if len(backout_path) <= 1:
+            return
+        yield_paths[robot.id] = backout_path
+
+    def _evacuate_idle_hotspot_robots(self) -> None:
+        if not self._has_pending_robot_work():
+            return
+
+        idle_robots = [
+            robot for robot in self.robots
+            if not robot.task_id and robot.state == "IDLE" and robot.health_status == "ok" and not self._robot_needs_charge(robot)
+        ]
+
+        for robot in sorted(idle_robots, key=lambda entry: entry.id):
+            if (robot.cell["col"], robot.cell["row"]) not in self._choke_point_set:
+                continue
+            next_path = self._best_idle_hotspot_refuge_path(robot)
+            if len(next_path) <= 1:
+                continue
+            if robot.path != next_path:
+                robot.path = next_path
+                robot.planned_path = list(next_path)
+                robot.move_timer = max(robot.move_timer, self._ticks_per_cell_for_robot(robot) - 1)
+                self._request_replan()
+
     def _park_idle_robots(self) -> None:
         if self._has_pending_robot_work():
             return
@@ -2436,7 +2763,7 @@ class WarehouseSimulation:
         ]
 
         for robot in sorted(idle_robots, key=lambda entry: entry.id):
-            target = self._robot_home_charge_cell(robot)
+            target = self._robot_parking_cell(robot)
             if robot.cell == target:
                 if robot.path != [dict(robot.cell)]:
                     robot.path = [dict(robot.cell)]
@@ -2463,7 +2790,7 @@ class WarehouseSimulation:
             key = (nxt["col"], nxt["row"])
             cost = self.traffic_heat.get(key, 0.0)
             if key in choke_points:
-                cost += 1.2
+                cost += CHOKE_POINT_COST
             if key in dock_buffer_cells:
                 cost += 0.8
             cost += max(0, zone_load.get(self._cell_zone(nxt), 0) - 2) * 0.12
@@ -2588,7 +2915,11 @@ class WarehouseSimulation:
 
         blocked: set[int] = set()
         ready_by_id = {robot.id: robot for robot, _ in ready_moves}
+        robots_by_id = {robot.id: robot for robot in self.robots}
         priority_by_id = {robot.id: self._robot_motion_priority_key(robot) for robot, _ in ready_moves}
+        choke_reservations = self._active_choke_reservation_map()
+        segment_owners = self._active_hotspot_segment_owners()
+        yield_paths: dict[int, list[dict]] = {}
         target_winners: dict[tuple[int, int], int] = {}
         for target_key, count in target_counts.items():
             if count <= 1:
@@ -2601,14 +2932,46 @@ class WarehouseSimulation:
             target_winners[target_key] = min(contenders, key=lambda robot_id: priority_by_id[robot_id])
 
         for robot, next_cell in ready_moves:
+            target_key = (next_cell["col"], next_cell["row"])
+            current_segment = self._hotspot_segment_id(robot.cell)
+            target_segment = self._hotspot_segment_id(next_cell)
+            if target_segment is not None and target_segment != current_segment:
+                owner_id = segment_owners.get(target_segment)
+                if owner_id is not None and owner_id != robot.id:
+                    owner_robot = robots_by_id.get(owner_id)
+                    if owner_robot is not None and self._robot_motion_priority_key(owner_robot) <= priority_by_id[robot.id]:
+                        blocked.add(robot.id)
+                        self._maybe_assign_hotspot_yield_path(
+                            robot,
+                            conflict_cells=[next_cell, owner_robot.cell],
+                            yield_paths=yield_paths,
+                        )
+                        continue
+
+            reserved_owner_id = choke_reservations.get(target_key)
+            if reserved_owner_id is not None and reserved_owner_id != robot.id:
+                owner_robot = robots_by_id.get(reserved_owner_id)
+                if owner_robot is not None and self._robot_motion_priority_key(owner_robot) <= priority_by_id[robot.id]:
+                    blocked.add(robot.id)
+                    self._maybe_assign_hotspot_yield_path(
+                        robot,
+                        conflict_cells=[next_cell, owner_robot.cell],
+                        yield_paths=yield_paths,
+                    )
+                    continue
+
             if self._is_worker_priority_stop(robot, next_cell):
                 blocked.add(robot.id)
                 continue
 
-            target_key = (next_cell["col"], next_cell["row"])
             winner = target_winners.get(target_key)
             if winner is not None and winner != robot.id:
                 blocked.add(robot.id)
+                self._maybe_assign_hotspot_yield_path(
+                    robot,
+                    conflict_cells=[next_cell],
+                    yield_paths=yield_paths,
+                )
                 continue
 
             occupant_id = occupied_now.get(target_key)
@@ -2618,49 +2981,49 @@ class WarehouseSimulation:
             occupant_next = intents.get(occupant_id)
             if occupant_next is None:
                 blocked.add(robot.id)
+                occupant_robot = robots_by_id.get(occupant_id)
+                self._maybe_assign_hotspot_yield_path(
+                    robot,
+                    conflict_cells=[next_cell, occupant_robot.cell if occupant_robot is not None else next_cell],
+                    yield_paths=yield_paths,
+                )
                 continue
 
             if occupant_next["col"] == robot.cell["col"] and occupant_next["row"] == robot.cell["row"]:
-                occupant_robot = ready_by_id.get(occupant_id)
+                occupant_robot = robots_by_id.get(occupant_id)
+                blocked.add(robot.id)
+                blocked.add(occupant_id)
                 if occupant_robot is None:
-                    blocked.add(robot.id)
                     continue
                 robot_priority = priority_by_id[robot.id]
                 occupant_priority = priority_by_id[occupant_id]
-                if robot_priority < occupant_priority:
-                    blocked.add(occupant_id)
-                    blocked.add(robot.id)
-                elif occupant_priority < robot_priority:
-                    blocked.add(robot.id)
-                    blocked.add(occupant_id)
-                else:
-                    blocked.add(robot.id)
-                    blocked.add(occupant_id)
+                loser = occupant_robot if robot_priority < occupant_priority else robot
+                self._maybe_assign_hotspot_yield_path(
+                    loser,
+                    conflict_cells=[next_cell, occupant_next],
+                    yield_paths=yield_paths,
+                )
 
         for robot, next_cell in ready_moves:
             if robot.id in blocked:
+                backout_path = yield_paths.get(robot.id)
+                if backout_path is not None:
+                    if robot.path != backout_path:
+                        robot.path = backout_path
+                        robot.planned_path = list(backout_path)
+                    self._register_robot_blockage(robot, reason="yielding from choke point", heat_weight=1.4)
+                    continue
+
                 if not robot.task_id and robot.state == "IDLE":
                     robot.path = [dict(robot.cell)]
                     robot.planned_path = [dict(robot.cell)]
                     robot.move_timer = 0
-                    robot.blocked_ticks = 0
+                    self._clear_robot_blockage(robot)
                     self.wait_ticks += 1
                     self._record_traffic_heat(robot.cell, 0.9)
                     continue
 
-                robot.move_timer = max(0, self._ticks_per_cell_for_robot(robot) - 1)
-                robot.blocked_ticks += 1
-                self.blocked_moves += 1
-                self.wait_ticks += 1
-                self._record_traffic_heat(robot.cell, 1.8)
-                if robot.blocked_ticks >= STUCK_THRESHOLD_TICKS:
-                    if robot.task_id:
-                        self._release_robot_task(robot, "stuck in aisle")
-                    self._set_robot_health(robot, "stuck", "stuck", MAINTENANCE_RECOVERY_TICKS)
-                    robot.state = "OFFLINE"
-                elif robot.blocked_ticks >= BLOCKED_THRESHOLD_TICKS and robot.health_status == "ok":
-                    self._set_robot_health(robot, "blocked", "blocked", DEGRADED_RECOVERY_TICKS)
-                self._request_replan(urgent=True)
+                self._register_robot_blockage(robot, reason="stuck in aisle")
                 continue
 
             previous = dict(robot.cell)
@@ -2668,7 +3031,7 @@ class WarehouseSimulation:
             robot.path = robot.path[1:]
             robot.planned_path = list(robot.path)
             robot.move_timer = 0
-            robot.blocked_ticks = 0
+            self._clear_robot_blockage(robot)
             if robot.health_status == "blocked":
                 self._clear_robot_fault(robot)
             if previous == next_cell:
@@ -2694,10 +3057,18 @@ class WarehouseSimulation:
             if robot.state == "TO_CHARGE":
                 return
             robot.state = "IDLE"
+            self._clear_robot_blockage(robot)
             return
 
         if robot.state == "TO_PICKUP":
             if task.pickup_cell is None or robot.cell != task.pickup_cell:
+                if task.pickup_cell is not None and robot.cell != task.pickup_cell and len(robot.path) <= 1:
+                    self._register_robot_blockage(
+                        robot,
+                        reason="no path to pickup",
+                        heat_weight=1.2,
+                        preserve_move_timer=False,
+                    )
                 self._request_replan()
                 return
             robot.state = "PICKING"
@@ -2718,6 +3089,13 @@ class WarehouseSimulation:
 
         if robot.state == "TO_DROPOFF":
             if task.deposit_cell is None or robot.cell != task.deposit_cell:
+                if task.deposit_cell is not None and robot.cell != task.deposit_cell and len(robot.path) <= 1:
+                    self._register_robot_blockage(
+                        robot,
+                        reason="no path to dropoff",
+                        heat_weight=1.2,
+                        preserve_move_timer=False,
+                    )
                 self._request_replan()
                 return
             robot.state = "DROPPING"
@@ -2834,6 +3212,7 @@ class WarehouseSimulation:
         robot.planned_path = list(robot.path)
         robot.current_task_started_at = -1
         robot.current_task_deadline_tick = -1
+        self._clear_robot_blockage(robot)
         self._request_replan()
 
     # ── Fleet realism ───────────────────────────────────────────────────────
@@ -2907,7 +3286,12 @@ class WarehouseSimulation:
                 robot.battery_level = max(robot.battery_level, 65.0)
                 robot.battery_status = self._battery_status_for_level(robot.battery_level)
                 self._clear_robot_fault(robot)
-                if robot.state in {"OFFLINE", "MAINTENANCE"}:
+                if self._get_task(robot.task_id) is not None:
+                    robot.state = "TO_DROPOFF" if robot.carrying_package_id else "TO_PICKUP"
+                    robot.path = [dict(robot.cell)]
+                    robot.planned_path = list(robot.path)
+                    self._request_replan(urgent=True)
+                elif robot.state in {"OFFLINE", "MAINTENANCE"}:
                     robot.state = "IDLE"
                 self._push_event("success", "recovery", f"R{robot.id} recovered and is dispatchable again")
 
@@ -2917,10 +3301,6 @@ class WarehouseSimulation:
             if robot.health_status in {"low_battery", "charging"} or (not robot.task_id and self._robot_needs_charge(robot))
         ]
         for robot in charging_candidates:
-            charger_cell = self._robot_home_charge_cell(robot)
-            robot.charging_assignment = dict(charger_cell)
-            robot.charging_queue_assignment = None
-
             if robot.health_status == "charging" and robot.battery_level >= BATTERY_RESUME_THRESHOLD:
                 self._clear_robot_fault(robot)
                 robot.state = "IDLE"
@@ -2928,7 +3308,14 @@ class WarehouseSimulation:
                 robot.charging_queue_assignment = None
                 continue
 
-            if charger_cell and robot.cell == charger_cell:
+            if robot.task_id and robot.state not in {"TO_CHARGE", "CHARGING"}:
+                continue
+
+            charge_cell, queue_cell = self._charge_targets_for_robot(robot)
+            robot.charging_assignment = dict(charge_cell) if charge_cell is not None else None
+            robot.charging_queue_assignment = dict(queue_cell) if queue_cell is not None else None
+
+            if charge_cell is not None and robot.cell == charge_cell:
                 robot.health_status = "charging"
                 robot.health_fault = "charging"
                 robot.state = "CHARGING"
@@ -2936,7 +3323,7 @@ class WarehouseSimulation:
                 robot.planned_path = list(robot.path)
                 continue
 
-            target = charger_cell
+            target = charge_cell or queue_cell
             if target and not robot.task_id and robot.state not in {"OFFLINE", "MAINTENANCE"}:
                 next_path = self._route_avoiding_stationary_robots(robot, target)
                 if next_path:
@@ -2973,6 +3360,18 @@ class WarehouseSimulation:
             return task.pickup_cell
         if robot.state == "TO_DROPOFF":
             return task.deposit_cell
+        return None
+
+    def _robot_goal_snapshot(self, robot: RobotRecord, task: Optional[TaskRecord]) -> Optional[dict]:
+        if robot.state in {"TO_CHARGE", "CHARGING"}:
+            target = robot.charging_assignment or robot.charging_queue_assignment
+            return dict(target) if target else None
+        if task is None:
+            return None
+        if robot.state in {"TO_PICKUP", "PICKING"}:
+            return dict(task.pickup_cell) if task.pickup_cell else None
+        if robot.state in {"TO_DROPOFF", "DROPPING"}:
+            return dict(task.deposit_cell) if task.deposit_cell else None
         return None
 
     def _robot_task_type(self, robot: RobotRecord) -> str:
@@ -3020,6 +3419,8 @@ class WarehouseSimulation:
             for pickup in pickup_options:
                 pickup_cost = self._travel_cost(robot.cell, pickup)
                 for dropoff in dropoff_options:
+                    if not self._robot_can_accept_task_before_charge(robot, pickup, dropoff):
+                        continue
                     trip_cost = pickup_cost + self._travel_cost(pickup, dropoff)
                     congestion_penalty = self._cell_congestion_cost(
                         robot.cell,
@@ -3043,14 +3444,14 @@ class WarehouseSimulation:
                         dock_penalty = dock_load.get(dock_id, 0) * 0.6
                     total_cost = trip_cost + congestion_penalty + service_zone_penalty + dock_penalty + urgency_bonus
                     ranking = (
-                    round(total_cost, 3),
-                    pickup_cost,
-                    robot.id,
-                    pickup["row"],
-                    pickup["col"],
-                    dropoff["row"],
-                    dropoff["col"],
-                )
+                        round(total_cost, 3),
+                        pickup_cost,
+                        robot.id,
+                        pickup["row"],
+                        pickup["col"],
+                        dropoff["row"],
+                        dropoff["col"],
+                    )
                     if best_choice is None or ranking < best_choice[0]:
                         best_choice = (ranking, robot, dict(pickup), dict(dropoff))
 
@@ -3062,6 +3463,9 @@ class WarehouseSimulation:
 
     def _active_task_count(self) -> int:
         return sum(1 for task in self.tasks if task.status not in {"DONE", "CANCELLED"})
+
+    def _inflight_task_count(self) -> int:
+        return sum(1 for task in self.tasks if task.status == "ASSIGNED")
 
     def _register_task(self, task: "TaskRecord") -> None:
         self.tasks.append(task)
@@ -4395,14 +4799,21 @@ class WarehouseSimulation:
             if package:
                 carrying = {"id": package.id, "itemType": package.item_type}
         task = self._get_task(robot.task_id)
+        goal = self._robot_goal_snapshot(robot, task)
+        charging_target = robot.charging_assignment or robot.charging_queue_assignment
         return {
             "id": robot.id,
             "color": robot.color,
             "cell": dict(robot.cell),
+            "state": robot.state,
             "plannedPath": self._visible_path(path),
             "pixelPos": position,
             "targetPixelPos": target_pixel,
+            "assignedTaskId": robot.task_id or None,
             "task": {"type": task.type} if task else None,
+            "goalCell": dict(goal) if goal else None,
+            "blockageReason": robot.last_blockage_reason,
+            "chargingTargetCell": dict(charging_target) if charging_target else None,
             "carryingPackage": carrying,
             "batteryState": self._battery_snapshot(robot),
             "health": self._health_snapshot(robot),

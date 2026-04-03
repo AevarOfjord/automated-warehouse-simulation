@@ -219,7 +219,7 @@ ONE_WAY_AISLES = [
 # Choke points — transfer-lane entry/exit edges.
 # ---------------------------------------------------------------------------
 
-CHOKE_POINTS = [
+TRANSFER_LANE_CHOKE_POINTS = [
     {"col": 12, "row": 9},
     {"col": 12, "row": 10},
     {"col": 29, "row": 9},
@@ -228,6 +228,23 @@ CHOKE_POINTS = [
     {"col": 12, "row": 18},
     {"col": 29, "row": 17},
     {"col": 29, "row": 18},
+]
+
+OUTBOUND_HOTSPOT_CHOKE_POINTS = (
+    [{"col": 34, "row": r} for r in range(6, 23)]
+    + [{"col": 33, "row": r} for r in range(18, 22)]
+    + [{"col": 34, "row": r} for r in range(24, 28)]
+)
+
+SUPPORT_APPROACH_CHOKE_POINTS = [
+    {"col": c, "row": 31}
+    for c in list(range(12, 20)) + list(range(22, 24))
+]
+
+CHOKE_POINTS = [
+    *TRANSFER_LANE_CHOKE_POINTS,
+    *OUTBOUND_HOTSPOT_CHOKE_POINTS,
+    *SUPPORT_APPROACH_CHOKE_POINTS,
 ]
 
 # ---------------------------------------------------------------------------

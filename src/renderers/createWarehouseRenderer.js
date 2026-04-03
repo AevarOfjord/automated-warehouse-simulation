@@ -755,11 +755,10 @@ function drawCongestionHeatmap(ctx, heatmap = []) {
 function drawGoalMarkers(ctx, robots) {
   ctx.save();
   for (const robot of robots) {
-    const path = robot.plannedPath;
-    if (!path || path.length < 2) {
+    const goal = robot.goalCell ?? robot.plannedPath?.[robot.plannedPath.length - 1];
+    if (!goal) {
       continue;
     }
-    const goal = path[path.length - 1];
     const x = goal.col * GRID.CELL_SIZE + GRID.CELL_SIZE / 2;
     const y = goal.row * GRID.CELL_SIZE + GRID.CELL_SIZE / 2;
 

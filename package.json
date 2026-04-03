@@ -9,7 +9,7 @@
     "preview": "vite preview",
     "test": "node scripts/verify.mjs",
     "test:watch": "node scripts/verify.mjs",
-    "test:unit": "node --test --test-concurrency=1 src/app/createDashboardShellStore.test.js src/simulation/createSimulationStore.test.js src/renderers/createWarehouseRenderer.test.js",
+    "test:unit": "node --test --test-concurrency=1 src/app/createDashboardShellStore.test.js src/simulation/createSimulationStore.test.js src/renderers/createWarehouseRenderer.test.js src/components/robotDiagnostics.test.js",
     "bench:backend": ".venv/bin/python scripts/benchmark_backend.py",
     "bench:renderer": "node scripts/benchmark_renderer.mjs",
     "experiment:backend": ".venv/bin/python scripts/run_experiment.py"

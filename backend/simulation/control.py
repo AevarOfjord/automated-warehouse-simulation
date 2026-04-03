@@ -271,8 +271,9 @@ class FleetDispatchService:
     service_id = "fleet_dispatch_v1"
 
     def dispatch(self, simulation: WarehouseSimulation) -> None:
-        simulation._dispatch_charging_and_maintenance()
         simulation._assign_pending_tasks()
+        simulation._dispatch_charging_and_maintenance()
+        simulation._evacuate_idle_hotspot_robots()
         simulation._park_idle_robots()
 
 

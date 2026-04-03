@@ -4,6 +4,7 @@ import { createSimulationStore } from './simulation/createSimulationStore.js';
 import { SpeedControl } from './components/SpeedControl';
 import { WarehouseCanvas } from './components/WarehouseCanvas';
 import { MetricsPanel } from './components/MetricsPanel';
+import { RobotDiagnosticsPanel } from './components/RobotDiagnosticsPanel';
 import { RackStatusGrid } from './components/RackStatusGrid';
 import { EventLog } from './components/EventLog';
 import { OperationsConsole } from './components/OperationsConsole';
@@ -128,20 +129,23 @@ export default function App() {
           </section>
 
           <aside className="sidebar">
-            <MetricsPanel
-              metrics={dashboardState.metrics}
-              popularity={dashboardState.popularity}
-              primaryRacks={dashboardState.primaryRacks}
-              bufferRacks={dashboardState.bufferRacks}
-              storagePolicy={dashboardState.storagePolicy}
-              ordersSummary={dashboardState.ordersSummary}
-              stations={dashboardState.stations}
-              workers={dashboardState.workers}
-              queueAges={dashboardState.queueAges}
-              trafficSummary={dashboardState.trafficSummary}
-              safetySummary={dashboardState.safetySummary}
-              exceptionSummary={dashboardState.exceptionSummary}
-            />
+            <div className="sidebar-stack">
+              <MetricsPanel
+                metrics={dashboardState.metrics}
+                popularity={dashboardState.popularity}
+                primaryRacks={dashboardState.primaryRacks}
+                bufferRacks={dashboardState.bufferRacks}
+                storagePolicy={dashboardState.storagePolicy}
+                ordersSummary={dashboardState.ordersSummary}
+                stations={dashboardState.stations}
+                workers={dashboardState.workers}
+                queueAges={dashboardState.queueAges}
+                trafficSummary={dashboardState.trafficSummary}
+                safetySummary={dashboardState.safetySummary}
+                exceptionSummary={dashboardState.exceptionSummary}
+              />
+              <RobotDiagnosticsPanel store={store} />
+            </div>
             <EventLog events={dashboardState.eventLog} />
           </aside>
         </section>

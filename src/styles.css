@@ -202,6 +202,13 @@ canvas {
   gap: 12px;
 }
 
+.sidebar-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
 .operations-sidebar {
   min-width: 0;
 }
@@ -395,6 +402,114 @@ canvas {
 
 .metrics-copy p {
   margin: 6px 0;
+}
+
+.robot-diagnostics-panel {
+  padding: 14px;
+}
+
+.robot-diagnostics-summary {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 10px;
+  margin-top: 12px;
+}
+
+.robot-diagnostics-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 12px;
+}
+
+.robot-diagnostic-row {
+  border-radius: 14px;
+  padding: 12px;
+  background: rgba(255, 255, 255, 0.7);
+  border: 1px solid rgba(211, 200, 181, 0.74);
+}
+
+.robot-diagnostic-row.blocked {
+  border-left: 4px solid rgba(198, 106, 24, 0.7);
+}
+
+.robot-diagnostic-row.replanning {
+  border-left: 4px solid rgba(12, 68, 124, 0.7);
+}
+
+.robot-diagnostic-row.charging {
+  border-left: 4px solid rgba(35, 122, 87, 0.7);
+}
+
+.robot-diagnostic-row.faulted {
+  border-left: 4px solid rgba(181, 57, 57, 0.7);
+}
+
+.robot-diagnostic-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+}
+
+.robot-diagnostic-header strong {
+  display: block;
+}
+
+.robot-diagnostic-subtitle,
+.robot-diagnostic-row p,
+.robot-diagnostics-empty {
+  color: var(--color-muted);
+}
+
+.robot-diagnostic-subtitle {
+  display: block;
+  margin-top: 2px;
+  font-size: 0.84rem;
+}
+
+.robot-diagnostic-row p {
+  margin: 6px 0 0;
+  font-size: 0.9rem;
+}
+
+.robot-diagnostic-detail {
+  font-style: italic;
+}
+
+.robot-status-badge {
+  border-radius: 999px;
+  padding: 5px 10px;
+  font-size: 0.75rem;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.robot-status-badge.blocked {
+  background: rgba(198, 106, 24, 0.16);
+  color: var(--color-warning);
+}
+
+.robot-status-badge.replanning {
+  background: rgba(12, 68, 124, 0.12);
+  color: var(--color-primary);
+}
+
+.robot-status-badge.charging {
+  background: rgba(35, 122, 87, 0.14);
+  color: var(--color-success);
+}
+
+.robot-status-badge.faulted {
+  background: rgba(181, 57, 57, 0.16);
+  color: var(--color-danger);
+}
+
+.robot-status-badge.waiting,
+.robot-status-badge.moving,
+.robot-status-badge.idle {
+  background: rgba(26, 26, 26, 0.08);
+  color: var(--color-muted);
 }
 
 .rack-grid {
@@ -626,7 +741,8 @@ canvas {
 
   .metrics-copy,
   .metric-grid,
-  .boards-grid {
+  .boards-grid,
+  .robot-diagnostics-summary {
     grid-template-columns: 1fr;
   }
 

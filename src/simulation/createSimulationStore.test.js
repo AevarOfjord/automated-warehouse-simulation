@@ -333,6 +333,38 @@ function createDashboard() {
   };
 }
 
+function createRobotSnapshot(id, overrides = {}) {
+  return {
+    id,
+    color: '#d85a30',
+    cell: { col: 12, row: 12 },
+    state: 'IDLE',
+    plannedPath: [{ col: 12, row: 12 }],
+    pixelPos: { x: 300, y: 300 },
+    targetPixelPos: { x: 300, y: 300 },
+    assignedTaskId: null,
+    task: null,
+    goalCell: null,
+    blockageReason: '',
+    chargingTargetCell: null,
+    carryingPackage: null,
+    batteryState: {
+      levelPercent: 92,
+      status: 'ready',
+      dispatchable: true,
+      charging: false,
+    },
+    health: {
+      status: 'ok',
+      fault: '',
+      blockedTicks: 0,
+      maintenanceRemainingTicks: 0,
+      degraded: false,
+    },
+    ...overrides,
+  };
+}
+
 function createFrame(snapshotId, currentTick = snapshotId) {
   return {
     snapshotId,
@@ -340,7 +372,7 @@ function createFrame(snapshotId, currentTick = snapshotId) {
     currentTick,
     simulationSeconds: Number((currentTick / 10).toFixed(1)),
     dockModes: { 'DOCK-1': 'delivery' },
-    robots: [],
+    robots: [createRobotSnapshot(0)],
     workers: [],
     inboundQueue: [],
     inboundFlow: {
@@ -477,5 +509,107 @@ test('createSimulationStore proxies controls while reflecting health status', as
     assert.equal(store.getFrame().currentSnapshot.snapshotId, 4);
     assert.equal(store.getStatus().speed, 4);
     assert.equal(store.getStatus().paused, false);
+  });
+});
+
+test('createSimulationStore preserves robot observability fields across refresh stale rejection and replay', async () => {
+  const stalledRobot = createRobotSnapshot(0, {
+    state: 'TO_DROPOFF',
+    plannedPath: [{ col: 17, row: 17 }],
+    assignedTaskId: 'TASK-STALL',
+    task: { type: 'RETRIEVE' },
+    goalCell: { col: 15, row: 17 },
+    blockageReason: 'stuck in aisle',
+    carryingPackage: { id: 'PKG-1', itemType: 'A' },
+    batteryState: {
+      levelPercent: 41,
+      status: 'working',
+      dispatchable: true,
+      charging: false,
+    },
+    health: {
+      status: 'blocked',
+      fault: 'blocked',
+      blockedTicks: 4,
+      maintenanceRemainingTicks: 0,
+      degraded: false,
+    },
+  });
+  const staleRobot = createRobotSnapshot(0, {
+    state: 'IDLE',
+    assignedTaskId: null,
+    goalCell: null,
+    blockageReason: '',
+  });
+  const chargingRobot = createRobotSnapshot(0, {
+    state: 'TO_CHARGE',
+    plannedPath: [{ col: 16, row: 31 }],
+    assignedTaskId: null,
+    goalCell: { col: 12, row: 32 },
+    blockageReason: '',
+    chargingTargetCell: { col: 12, row: 32 },
+    batteryState: {
+      levelPercent: 18,
+      status: 'low',
+      dispatchable: false,
+      charging: false,
+    },
+    health: {
+      status: 'low_battery',
+      fault: 'low_battery',
+      blockedTicks: 0,
+      maintenanceRemainingTicks: 0,
+      degraded: false,
+    },
+  });
+
+  const firstFrame = createFrame(2, 20);
+  firstFrame.robots = [stalledRobot];
+  const secondFrame = { ...createFrame(1, 10), robots: [staleRobot] };
+  const thirdFrame = { ...createFrame(3, 30), robots: [chargingRobot] };
+  const customFetch = createRouteFetch({
+    frameQueue: [firstFrame, secondFrame, thirdFrame],
+    dashboard: createDashboard(),
+    healthQueue: [createHealth(), createHealth(), createHealth()],
+  });
+
+  await withFetch(customFetch, async () => {
+    const store = createSimulationStore();
+
+    await store.refresh();
+    let currentRobot = store.getFrame().currentSnapshot.robots[0];
+    assert.equal(currentRobot.state, 'TO_DROPOFF');
+    assert.equal(currentRobot.assignedTaskId, 'TASK-STALL');
+    assert.deepEqual(currentRobot.goalCell, { col: 15, row: 17 });
+    assert.equal(currentRobot.blockageReason, 'stuck in aisle');
+    assert.equal(currentRobot.health.blockedTicks, 4);
+
+    await store.refresh();
+    currentRobot = store.getFrame().currentSnapshot.robots[0];
+    assert.equal(store.getFrame().currentSnapshot.snapshotId, 2);
+    assert.equal(currentRobot.state, 'TO_DROPOFF');
+    assert.equal(currentRobot.blockageReason, 'stuck in aisle');
+
+    await store.refresh();
+    currentRobot = store.getFrame().currentSnapshot.robots[0];
+    assert.equal(store.getFrame().currentSnapshot.snapshotId, 3);
+    assert.equal(currentRobot.state, 'TO_CHARGE');
+    assert.deepEqual(currentRobot.goalCell, { col: 12, row: 32 });
+    assert.deepEqual(currentRobot.chargingTargetCell, { col: 12, row: 32 });
+    assert.equal(currentRobot.health.status, 'low_battery');
+
+    store.enterReplay();
+    assert.equal(store.getStatus().replayActive, true);
+    assert.equal(store.getStatus().replayLength, 2);
+
+    store.setReplayIndex(0);
+    let replayRobot = store.getFrame().currentSnapshot.robots[0];
+    assert.equal(replayRobot.state, 'TO_DROPOFF');
+    assert.equal(replayRobot.blockageReason, 'stuck in aisle');
+
+    store.setReplayIndex(1);
+    replayRobot = store.getFrame().currentSnapshot.robots[0];
+    assert.equal(replayRobot.state, 'TO_CHARGE');
+    assert.deepEqual(replayRobot.chargingTargetCell, { col: 12, row: 32 });
   });
 });

@@ -13,10 +13,11 @@ from backend.app import app, simulation
 from backend.benchmarking import benchmark_simulation
 from backend.experiments import generate_run_artifact
 from backend.simulation.control import TaskGenerationService, WarehouseControlSystem
-from backend.simulation.layout import build_navigability_grid
+from backend.simulation.layout import build_navigability_grid, build_warehouse
 from backend.simulation.engine import (
     BATTERY_CARRYING_DRAIN,
     BATTERY_MOVE_DRAIN,
+    BLOCKED_THRESHOLD_TICKS,
     CONVEYOR_TICKS_PER_CELL,
     INBOUND_CONVEYOR_TICKS_PER_CELL,
     DOCK_WORKER_MOVE_TICKS,
@@ -24,6 +25,8 @@ from backend.simulation.engine import (
     DOCK_WORKER_PLACE_TICKS,
     DOCK_WORKER_TURN_TICKS,
     LEGAL_INVENTORY_TRANSITIONS,
+    RobotRecord,
+    STUCK_THRESHOLD_TICKS,
     TaskRecord,
     TICKS_PER_CELL,
     WarehouseSimulation,
@@ -41,6 +44,41 @@ def setup_function() -> None:
 
 def teardown_function() -> None:
     simulation.close()
+
+
+def _clear_background_workload() -> None:
+    simulation.tasks.clear()
+    simulation.outbound_queue.clear()
+    simulation.waiting_outbound.clear()
+    simulation.orders.clear()
+    simulation.inbound_queue.clear()
+    simulation.staged_inbound.clear()
+    simulation.stow_queue.clear()
+    simulation.stow_ready_queue.clear()
+    simulation.waiting_inbound.clear()
+
+
+def _assign_retrieve_dropoff(robot, pickup_cell: dict, deposit_cell: dict, *, task_suffix: str) -> None:
+    package = simulation._new_package("A", "ROBOT", inventory_state="picked")
+    task = TaskRecord(
+        id=f"task_{task_suffix}_{robot.id}",
+        type="RETRIEVE",
+        item_type="A",
+        package_id=package.id,
+        pickup_cell=dict(pickup_cell),
+        deposit_cell=dict(deposit_cell),
+        assigned_robot_id=robot.id,
+        status="ASSIGNED",
+        created_at=simulation.current_tick,
+    )
+    simulation._register_task(task)
+    robot.cell = dict(pickup_cell)
+    robot.task_id = task.id
+    robot.state = "TO_DROPOFF"
+    robot.carrying_package_id = package.id
+    robot.path = [dict(pickup_cell), dict(deposit_cell)]
+    robot.planned_path = list(robot.path)
+    robot.move_timer = simulation._ticks_per_cell_for_robot(robot) - 1
 
 
 def test_health_endpoint() -> None:
@@ -64,6 +102,261 @@ def test_frame_endpoint_advances_simulation() -> None:
     assert "inboundFlow" in payload
     assert isinstance(payload["primaryRacks"], list)
     assert payload["primaryRacks"][0]["id"] == "L1R1"
+
+
+def test_frame_endpoint_exposes_robot_observability_fields() -> None:
+    simulation.tasks.clear()
+
+    task = TaskRecord(
+        id="task_frame_obs",
+        type="STORE",
+        item_type="A",
+        package_id="PKG-FRAME-OBS",
+        pickup_cell={"col": 7, "row": 20},
+        deposit_cell={"col": 10, "row": 14},
+        assigned_robot_id=0,
+        status="ASSIGNED",
+    )
+    simulation._register_task(task)
+
+    task_robot = simulation.robots[0]
+    task_robot.task_id = task.id
+    task_robot.state = "TO_PICKUP"
+    task_robot.blocked_ticks = 3
+    task_robot.last_blockage_reason = "no path to pickup"
+
+    charge_robot = simulation.robots[1]
+    charge_robot.state = "TO_CHARGE"
+    charge_robot.charging_assignment = {"col": 16, "row": 31}
+
+    response = client.get("/frame")
+    assert response.status_code == 200
+    payload = response.json()
+
+    observed_task_robot = next(entry for entry in payload["robots"] if entry["id"] == task_robot.id)
+    assert observed_task_robot["state"] == "TO_PICKUP"
+    assert observed_task_robot["assignedTaskId"] == task.id
+    assert observed_task_robot["goalCell"] == {"col": 7, "row": 20}
+    assert observed_task_robot["blockageReason"] == "no path to pickup"
+    assert observed_task_robot["chargingTargetCell"] is None
+    assert observed_task_robot["health"]["blockedTicks"] == 3
+
+    observed_charge_robot = next(entry for entry in payload["robots"] if entry["id"] == charge_robot.id)
+    assert observed_charge_robot["state"] == "TO_CHARGE"
+    assert observed_charge_robot["assignedTaskId"] is None
+    assert observed_charge_robot["goalCell"] == {"col": 16, "row": 31}
+    assert observed_charge_robot["chargingTargetCell"] == {"col": 16, "row": 31}
+    assert observed_charge_robot["blockageReason"] == ""
+
+
+def test_deterministic_stall_stress_scenario_exposes_repeated_blockage_diagnostics() -> None:
+    simulation.reset()
+    simulation.tasks.clear()
+
+    blocker = simulation.robots[0]
+    stalled = simulation.robots[1]
+
+    blocker.cell = {"col": 16, "row": 17}
+    blocker.path = [dict(blocker.cell)]
+    blocker.planned_path = list(blocker.path)
+    blocker.state = "IDLE"
+
+    package = simulation._new_package("A", "ROBOT", inventory_state="picked")
+    task = TaskRecord(
+        id="task_stall_trace",
+        type="RETRIEVE",
+        item_type="A",
+        package_id=package.id,
+        pickup_cell={"col": 17, "row": 17},
+        deposit_cell={"col": 15, "row": 17},
+        assigned_robot_id=stalled.id,
+        status="ASSIGNED",
+        created_at=simulation.current_tick,
+    )
+    simulation._register_task(task)
+
+    stalled.cell = {"col": 17, "row": 17}
+    stalled.task_id = task.id
+    stalled.state = "TO_DROPOFF"
+    stalled.carrying_package_id = package.id
+    stalled.path = [dict(stalled.cell), {"col": 16, "row": 17}, {"col": 15, "row": 17}]
+    stalled.planned_path = list(stalled.path)
+    stalled.move_timer = simulation._ticks_per_cell_for_robot(stalled) - 1
+
+    blocked_ticks_trace = []
+    state_trace = []
+    reason_trace = []
+    goal_trace = []
+
+    for tick in range(1, BLOCKED_THRESHOLD_TICKS + 1):
+        simulation.current_tick = tick
+        simulation._advance_robots()
+        snapshot = simulation.frame_snapshot()
+        observed = next(entry for entry in snapshot["robots"] if entry["id"] == stalled.id)
+        blocked_ticks_trace.append(observed["health"]["blockedTicks"])
+        state_trace.append(observed["state"])
+        reason_trace.append(observed["blockageReason"])
+        goal_trace.append(observed["goalCell"])
+
+    assert blocked_ticks_trace == list(range(1, BLOCKED_THRESHOLD_TICKS + 1))
+    assert all(state == "TO_DROPOFF" for state in state_trace)
+    assert all(reason == "stuck in aisle" for reason in reason_trace)
+    assert all(goal == {"col": 15, "row": 17} for goal in goal_trace)
+
+    final_snapshot = simulation.frame_snapshot()
+    final_robot = next(entry for entry in final_snapshot["robots"] if entry["id"] == stalled.id)
+    assert final_robot["health"]["status"] == "blocked"
+    assert final_robot["assignedTaskId"] == task.id
+    assert final_robot["goalCell"] == {"col": 15, "row": 17}
+
+    dashboard = simulation.dashboard_snapshot()
+    assert dashboard["trafficSummary"]["blockedMoves"] >= BLOCKED_THRESHOLD_TICKS
+    assert dashboard["trafficSummary"]["waitTicks"] >= BLOCKED_THRESHOLD_TICKS
+    assert any(
+        cell["col"] == stalled.cell["col"] and cell["row"] == stalled.cell["row"]
+        for cell in dashboard["congestionHeatmap"]
+    )
+
+
+def test_deterministic_right_wall_hotspot_scenario_clears_idle_blocker_without_stalling_retrieves() -> None:
+    simulation.reset()
+    _clear_background_workload()
+
+    blocker, lead, follow = simulation.robots[:3]
+
+    blocker.cell = {"col": 34, "row": 18}
+    blocker.path = [dict(blocker.cell)]
+    blocker.planned_path = list(blocker.path)
+    blocker.state = "IDLE"
+    blocker.move_timer = simulation._ticks_per_cell_for_robot(blocker) - 1
+
+    for robot in simulation.robots[3:]:
+        robot.state = "IDLE"
+        robot.task_id = ""
+        robot.path = [dict(robot.cell)]
+        robot.planned_path = list(robot.path)
+
+    for robot, cell, deposit in (
+        (lead, {"col": 33, "row": 18}, {"col": 34, "row": 18}),
+        (follow, {"col": 33, "row": 19}, {"col": 34, "row": 19}),
+    ):
+        _assign_retrieve_dropoff(robot, cell, deposit, task_suffix="right_wall")
+
+    blocker_trace = []
+    lead_blocked_trace = []
+    follow_blocked_trace = []
+
+    for tick in range(1, 8):
+        simulation.current_tick = tick
+        simulation.control_system.pre_motion_step()
+        simulation._advance_robots()
+        blocker_trace.append(dict(blocker.cell))
+        lead_blocked_trace.append(lead.blocked_ticks)
+        follow_blocked_trace.append(follow.blocked_ticks)
+
+    assert blocker_trace[0] == {"col": 34, "row": 17}
+    assert blocker_trace[-1] == {"col": 33, "row": 17}
+    assert blocker_trace[-1] not in [{"col": 34, "row": 18}, {"col": 34, "row": 19}]
+    assert (blocker_trace[-1]["col"], blocker_trace[-1]["row"]) not in simulation._choke_points()
+    assert lead.cell == {"col": 34, "row": 18}
+    assert follow.cell == {"col": 34, "row": 19}
+    assert max(lead_blocked_trace) == 0
+    assert max(follow_blocked_trace) == 0
+    assert lead.last_blockage_reason == ""
+    assert follow.last_blockage_reason == ""
+
+    dashboard = simulation.dashboard_snapshot()
+    assert dashboard["trafficSummary"]["blockedMoves"] == 0
+    assert dashboard["trafficSummary"]["waitTicks"] == 0
+
+
+def test_right_wall_multi_robot_hotspot_load_keeps_blockage_bounded() -> None:
+    simulation.reset()
+    _clear_background_workload()
+
+    blocker, lead, middle, tail, intruder = simulation.robots[:5]
+
+    blocker.cell = {"col": 34, "row": 18}
+    blocker.path = [dict(blocker.cell)]
+    blocker.planned_path = list(blocker.path)
+    blocker.state = "IDLE"
+    blocker.move_timer = simulation._ticks_per_cell_for_robot(blocker) - 1
+
+    for robot, pickup, deposit in (
+        (lead, {"col": 33, "row": 18}, {"col": 34, "row": 18}),
+        (middle, {"col": 33, "row": 19}, {"col": 34, "row": 19}),
+        (tail, {"col": 33, "row": 20}, {"col": 34, "row": 20}),
+    ):
+        _assign_retrieve_dropoff(robot, pickup, deposit, task_suffix="right_wall_load")
+
+    intruder.cell = {"col": 33, "row": 22}
+    intruder.path = [dict(intruder.cell), {"col": 34, "row": 22}]
+    intruder.planned_path = list(intruder.path)
+    intruder.state = "TO_CHARGE"
+    intruder.move_timer = simulation._ticks_per_cell_for_robot(intruder) - 1
+
+    intruder_blocked_trace = []
+
+    for tick in range(1, 10):
+        simulation.current_tick = tick
+        simulation.control_system.pre_motion_step()
+        simulation._advance_robots()
+        simulation.control_system.maybe_replan()
+        intruder_blocked_trace.append(intruder.blocked_ticks)
+
+    assert blocker.cell == {"col": 32, "row": 17}
+    assert lead.cell == {"col": 34, "row": 18}
+    assert middle.cell == {"col": 34, "row": 19}
+    assert tail.cell == {"col": 34, "row": 20}
+    assert all(robot.health_status == "ok" for robot in (blocker, lead, middle, tail, intruder))
+    assert max(intruder_blocked_trace) == 1
+    assert intruder.last_blockage_reason == "yielding from choke point"
+
+    dashboard = simulation.dashboard_snapshot()
+    assert dashboard["trafficSummary"]["blockedMoves"] == 1
+    assert dashboard["trafficSummary"]["waitTicks"] == 1
+    assert any(cell["col"] == 34 and 18 <= cell["row"] <= 20 for cell in dashboard["congestionHeatmap"])
+
+
+def test_support_boundary_load_keeps_lower_priority_robot_from_escalating() -> None:
+    simulation.reset()
+    _clear_background_workload()
+
+    owner, intruder = simulation.robots[:2]
+
+    owner.cell = {"col": 12, "row": 31}
+    owner.path = [dict(owner.cell), {"col": 13, "row": 31}, {"col": 14, "row": 31}, {"col": 15, "row": 31}]
+    owner.planned_path = list(owner.path)
+    owner.carrying_package_id = "PKG-SUPPORT-BOUND"
+    owner.state = "TO_DROPOFF"
+    owner.move_timer = simulation._ticks_per_cell_for_robot(owner) - 1
+
+    intruder.cell = {"col": 12, "row": 30}
+    intruder.path = [dict(intruder.cell), {"col": 12, "row": 31}, {"col": 13, "row": 31}]
+    intruder.planned_path = list(intruder.path)
+    intruder.state = "TO_CHARGE"
+    intruder.move_timer = simulation._ticks_per_cell_for_robot(intruder) - 1
+
+    blocked_trace = []
+    health_trace = []
+
+    for tick in range(1, 15):
+        simulation.current_tick = tick
+        simulation.control_system.pre_motion_step()
+        simulation._advance_robots()
+        simulation.control_system.maybe_replan()
+        blocked_trace.append(intruder.blocked_ticks)
+        health_trace.append(intruder.health_status)
+
+    assert owner.cell in ({"col": 13, "row": 31}, {"col": 12, "row": 31}, {"col": 12, "row": 32})
+    assert intruder.cell == {"col": 12, "row": 30}
+    assert max(blocked_trace) == 1
+    assert set(health_trace) == {"ok"}
+    assert intruder.last_blockage_reason == "yielding from choke point"
+
+    dashboard = simulation.dashboard_snapshot()
+    assert dashboard["trafficSummary"]["blockedMoves"] == 1
+    assert dashboard["trafficSummary"]["waitTicks"] == 1
 
 
 def test_frame_metadata_is_monotonic() -> None:
@@ -595,6 +888,18 @@ def test_layout_initializes_eight_unique_robot_home_cells() -> None:
     assert home_cells == {(c, 32) for c in range(12, 20)}
 
 
+def test_layout_marks_outbound_and_support_hotspots_as_chokepoints() -> None:
+    warehouse = build_warehouse()
+    choke_points = {(cell["col"], cell["row"]) for cell in warehouse["chokePoints"]}
+
+    assert (34, 6) in choke_points
+    assert (34, 18) in choke_points
+    assert (34, 27) in choke_points
+    assert (33, 19) in choke_points
+    assert (12, 31) in choke_points
+    assert (23, 31) in choke_points
+
+
 def test_ready_chain_moves_commit_together_without_false_blocking() -> None:
     simulation.reset()
     first, second = simulation.robots[:2]
@@ -661,6 +966,152 @@ def test_same_cell_conflict_gives_priority_to_robot_carrying_package() -> None:
     assert high.cell == {"col": 16, "row": 17}
     assert low.cell == {"col": 17, "row": 17}
     assert low.blocked_ticks >= 1
+
+
+def test_chokepoint_same_cell_conflict_assigns_refuge_path_to_loser() -> None:
+    simulation.reset()
+    high, low = simulation.robots[:2]
+
+    high.cell = {"col": 11, "row": 31}
+    low.cell = {"col": 13, "row": 31}
+    high.path = [dict(high.cell), {"col": 12, "row": 31}]
+    low.path = [dict(low.cell), {"col": 12, "row": 31}]
+    high.planned_path = list(high.path)
+    low.planned_path = list(low.path)
+    high.carrying_package_id = "PKG-HIGH"
+    high.state = "TO_DROPOFF"
+    low.state = "TO_CHARGE"
+    high.move_timer = simulation._ticks_per_cell_for_robot(high) - 1
+    low.move_timer = simulation._ticks_per_cell_for_robot(low) - 1
+
+    simulation._advance_robots()
+
+    assert high.cell == {"col": 12, "row": 31}
+    assert low.cell == {"col": 13, "row": 31}
+    assert low.blocked_ticks >= 1
+    assert low.last_blockage_reason == "yielding from choke point"
+    assert len(low.path) > 1
+    assert low.path[-1] != {"col": 12, "row": 31}
+    assert (low.path[-1]["col"], low.path[-1]["row"]) not in simulation._choke_points()
+
+
+def test_chokepoint_head_on_swap_assigns_backout_path_to_lower_priority_robot() -> None:
+    simulation.reset()
+    high, low = simulation.robots[:2]
+
+    high.cell = {"col": 11, "row": 31}
+    low.cell = {"col": 12, "row": 31}
+    high.path = [dict(high.cell), {"col": 12, "row": 31}]
+    low.path = [dict(low.cell), {"col": 11, "row": 31}]
+    high.planned_path = list(high.path)
+    low.planned_path = list(low.path)
+    high.carrying_package_id = "PKG-HIGH"
+    high.state = "TO_DROPOFF"
+    low.state = "TO_CHARGE"
+    high.move_timer = simulation._ticks_per_cell_for_robot(high) - 1
+    low.move_timer = simulation._ticks_per_cell_for_robot(low) - 1
+
+    simulation._advance_robots()
+
+    assert high.cell == {"col": 11, "row": 31}
+    assert low.cell == {"col": 12, "row": 31}
+    assert high.blocked_ticks >= 1
+    assert low.blocked_ticks >= 1
+    assert high.last_blockage_reason == "stuck in aisle"
+    assert low.last_blockage_reason == "yielding from choke point"
+    assert len(low.path) > 1
+    assert low.path[-1] != {"col": 11, "row": 31}
+    assert (low.path[-1]["col"], low.path[-1]["row"]) not in simulation._choke_points()
+
+
+def test_lower_priority_robot_cannot_enter_future_reserved_right_wall_choke_cell() -> None:
+    simulation.reset()
+    owner, intruder = simulation.robots[:2]
+
+    owner.cell = {"col": 33, "row": 18}
+    owner.path = [
+        dict(owner.cell),
+        {"col": 34, "row": 18},
+        {"col": 34, "row": 19},
+        {"col": 34, "row": 20},
+    ]
+    owner.planned_path = list(owner.path)
+    owner.carrying_package_id = "PKG-OWNER"
+    owner.state = "TO_DROPOFF"
+
+    intruder.cell = {"col": 33, "row": 19}
+    intruder.path = [dict(intruder.cell), {"col": 34, "row": 19}]
+    intruder.planned_path = list(intruder.path)
+    intruder.state = "TO_CHARGE"
+
+    owner.move_timer = simulation._ticks_per_cell_for_robot(owner) - 1
+    intruder.move_timer = simulation._ticks_per_cell_for_robot(intruder) - 1
+
+    simulation._advance_robots()
+
+    assert owner.cell == {"col": 34, "row": 18}
+    assert intruder.cell == {"col": 33, "row": 19}
+    assert intruder.blocked_ticks >= 1
+    assert intruder.last_blockage_reason == "yielding from choke point"
+    assert len(intruder.path) > 1
+    assert intruder.path[-1] != {"col": 34, "row": 19}
+    assert (intruder.path[-1]["col"], intruder.path[-1]["row"]) not in simulation._choke_points()
+
+
+def test_lower_priority_robot_cannot_enter_owned_right_wall_segment_at_boundary() -> None:
+    simulation.reset()
+    owner, intruder = simulation.robots[:2]
+
+    owner.cell = {"col": 34, "row": 18}
+    owner.path = [dict(owner.cell), {"col": 34, "row": 19}, {"col": 34, "row": 20}]
+    owner.planned_path = list(owner.path)
+    owner.carrying_package_id = "PKG-OWNER-SEG"
+    owner.state = "TO_DROPOFF"
+
+    intruder.cell = {"col": 33, "row": 22}
+    intruder.path = [dict(intruder.cell), {"col": 34, "row": 22}]
+    intruder.planned_path = list(intruder.path)
+    intruder.state = "TO_CHARGE"
+
+    owner.move_timer = simulation._ticks_per_cell_for_robot(owner) - 1
+    intruder.move_timer = simulation._ticks_per_cell_for_robot(intruder) - 1
+
+    simulation._advance_robots()
+
+    assert owner.cell == {"col": 34, "row": 19}
+    assert intruder.cell == {"col": 33, "row": 22}
+    assert intruder.blocked_ticks >= 1
+    assert intruder.last_blockage_reason == "yielding from choke point"
+    assert len(intruder.path) > 1
+    assert intruder.path[-1] != {"col": 34, "row": 22}
+
+
+def test_lower_priority_robot_cannot_enter_owned_support_segment_at_boundary() -> None:
+    simulation.reset()
+    owner, intruder = simulation.robots[:2]
+
+    owner.cell = {"col": 12, "row": 31}
+    owner.path = [dict(owner.cell), {"col": 13, "row": 31}, {"col": 14, "row": 31}]
+    owner.planned_path = list(owner.path)
+    owner.carrying_package_id = "PKG-SUPPORT-OWNER"
+    owner.state = "TO_DROPOFF"
+
+    intruder.cell = {"col": 12, "row": 30}
+    intruder.path = [dict(intruder.cell), {"col": 12, "row": 31}]
+    intruder.planned_path = list(intruder.path)
+    intruder.state = "TO_CHARGE"
+
+    owner.move_timer = simulation._ticks_per_cell_for_robot(owner) - 1
+    intruder.move_timer = simulation._ticks_per_cell_for_robot(intruder) - 1
+
+    simulation._advance_robots()
+
+    assert owner.cell == {"col": 13, "row": 31}
+    assert intruder.cell == {"col": 12, "row": 30}
+    assert intruder.blocked_ticks >= 1
+    assert intruder.last_blockage_reason == "yielding from choke point"
+    assert len(intruder.path) > 1
+    assert intruder.path[-1] != {"col": 12, "row": 31}
 
 
 def test_robot_must_reach_pickup_cell_before_picking() -> None:
@@ -813,7 +1264,7 @@ def test_bin_drop_into_multiple_bins_creates_store_tasks_for_available_robots() 
         simulation.loop_conveyor_slots[simulation.bin_loop_index[bin_id]] = package.id
 
     simulation._advance_loop_conveyor()
-    simulation.control_system.pre_motion_step()
+    simulation._evacuate_idle_hotspot_robots()
 
     store_tasks = [task for task in simulation.tasks if task.type == "STORE"]
     task_packages = {task.package_id for task in store_tasks}
@@ -1555,6 +2006,67 @@ def test_dispatch_prefers_lower_congestion_dropoff_option() -> None:
     assert chosen_dropoff == cool_dropoff
 
 
+def test_hotspot_choke_cells_carry_higher_congestion_cost_than_neutral_corridor_cells() -> None:
+    simulation.reset()
+    neutral_cost = simulation._cell_congestion_cost(
+        {"col": 20, "row": 16},
+        {"col": 20, "row": 16},
+        0,
+        zone_load={},
+    )
+    hotspot_cost = simulation._cell_congestion_cost(
+        {"col": 33, "row": 18},
+        {"col": 34, "row": 18},
+        0,
+        zone_load={},
+    )
+    support_cost = simulation._cell_congestion_cost(
+        {"col": 12, "row": 30},
+        {"col": 12, "row": 31},
+        0,
+        zone_load={},
+    )
+
+    assert hotspot_cost > neutral_cost
+    assert support_cost > neutral_cost
+
+
+def test_dispatch_capacity_counts_only_assigned_tasks() -> None:
+    simulation.reset()
+    simulation.tasks.clear()
+    simulation.max_tasks_in_flight = 1
+    for robot in simulation.robots[1:]:
+        robot.state = "CHARGING"
+        robot.battery_status = "charging"
+
+    simulation._register_task(
+        TaskRecord(
+            id="task_pending_1",
+            type="STORE",
+            item_type="A",
+            pickup_options=[{"col": 11, "row": 8}],
+            deposit_options=[{"col": 12, "row": 8}],
+            created_at=simulation.current_tick,
+        )
+    )
+    simulation._register_task(
+        TaskRecord(
+            id="task_pending_2",
+            type="STORE",
+            item_type="B",
+            pickup_options=[{"col": 11, "row": 10}],
+            deposit_options=[{"col": 12, "row": 10}],
+            created_at=simulation.current_tick,
+        )
+    )
+
+    simulation._assign_pending_tasks()
+
+    assert simulation._inflight_task_count() == 1
+    assert sum(1 for task in simulation.tasks if task.status == "ASSIGNED") == 1
+    assert simulation.robots[0].task_id in {"task_pending_1", "task_pending_2"}
+
+
 def test_dashboard_snapshot_reports_traffic_summary_and_heatmap() -> None:
     simulation.reset()
     simulation.blocked_moves = 4
@@ -1619,6 +2131,89 @@ def test_low_battery_robot_diverts_to_charge_and_recovers() -> None:
     simulation._dispatch_charging_and_maintenance()
     assert robot.health_status == "ok"
     assert robot.state == "IDLE"
+
+
+def test_low_battery_robot_with_safe_margin_is_assignment_feasible() -> None:
+    simulation.reset()
+    _clear_background_workload()
+
+    robot = simulation.robots[0]
+    robot.cell = {"col": 7, "row": 20}
+    robot.path = [dict(robot.cell)]
+    robot.planned_path = list(robot.path)
+    robot.battery_level = 34.0
+    robot.battery_status = simulation._battery_status_for_level(robot.battery_level)
+    robot.health_status = "low_battery"
+    robot.health_fault = "low_battery"
+
+    pickup = {"col": 7, "row": 20}
+    dropoff = {"col": 8, "row": 20}
+
+    assert simulation._robot_can_accept_task_before_charge(robot, pickup, dropoff) is True
+
+
+def test_low_battery_robot_without_safe_margin_is_not_assignment_feasible_and_gets_charge_target() -> None:
+    simulation.reset()
+    _clear_background_workload()
+
+    robot = simulation.robots[0]
+    robot.cell = {"col": 5, "row": 25}
+    robot.path = [dict(robot.cell)]
+    robot.planned_path = list(robot.path)
+    robot.battery_level = 21.0
+    robot.battery_status = simulation._battery_status_for_level(robot.battery_level)
+    robot.health_status = "low_battery"
+    robot.health_fault = "low_battery"
+
+    pickup = {"col": 28, "row": 4}
+    dropoff = {"col": 4, "row": 23}
+
+    assert simulation._robot_can_accept_task_before_charge(robot, pickup, dropoff) is False
+
+    simulation._dispatch_charging_and_maintenance()
+
+    assert robot.task_id == ""
+    assert robot.state == "TO_CHARGE"
+    assert robot.charging_assignment is not None or robot.charging_queue_assignment is not None
+
+
+def test_low_battery_robot_uses_queue_cell_when_all_chargers_are_full() -> None:
+    simulation.reset()
+    _clear_background_workload()
+
+    service_cells = simulation._charging_service_cells()
+    for robot, service_cell in zip(simulation.robots, service_cells):
+        robot.cell = dict(service_cell)
+        robot.path = [dict(robot.cell)]
+        robot.planned_path = list(robot.path)
+        robot.state = "CHARGING"
+        robot.battery_level = 50.0
+        robot.battery_status = simulation._battery_status_for_level(robot.battery_level)
+        robot.health_status = "charging"
+        robot.health_fault = "charging"
+        robot.charging_assignment = dict(service_cell)
+        robot.charging_queue_assignment = None
+
+    candidate = RobotRecord(
+        id=99,
+        color="#111111",
+        cell={"col": 30, "row": 25},
+        home_cell={"col": 12, "row": 32},
+        battery_level=18.0,
+        battery_status=simulation._battery_status_for_level(18.0),
+        health_status="low_battery",
+        health_fault="low_battery",
+        path=[{"col": 30, "row": 25}],
+        planned_path=[{"col": 30, "row": 25}],
+    )
+    simulation.robots.append(candidate)
+
+    simulation._dispatch_charging_and_maintenance()
+
+    assert candidate.state == "TO_CHARGE"
+    assert candidate.charging_assignment is None
+    assert candidate.charging_queue_assignment is not None
+    assert candidate.charging_queue_assignment["row"] == 31
 
 
 def test_support_route_avoids_stationary_robot_in_charging_row() -> None:
@@ -1708,14 +2303,64 @@ def test_idle_robots_do_not_park_while_stow_backlog_exists() -> None:
     robot.battery_status = "ready"
 
     package = simulation._new_package("A", "BIN", inventory_state="staged")
-    package.bin_id = "B1"
+    package.bin_id = "BIN-1"
     simulation.stow_ready_queue.append(package.id)
-    simulation.bin_queues["B1"] = [package.id]
+    simulation.bin_queues["BIN-1"] = [package.id]
 
     simulation._park_idle_robots()
 
     assert robot.path == [dict(robot.cell)]
     assert robot.planned_path == [dict(robot.cell)]
+
+
+def test_idle_robot_on_outbound_chokepoint_evacuates_under_pending_work() -> None:
+    simulation.reset()
+    robot = simulation.robots[0]
+    robot.cell = {"col": 34, "row": 18}
+    robot.path = [dict(robot.cell)]
+    robot.planned_path = list(robot.path)
+    robot.state = "IDLE"
+    robot.task_id = ""
+    robot.health_status = "ok"
+    robot.battery_level = 90.0
+    robot.battery_status = "ready"
+
+    package = simulation._new_package("A", "BIN", inventory_state="staged")
+    package.bin_id = "BIN-1"
+    simulation.stow_ready_queue.append(package.id)
+    simulation.bin_queues["BIN-1"] = [package.id]
+
+    simulation._evacuate_idle_hotspot_robots()
+
+    assert len(robot.path) > 1
+    assert robot.path[0] == {"col": 34, "row": 18}
+    assert (robot.path[-1]["col"], robot.path[-1]["row"]) not in simulation._choke_points()
+    assert robot.path[-1] != robot.home_cell
+
+
+def test_idle_robot_on_support_chokepoint_evacuates_under_pending_work() -> None:
+    simulation.reset()
+    robot = simulation.robots[0]
+    robot.cell = {"col": 12, "row": 31}
+    robot.path = [dict(robot.cell)]
+    robot.planned_path = list(robot.path)
+    robot.state = "IDLE"
+    robot.task_id = ""
+    robot.health_status = "ok"
+    robot.battery_level = 90.0
+    robot.battery_status = "ready"
+
+    package = simulation._new_package("A", "BIN", inventory_state="staged")
+    package.bin_id = "BIN-1"
+    simulation.stow_ready_queue.append(package.id)
+    simulation.bin_queues["BIN-1"] = [package.id]
+
+    simulation._evacuate_idle_hotspot_robots()
+
+    assert len(robot.path) > 1
+    assert robot.path[0] == {"col": 12, "row": 31}
+    assert (robot.path[-1]["col"], robot.path[-1]["row"]) not in simulation._choke_points()
+    assert robot.path[-1]["row"] != 32
 
 
 def test_faulted_robot_releases_task_and_recovers() -> None:
@@ -1756,6 +2401,141 @@ def test_faulted_robot_releases_task_and_recovers() -> None:
     assert robot.health_status == "ok"
     assert robot.state == "IDLE"
     assert simulation.metrics["failureRecoveryTime"] >= 1.0
+
+
+def test_no_path_to_pickup_escalates_to_task_release_and_offline() -> None:
+    simulation.reset()
+    simulation.tasks.clear()
+    robot = simulation.robots[0]
+    task = TaskRecord(
+        id="task_no_path",
+        type="STORE",
+        item_type="A",
+        package_id="pkg_no_path",
+        pickup_options=[{"col": 7, "row": 6}],
+        deposit_options=[{"col": 12, "row": 8}],
+        pickup_cell={"col": 7, "row": 6},
+        deposit_cell={"col": 12, "row": 8},
+        assigned_robot_id=robot.id,
+        status="ASSIGNED",
+        created_at=simulation.current_tick,
+    )
+    simulation._register_task(task)
+    robot.task_id = task.id
+    robot.state = "TO_PICKUP"
+    robot.path = [dict(robot.cell)]
+    robot.planned_path = list(robot.path)
+
+    for _ in range(STUCK_THRESHOLD_TICKS):
+        simulation._robot_tick(robot)
+
+    assert robot.state == "OFFLINE"
+    assert robot.health_status == "stuck"
+    assert robot.task_id == ""
+    assert task.status == "PENDING"
+    assert task.assigned_robot_id == -1
+
+
+def test_successful_robot_move_clears_blockage_reason_and_blocked_health() -> None:
+    simulation.reset()
+    robot = simulation.robots[0]
+    robot.cell = {"col": 10, "row": 10}
+    robot.path = [dict(robot.cell), {"col": 11, "row": 10}]
+    robot.planned_path = list(robot.path)
+    robot.move_timer = simulation._ticks_per_cell_for_robot(robot) - 1
+    robot.blocked_ticks = 4
+    robot.last_blockage_reason = "stuck in aisle"
+    robot.health_status = "blocked"
+    robot.health_fault = "blocked"
+    robot.recovery_tick = simulation.current_tick + 10
+
+    simulation._advance_robots()
+
+    assert robot.cell == {"col": 11, "row": 10}
+    assert robot.blocked_ticks == 0
+    assert robot.last_blockage_reason == ""
+    assert robot.health_status == "ok"
+    assert robot.health_fault == ""
+
+
+def test_no_path_to_dropoff_retains_payload_and_recovers_back_to_dropoff() -> None:
+    simulation.reset()
+    simulation.tasks.clear()
+    robot = simulation.robots[0]
+    package = simulation._new_package("A", "ROBOT", inventory_state="picked")
+    task = TaskRecord(
+        id="task_no_dropoff_path",
+        type="RETRIEVE",
+        item_type="A",
+        package_id=package.id,
+        pickup_cell={"col": 12, "row": 8},
+        deposit_cell={"col": 34, "row": 6},
+        assigned_robot_id=robot.id,
+        status="ASSIGNED",
+        created_at=simulation.current_tick,
+    )
+    simulation._register_task(task)
+    robot.task_id = task.id
+    robot.state = "TO_DROPOFF"
+    robot.carrying_package_id = package.id
+    robot.path = [dict(robot.cell)]
+    robot.planned_path = list(robot.path)
+
+    for _ in range(STUCK_THRESHOLD_TICKS):
+        simulation._robot_tick(robot)
+
+    assert robot.state == "OFFLINE"
+    assert robot.health_status == "stuck"
+    assert robot.task_id == task.id
+    assert robot.carrying_package_id == package.id
+    assert task.status == "ASSIGNED"
+    assert task.assigned_robot_id == robot.id
+    assert robot.last_blockage_reason == "no path to dropoff"
+
+    simulation.current_tick = robot.recovery_tick
+    simulation._recover_robots()
+
+    assert robot.health_status == "ok"
+    assert robot.state == "TO_DROPOFF"
+    assert robot.task_id == task.id
+    assert robot.carrying_package_id == package.id
+    assert robot.last_blockage_reason == ""
+
+
+def test_recovered_robot_with_payload_resumes_dropoff() -> None:
+    simulation.reset()
+    simulation.tasks.clear()
+    robot = simulation.robots[0]
+    package = simulation._new_package("A", "ROBOT", inventory_state="picked")
+    task = TaskRecord(
+        id="task_resume_dropoff",
+        type="RETRIEVE",
+        item_type="A",
+        package_id=package.id,
+        order_id="ord_resume",
+        source_slot_id="L1R1-1",
+        pickup_cell={"col": 12, "row": 8},
+        deposit_cell={"col": 34, "row": 6},
+        assigned_robot_id=robot.id,
+        status="ASSIGNED",
+        created_at=simulation.current_tick,
+    )
+    simulation._register_task(task)
+    robot.task_id = task.id
+    robot.carrying_package_id = package.id
+    robot.state = "OFFLINE"
+    robot.path = [dict(robot.cell)]
+    robot.planned_path = list(robot.path)
+    simulation._set_robot_health(robot, "stuck", "stuck", 1)
+    simulation.current_tick = robot.recovery_tick
+
+    simulation._recover_robots()
+
+    assert robot.health_status == "ok"
+    assert robot.state == "TO_DROPOFF"
+    assert robot.task_id == task.id
+    assert robot.carrying_package_id == package.id
+    assert simulation.needs_replan is True
 
 
 def test_robot_move_timing_accounts_for_payload_degradation_and_slow_zones() -> None:

@@ -336,10 +336,15 @@ class RobotModel(BaseModel):
     color: str
     cell: CellModel
     homeCell: Optional[CellModel] = None   # static, omitted from frame snapshots
+    state: str = "IDLE"
     plannedPath: list[CellModel]
     pixelPos: PixelPointModel
     targetPixelPos: PixelPointModel
+    assignedTaskId: Optional[str] = None
     task: Optional[RobotTaskModel] = None
+    goalCell: Optional[CellModel] = None
+    blockageReason: str = ""
+    chargingTargetCell: Optional[CellModel] = None
     carryingPackage: Optional[CarryingPackageModel] = None
     batteryState: BatteryStateModel
     health: RobotHealthModel
