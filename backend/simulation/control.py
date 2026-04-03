@@ -727,6 +727,7 @@ class WarehouseControlSystem:
             "stationQueues": station_queues,
             "dockOccupancy": dock_occupancy,
             "predictiveFlowControl": dict(simulation.predictive_flow_control),
+            "outboundSequencing": simulation._outbound_sequencing_summary_snapshot(),
             "openExceptions": open_exceptions,
             "resolvedExceptions": resolved_exceptions,
         }

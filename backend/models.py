@@ -230,6 +230,9 @@ class OutboundConveyorPackageModel(BaseModel):
     itemType: str
     cell: CellModel
     checkoutScanned: bool = False
+    requestState: str = ""
+    targetWorkerId: Optional[str] = None
+    targetDockId: Optional[str] = None
 
 
 class OutboundFlowModel(BaseModel):
@@ -253,6 +256,9 @@ class PackageLocationModel(BaseModel):
     inboundScanned: bool = False
     pickupConfirmed: bool = False
     checkoutScanned: bool = False
+    requestState: str = ""
+    targetDockId: str = ""
+    targetWorkerId: str = ""
     sourceTruckId: str = ""
     waveId: str = ""
 
@@ -532,6 +538,7 @@ class ControlSummaryModel(BaseModel):
     predictiveFlowControl: PredictiveFlowControlModel = Field(
         default_factory=lambda: PredictiveFlowControlModel(serviceId="predictive_flow_control_v1")
     )
+    outboundSequencing: dict[str, Any] = Field(default_factory=dict)
     openExceptions: int = 0
     resolvedExceptions: int = 0
 

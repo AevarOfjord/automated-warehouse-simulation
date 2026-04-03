@@ -119,6 +119,7 @@ class PackageRecord:
     target_dock_id: str = ""
     target_dock_cell: Optional[dict] = None
     target_worker_id: str = ""
+    request_state: str = "queued"
     source_truck_id: str = ""
     wave_id: str = ""
 
@@ -133,6 +134,7 @@ class OrderLineRecord:
     target_dock_id: str = ""
     target_dock_cell: Optional[dict] = None
     target_worker_id: str = ""
+    request_state: str = "queued"
 
 
 @dataclass
@@ -2167,8 +2169,16 @@ class WarehouseSimulation:
         if package is not None:
             package.location = "SHIPPING_WORKER"
             package.queue_entered_at = self.current_tick
+            package.request_state = "claimed_by_worker"
         worker.current_package_id = package_id
         worker.handoff_cell = self._preferred_shipping_dropoff_cell(worker)
+        if package is not None and package.order_id:
+            order = self.orders.get(package.order_id)
+            if order is not None:
+                for line in order.line_items:
+                    if line.item_type == package.item_type and line.shipped_quantity < line.quantity:
+                        line.request_state = "claimed_by_worker"
+                        break
         self._start_dock_worker_action(worker, "turn_with_package", DOCK_WORKER_TURN_TICKS)
 
     def _complete_shipping_place(self, worker: WorkerRecord) -> None:
@@ -2183,11 +2193,13 @@ class WarehouseSimulation:
         if package is None:
             return
         order_id = package.order_id
+        item_type = package.item_type
         package.location = "OUTBOUND_DOCK"
+        package.request_state = "shipped"
         self._set_package_inventory_state(package, "shipped")
         self.packages.pop(package.id, None)
         if order_id:
-            self._record_shipped_line(order_id, package.item_type)
+            self._record_shipped_line(order_id, item_type)
             if self._order_fully_shipped(order_id):
                 self._mark_order_status(order_id, "shipped")
                 order = next((entry for entry in self.outbound_queue if entry.id == order_id), None)
@@ -2196,7 +2208,7 @@ class WarehouseSimulation:
         self.metrics["outboundCompleted"] += 1
         self.metrics["workflowCounts"]["shipped"] += 1
         self.completed_outbound_ticks.append(self.current_tick)
-        self._push_event("success", "ship", f"Outbound worker placed Item {package.item_type} ({package.id}) onto the outbound dock")
+        self._push_event("success", "ship", f"Outbound worker placed Item {item_type} ({package.id}) onto the outbound dock")
 
     def _consume_conveyor_cooldown(self, direction: str) -> bool:
         attr_name = f"{direction}_conveyor_cooldown"
@@ -2211,27 +2223,19 @@ class WarehouseSimulation:
     def _inject_outbound_placement_band(self) -> None:
         if not self.outbound_conveyor_slots:
             return
-        entry_col = self.outbound_conveyor_cells[0]["col"]
-        for index, package_id in enumerate(self.outbound_placement_slots):
-            if not package_id:
-                continue
-            entry_index = next(
-                (
-                    conveyor_index
-                    for conveyor_index, cell in enumerate(self.outbound_conveyor_cells)
-                    if cell["col"] == entry_col and cell["row"] == self.outbound_placement_cells[index]["row"]
-                ),
-                None,
-            )
-            if entry_index is None or self.outbound_conveyor_slots[entry_index]:
-                continue
-            self.outbound_placement_slots[index] = ""
-            self.outbound_conveyor_slots[entry_index] = package_id
-            package = self.packages.get(package_id)
-            if package is not None:
-                package.location = "OUTBOUND_CONVEYOR"
-                package.queue_entered_at = self.current_tick
-            self._push_event("info", "outbound", f"Package {package_id} entered the outbound conveyor")
+        candidates = self._releasable_outbound_placement_candidates()
+        if not candidates:
+            return
+
+        _, index, _, entry_index, package_id = candidates[0]
+        self.outbound_placement_slots[index] = ""
+        self.outbound_conveyor_slots[entry_index] = package_id
+        package = self.packages.get(package_id)
+        if package is not None:
+            package.location = "OUTBOUND_CONVEYOR"
+            package.queue_entered_at = self.current_tick
+            package.request_state = "released_to_conveyor"
+        self._push_event("info", "outbound", f"Package {package_id} entered the outbound conveyor")
 
     def _advance_outbound_conveyor(self) -> None:
         if not self.outbound_conveyor_slots:
@@ -2430,7 +2434,9 @@ class WarehouseSimulation:
                     package.target_dock_id = line.target_dock_id
                     package.target_dock_cell = dict(line.target_dock_cell) if line.target_dock_cell else None
                     package.target_worker_id = line.target_worker_id
+                    package.request_state = "retrieving"
                 line.allocated_quantity += 1
+                line.request_state = "retrieving"
                 if order.status == "queued":
                     order.allocated_at = self.current_tick
                 self._mark_order_status(order.id, "allocated")
@@ -3297,6 +3303,8 @@ class WarehouseSimulation:
             )
         next_state = "picked" if task.type in {"RETRIEVE", "CROSS_DOCK"} else package.inventory_state
         self._set_package_inventory_state(package, next_state)
+        if task.type in {"RETRIEVE", "CROSS_DOCK"}:
+            package.request_state = "retrieving"
         robot.carrying_package_id = package.id
 
     def _complete_task(self, robot: RobotRecord, task: TaskRecord) -> None:
@@ -3338,7 +3346,15 @@ class WarehouseSimulation:
                 package.location = "OUTBOUND_PLACEMENT"
                 package.robot_id = -1
                 self._set_package_inventory_state(package, "picked")
+                package.request_state = "staged_for_release"
                 self.metrics["workflowCounts"]["picked"] += 1
+            if task.order_id:
+                order = self.orders.get(task.order_id)
+                if order is not None:
+                    for line in order.line_items:
+                        if line.item_type == task.item_type and line.shipped_quantity < line.quantity:
+                            line.request_state = "staged_for_release"
+                            break
             self._push_event(
                 "success",
                 task.type.lower(),
@@ -4568,6 +4584,7 @@ class WarehouseSimulation:
             if line.item_type != item_type or line.shipped_quantity >= line.quantity:
                 continue
             line.shipped_quantity += 1
+            line.request_state = "shipped"
             return
 
     def _order_fully_shipped(self, order_id: str) -> bool:
@@ -4874,6 +4891,9 @@ class WarehouseSimulation:
                 "inboundScanned": package.scanned,
                 "pickupConfirmed": package.pickup_confirmed,
                 "checkoutScanned": package.checkout_scanned,
+                "requestState": package.request_state,
+                "targetDockId": package.target_dock_id,
+                "targetWorkerId": package.target_worker_id,
                 "sourceTruckId": package.source_truck_id,
                 "waveId": package.wave_id,
             }
@@ -4948,6 +4968,9 @@ class WarehouseSimulation:
                     "itemType": package.item_type,
                     "cell": dict(cells[index]),
                     "checkoutScanned": package.checkout_scanned,
+                    "requestState": package.request_state,
+                    "targetWorkerId": package.target_worker_id or None,
+                    "targetDockId": package.target_dock_id or None,
                 }
             )
         return occupancy
@@ -4968,6 +4991,68 @@ class WarehouseSimulation:
             "priority": order.priority,
             "waveId": order.wave_id or None,
             "targetDockId": order.target_dock_id or None,
+        }
+
+    def _outbound_sequencing_summary_snapshot(self) -> dict[str, Any]:
+        lines: list[dict[str, Any]] = []
+        dock_states: list[dict[str, Any]] = []
+
+        for order in self.outbound_queue:
+            for line in order.line_items:
+                lines.append(
+                    {
+                        "orderId": order.id,
+                        "itemType": line.item_type,
+                        "dockId": line.target_dock_id or order.target_dock_id or "",
+                        "targetWorkerId": line.target_worker_id or "",
+                        "requestState": line.request_state,
+                        "requested": line.request_state in {
+                            "requested",
+                            "retrieving",
+                            "staged_for_release",
+                            "released_to_conveyor",
+                            "claimed_by_worker",
+                        },
+                        "released": line.request_state in {"released_to_conveyor", "claimed_by_worker", "shipped"},
+                        "claimed": line.request_state in {"claimed_by_worker", "shipped"},
+                    }
+                )
+
+        releasable_ids = {package_id for _, _, _, _, package_id in self._releasable_outbound_placement_candidates()}
+        active_docks = {
+            order.target_dock_id
+            for order in self.outbound_queue
+            if order.target_dock_id
+        } | {
+            dock["id"]
+            for dock in self._docks_for_role("shipping")
+            if self.dock_modes.get(dock["id"]) == "pickup"
+        }
+        for dock_id in sorted(active_docks):
+            dock_lines = [line for line in lines if line["dockId"] == dock_id]
+            staged_packages = [
+                package for package in self.packages.values()
+                if package.location == "OUTBOUND_PLACEMENT" and package.target_dock_id == dock_id
+            ]
+            dock_states.append(
+                {
+                    "dockId": dock_id,
+                    "activeRequestSlots": sum(1 for line in dock_lines if line["requestState"] in {
+                        "requested",
+                        "retrieving",
+                        "staged_for_release",
+                        "released_to_conveyor",
+                    }),
+                    "stagedPackageCount": len(staged_packages),
+                    "releasablePackageCount": sum(1 for package in staged_packages if package.id in releasable_ids),
+                    "blockedBySequence": any(package.id not in releasable_ids for package in staged_packages),
+                }
+            )
+
+        return {
+            "policy": "strict_jit_v1",
+            "lines": lines,
+            "dockStates": dock_states,
         }
 
     def _rack_snapshot(self, rack: dict) -> dict:
@@ -5386,6 +5471,72 @@ class WarehouseSimulation:
             for worker in self.workers
         )
 
+    def _package_held_or_claimed_by_shipping_worker(self, package_id: str) -> bool:
+        if not package_id:
+            return False
+        return any(
+            worker.station_type == "shipping"
+            and (worker.current_work_id == package_id or worker.current_package_id == package_id)
+            for worker in self.workers
+        )
+
+    def _shipping_workers_for_dock(self, dock_id: str) -> list[WorkerRecord]:
+        workers = [worker for worker in self._shipping_workers() if worker.dock_id == dock_id]
+        workers.sort(key=lambda worker: min((cell["col"] for cell in worker.dropoff_cells), default=9999))
+        return workers
+
+    def _preferred_request_dropoff_cell(self, worker: WorkerRecord, current_cell: Optional[dict]) -> dict:
+        if current_cell is not None and any(cell == current_cell for cell in worker.dropoff_cells):
+            return dict(current_cell)
+        return dict(worker.dropoff_cells[0])
+
+    def _package_for_order_line(self, order_id: str, line: OrderLineRecord) -> Optional[PackageRecord]:
+        for package in self.packages.values():
+            if package.order_id == order_id and package.item_type == line.item_type and package.inventory_state != "shipped":
+                return package
+        return None
+
+    def _line_request_state(self, order: OrderRecord, line: OrderLineRecord) -> str:
+        if line.shipped_quantity >= line.quantity:
+            return "shipped"
+
+        package = self._package_for_order_line(order.id, line)
+        if package is not None:
+            if self._package_held_or_claimed_by_shipping_worker(package.id):
+                return "claimed_by_worker"
+            if package.location == "OUTBOUND_CONVEYOR":
+                return "released_to_conveyor"
+            if package.location == "OUTBOUND_PLACEMENT":
+                return "staged_for_release"
+            if package.location == "ROBOT" or self._task_exists_for_package(package.id):
+                return "retrieving"
+
+        if line.target_worker_id and line.target_dock_cell is not None:
+            return "requested"
+        return "queued"
+
+    def _set_line_request_state(self, order: OrderRecord, line: OrderLineRecord, state: str) -> None:
+        line.request_state = state
+        package = self._package_for_order_line(order.id, line)
+        if package is not None:
+            package.request_state = state
+
+    def _line_holds_active_request_slot(self, state: str) -> bool:
+        return state in {"requested", "retrieving", "staged_for_release", "released_to_conveyor"}
+
+    def _worker_has_outstanding_released_package(self, worker_id: str) -> bool:
+        if not worker_id:
+            return False
+        for package in self.packages.values():
+            if package.target_worker_id != worker_id:
+                continue
+            if package.location == "OUTBOUND_CONVEYOR":
+                return True
+        worker = next((entry for entry in self._shipping_workers() if entry.id == worker_id), None)
+        if worker is None:
+            return False
+        return bool(worker.current_work_id or worker.current_package_id)
+
     def _ordered_outbound_dropoff_cells(self) -> list[dict]:
         self._refresh_dock_modes()
         pickup_docks = [dock for dock in self._docks_for_role("shipping") if self.dock_modes.get(dock["id"]) == "pickup"]
@@ -5408,55 +5559,125 @@ class WarehouseSimulation:
             if not dock_id:
                 for line in order.line_items:
                     self._clear_outbound_line_target(line)
+                    self._set_line_request_state(order, line, "queued")
                 continue
             order.target_dock_id = dock_id
             orders_by_dock.setdefault(dock_id, []).append(order)
 
         for dock_id, orders in orders_by_dock.items():
-            dock = next((entry for entry in self._docks_for_role("shipping") if entry["id"] == dock_id), None)
-            if dock is None:
+            workers = self._shipping_workers_for_dock(dock_id)
+            if not workers:
                 for order in orders:
                     for line in order.line_items:
                         self._clear_outbound_line_target(line)
+                        self._set_line_request_state(order, line, "queued")
                 continue
-            ordered_cells = [dict(cell) for cell in dock["handoffCells"]]
-            valid_keys = {(cell["col"], cell["row"]) for cell in ordered_cells}
-            request_window = len(ordered_cells)
-            pending_lines: list[tuple[OrderRecord, OrderLineRecord]] = []
+
+            active_slot_worker_ids: set[str] = set()
+            queued_lines: list[tuple[OrderRecord, OrderLineRecord]] = []
+
             for order in orders:
                 for line in order.line_items:
-                    if line.shipped_quantity >= line.quantity:
-                        self._clear_outbound_line_target(line)
-                        continue
-                    pending_lines.append((order, line))
+                    state = self._line_request_state(order, line)
+                    worker = next((entry for entry in workers if entry.id == line.target_worker_id), None)
 
-            assigned_keys: set[tuple[int, int]] = set()
-            for index, (order, line) in enumerate(pending_lines):
-                if index >= request_window:
+                    if state == "shipped":
+                        self._clear_outbound_line_target(line)
+                        self._set_line_request_state(order, line, "shipped")
+                        continue
+
+                    if state == "claimed_by_worker":
+                        if worker is not None:
+                            line.target_dock_id = dock_id
+                            line.target_dock_cell = self._preferred_request_dropoff_cell(worker, line.target_dock_cell)
+                            line.target_worker_id = worker.id
+                        self._set_line_request_state(order, line, "claimed_by_worker")
+                        self._sync_outbound_package_targets(order.id, line)
+                        continue
+
+                    if self._line_holds_active_request_slot(state) and worker is not None:
+                        line.target_dock_id = dock_id
+                        line.target_dock_cell = self._preferred_request_dropoff_cell(worker, line.target_dock_cell)
+                        line.target_worker_id = worker.id
+                        active_slot_worker_ids.add(worker.id)
+                        self._set_line_request_state(order, line, state)
+                        self._sync_outbound_package_targets(order.id, line)
+                        continue
+
                     self._clear_outbound_line_target(line)
-                    continue
-                current_key = (
-                    (line.target_dock_cell["col"], line.target_dock_cell["row"])
-                    if line.target_dock_cell is not None
-                    else None
-                )
-                if current_key in assigned_keys or current_key not in valid_keys:
-                    chosen = next(
-                        (
-                            dict(cell)
-                            for cell in ordered_cells
-                            if (cell["col"], cell["row"]) not in assigned_keys
-                        ),
-                        dict(ordered_cells[min(len(assigned_keys), len(ordered_cells) - 1)]),
-                    )
-                else:
-                    chosen = dict(line.target_dock_cell)
-                worker = self._worker_for_dropoff_cell(chosen)
-                line.target_dock_cell = dict(chosen)
+                    self._set_line_request_state(order, line, "queued")
+                    queued_lines.append((order, line))
+
+            free_workers = [worker for worker in workers if worker.id not in active_slot_worker_ids]
+            for (order, line), worker in zip(queued_lines, free_workers):
                 line.target_dock_id = dock_id
-                line.target_worker_id = worker.id if worker is not None else ""
-                assigned_keys.add((chosen["col"], chosen["row"]))
+                line.target_worker_id = worker.id
+                line.target_dock_cell = self._preferred_request_dropoff_cell(worker, line.target_dock_cell)
+                self._set_line_request_state(order, line, "requested")
                 self._sync_outbound_package_targets(order.id, line)
+
+        active_order_ids = {order.id for order in self.outbound_queue}
+        for package in self.packages.values():
+            if package.order_id and package.order_id not in active_order_ids and package.inventory_state != "shipped":
+                package.request_state = "queued"
+
+    def _requested_line_rank(self, order_id: str, item_type: str, worker_id: str) -> int:
+        rank = 0
+        for order in self.outbound_queue:
+            for line in order.line_items:
+                if line.target_worker_id != worker_id or line.request_state not in {
+                    "requested",
+                    "retrieving",
+                    "staged_for_release",
+                    "released_to_conveyor",
+                    "claimed_by_worker",
+                }:
+                    continue
+                if order.id == order_id and line.item_type == item_type:
+                    return rank
+                rank += 1
+        return 10_000
+
+    def _releasable_outbound_placement_candidates(self) -> list[tuple[int, int, int, int, str]]:
+        candidates: list[tuple[int, int, int, int, str]] = []
+        entry_col = self.outbound_conveyor_cells[0]["col"] if self.outbound_conveyor_cells else -1
+        for index, package_id in enumerate(self.outbound_placement_slots):
+            if not package_id:
+                continue
+            package = self.packages.get(package_id)
+            if (
+                package is None
+                or package.request_state != "staged_for_release"
+                or not package.target_worker_id
+                or not package.target_dock_id
+            ):
+                continue
+            if self._worker_has_outstanding_released_package(package.target_worker_id):
+                continue
+            entry_index = next(
+                (
+                    conveyor_index
+                    for conveyor_index, cell in enumerate(self.outbound_conveyor_cells)
+                    if cell["col"] == entry_col and cell["row"] == self.outbound_placement_cells[index]["row"]
+                ),
+                None,
+            )
+            if entry_index is None or self.outbound_conveyor_slots[entry_index]:
+                continue
+            request_rank = self._requested_line_rank(package.order_id, package.item_type, package.target_worker_id)
+            if request_rank >= 10_000:
+                continue
+            candidates.append(
+                (
+                    request_rank,
+                    index,
+                    package.queue_entered_at,
+                    entry_index,
+                    package.id,
+                )
+            )
+        candidates.sort()
+        return candidates
 
     def _assigned_dock_for_wave(self, wave_id: str) -> str:
         if not wave_id:

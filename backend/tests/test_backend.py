@@ -1859,27 +1859,129 @@ def test_outbound_retrieve_requests_are_limited_to_current_ship_dock_window() ->
     simulation._generate_retrieve_tasks()
 
     requested_lines = [order.line_items[0] for order in orders]
-    assert [line.target_worker_id for line in requested_lines[:4]] == [
+    assert [line.target_worker_id for line in requested_lines[:2]] == [
         "worker-ship-1a",
-        "worker-ship-1a",
-        "worker-ship-1b",
         "worker-ship-1b",
     ]
-    assert [line.target_dock_cell for line in requested_lines[:4]] == [
+    assert [line.target_dock_cell for line in requested_lines[:2]] == [
         {"col": 26, "row": 29},
-        {"col": 27, "row": 29},
         {"col": 28, "row": 29},
-        {"col": 29, "row": 29},
     ]
-    assert requested_lines[4].target_worker_id == ""
-    assert requested_lines[4].target_dock_cell is None
-    assert {task.order_id for task in simulation.tasks if task.type == "RETRIEVE"} == {order.id for order in orders[:4]}
+    assert all(line.target_worker_id == "" for line in requested_lines[2:])
+    assert all(line.target_dock_cell is None for line in requested_lines[2:])
+    assert {task.order_id for task in simulation.tasks if task.type == "RETRIEVE"} == {order.id for order in orders[:2]}
+    assert requested_lines[0].request_state == "retrieving"
+    assert requested_lines[1].request_state == "retrieving"
+    assert requested_lines[2].request_state == "queued"
 
     requested_lines[0].shipped_quantity = requested_lines[0].quantity
     simulation._refresh_outbound_line_targets()
 
-    assert requested_lines[4].target_worker_id == "worker-ship-1a"
-    assert requested_lines[4].target_dock_cell == {"col": 26, "row": 29}
+    assert requested_lines[2].target_worker_id == "worker-ship-1a"
+    assert requested_lines[2].target_dock_cell == {"col": 26, "row": 29}
+    assert requested_lines[2].request_state == "requested"
+    assert requested_lines[3].target_worker_id == ""
+
+
+def test_shipping_worker_claim_opens_next_request_slot_for_same_worker() -> None:
+    simulation.reset()
+    simulation.tasks.clear()
+    simulation.outbound_queue.clear()
+    simulation.waiting_outbound.clear()
+    simulation.orders.clear()
+
+    stored_items = list(dict.fromkeys(
+        slot["itemType"]
+        for rack in simulation.primary_racks
+        for slot in rack["slots"]
+        if slot["packageId"]
+    ))[:3]
+    assert len(stored_items) == 3
+
+    orders = []
+    for item_type in stored_items:
+        order = simulation._new_order(item_type)
+        order.wave_id = "WAVE-TEST"
+        order.target_dock_id = "SHIP-1"
+        simulation.outbound_queue.append(order)
+        orders.append(order)
+
+    simulation._refresh_outbound_line_targets()
+    first_line, second_line, third_line = [order.line_items[0] for order in orders]
+    assert first_line.target_worker_id == "worker-ship-1a"
+    assert second_line.target_worker_id == "worker-ship-1b"
+    assert third_line.target_worker_id == ""
+
+    claimed_pkg = simulation._new_package(first_line.item_type, "OUTBOUND_CONVEYOR", inventory_state="picked")
+    claimed_pkg.order_id = orders[0].id
+    claimed_pkg.target_dock_id = "SHIP-1"
+    claimed_pkg.target_worker_id = "worker-ship-1a"
+    claimed_pkg.target_dock_cell = {"col": 26, "row": 29}
+    claimed_pkg.request_state = "released_to_conveyor"
+    worker = next(entry for entry in simulation.workers if entry.id == "worker-ship-1a")
+    worker.current_work_id = claimed_pkg.id
+    worker.current_action = "pick_package"
+
+    simulation._refresh_outbound_line_targets()
+
+    assert first_line.request_state == "claimed_by_worker"
+    assert third_line.target_worker_id == "worker-ship-1a"
+    assert third_line.target_dock_cell == {"col": 26, "row": 29}
+    assert third_line.request_state == "requested"
+
+
+def test_unrequested_staged_package_does_not_release_to_outbound_conveyor() -> None:
+    simulation.reset()
+    simulation.tasks.clear()
+    simulation.outbound_queue.clear()
+    simulation.waiting_outbound.clear()
+    simulation.orders.clear()
+    simulation.outbound_placement_slots = [""] * len(simulation.outbound_placement_slots)
+    simulation.outbound_conveyor_slots = [""] * len(simulation.outbound_conveyor_slots)
+
+    stored_items = list(dict.fromkeys(
+        slot["itemType"]
+        for rack in simulation.primary_racks
+        for slot in rack["slots"]
+        if slot["packageId"]
+    ))[:3]
+    assert len(stored_items) == 3
+
+    orders = []
+    for item_type in stored_items:
+        order = simulation._new_order(item_type)
+        order.wave_id = "WAVE-TEST"
+        order.target_dock_id = "SHIP-1"
+        simulation.outbound_queue.append(order)
+        orders.append(order)
+
+    simulation._refresh_outbound_line_targets()
+    future_line = orders[2].line_items[0]
+    assert future_line.target_worker_id == ""
+
+    staged_pkg = simulation._new_package(future_line.item_type, "OUTBOUND_PLACEMENT", inventory_state="picked")
+    staged_pkg.order_id = orders[2].id
+    staged_pkg.target_dock_id = "SHIP-1"
+    staged_pkg.target_worker_id = "worker-ship-1a"
+    staged_pkg.target_dock_cell = {"col": 26, "row": 29}
+    staged_pkg.request_state = "staged_for_release"
+    simulation.outbound_placement_slots[0] = staged_pkg.id
+
+    simulation._inject_outbound_placement_band()
+
+    assert simulation.outbound_placement_slots[0] == staged_pkg.id
+    assert staged_pkg.id not in simulation.outbound_conveyor_slots
+
+
+def test_control_summary_reports_outbound_sequencing_state() -> None:
+    simulation.reset()
+
+    payload = simulation.dashboard_snapshot()
+    sequencing = payload["controlSummary"]["outboundSequencing"]
+
+    assert sequencing["policy"] == "strict_jit_v1"
+    assert "dockStates" in sequencing
+    assert "lines" in sequencing
 
 
 def test_dashboard_snapshot_exposes_phase4_outbound_flow_state() -> None:
