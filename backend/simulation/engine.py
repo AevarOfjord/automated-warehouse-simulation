@@ -2414,6 +2414,8 @@ class WarehouseSimulation:
             for line in order.line_items:
                 if line.allocated_quantity >= line.quantity:
                     continue
+                if not line.target_worker_id or line.target_dock_cell is None:
+                    continue
                 slot = self._find_item_slot(line.item_type)
                 if not slot:
                     self._ensure_waiting_outbound(order)
@@ -5394,26 +5396,51 @@ class WarehouseSimulation:
             cells.extend(dict(cell) for cell in dock["handoffCells"])
         return cells
 
+    def _clear_outbound_line_target(self, line: OrderLineRecord) -> None:
+        line.target_dock_cell = None
+        line.target_dock_id = ""
+        line.target_worker_id = ""
+
     def _refresh_outbound_line_targets(self) -> None:
+        orders_by_dock: dict[str, list[OrderRecord]] = {}
         for order in self.outbound_queue:
             dock_id = order.target_dock_id or self._assigned_dock_for_wave(order.wave_id) or self._default_shipping_dock_id()
             if not dock_id:
+                for line in order.line_items:
+                    self._clear_outbound_line_target(line)
                 continue
             order.target_dock_id = dock_id
+            orders_by_dock.setdefault(dock_id, []).append(order)
+
+        for dock_id, orders in orders_by_dock.items():
             dock = next((entry for entry in self._docks_for_role("shipping") if entry["id"] == dock_id), None)
             if dock is None:
+                for order in orders:
+                    for line in order.line_items:
+                        self._clear_outbound_line_target(line)
                 continue
             ordered_cells = [dict(cell) for cell in dock["handoffCells"]]
+            valid_keys = {(cell["col"], cell["row"]) for cell in ordered_cells}
+            request_window = len(ordered_cells)
+            pending_lines: list[tuple[OrderRecord, OrderLineRecord]] = []
+            for order in orders:
+                for line in order.line_items:
+                    if line.shipped_quantity >= line.quantity:
+                        self._clear_outbound_line_target(line)
+                        continue
+                    pending_lines.append((order, line))
+
             assigned_keys: set[tuple[int, int]] = set()
-            for line in order.line_items:
-                if line.shipped_quantity >= line.quantity:
+            for index, (order, line) in enumerate(pending_lines):
+                if index >= request_window:
+                    self._clear_outbound_line_target(line)
                     continue
                 current_key = (
                     (line.target_dock_cell["col"], line.target_dock_cell["row"])
                     if line.target_dock_cell is not None
                     else None
                 )
-                if current_key in assigned_keys or current_key not in {(cell["col"], cell["row"]) for cell in ordered_cells}:
+                if current_key in assigned_keys or current_key not in valid_keys:
                     chosen = next(
                         (
                             dict(cell)

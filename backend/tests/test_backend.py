@@ -1832,6 +1832,56 @@ def test_retrieve_tasks_use_outbound_conveyor_placement_band() -> None:
     assert package.target_dock_cell == {"col": 26, "row": 29}
 
 
+def test_outbound_retrieve_requests_are_limited_to_current_ship_dock_window() -> None:
+    simulation.reset()
+    simulation.tasks.clear()
+    simulation.outbound_queue.clear()
+    simulation.waiting_outbound.clear()
+    simulation.orders.clear()
+
+    stored_items = list(dict.fromkeys(
+        slot["itemType"]
+        for rack in simulation.primary_racks
+        for slot in rack["slots"]
+        if slot["packageId"]
+    ))[:5]
+    assert len(stored_items) == 5
+
+    orders = []
+    for item_type in stored_items:
+        order = simulation._new_order(item_type)
+        order.wave_id = "WAVE-TEST"
+        order.target_dock_id = "SHIP-1"
+        simulation.outbound_queue.append(order)
+        orders.append(order)
+
+    simulation._refresh_outbound_line_targets()
+    simulation._generate_retrieve_tasks()
+
+    requested_lines = [order.line_items[0] for order in orders]
+    assert [line.target_worker_id for line in requested_lines[:4]] == [
+        "worker-ship-1a",
+        "worker-ship-1a",
+        "worker-ship-1b",
+        "worker-ship-1b",
+    ]
+    assert [line.target_dock_cell for line in requested_lines[:4]] == [
+        {"col": 26, "row": 29},
+        {"col": 27, "row": 29},
+        {"col": 28, "row": 29},
+        {"col": 29, "row": 29},
+    ]
+    assert requested_lines[4].target_worker_id == ""
+    assert requested_lines[4].target_dock_cell is None
+    assert {task.order_id for task in simulation.tasks if task.type == "RETRIEVE"} == {order.id for order in orders[:4]}
+
+    requested_lines[0].shipped_quantity = requested_lines[0].quantity
+    simulation._refresh_outbound_line_targets()
+
+    assert requested_lines[4].target_worker_id == "worker-ship-1a"
+    assert requested_lines[4].target_dock_cell == {"col": 26, "row": 29}
+
+
 def test_dashboard_snapshot_exposes_phase4_outbound_flow_state() -> None:
     simulation.reset()
     package = simulation._new_package("A", "OUTBOUND_PLACEMENT", inventory_state="picked")
