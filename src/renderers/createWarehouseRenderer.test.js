@@ -84,8 +84,16 @@ function createDashboardState() {
       },
       chargingArea: {
         label: 'Charging',
-        cells: [{ col: 12, row: 32 }, { col: 13, row: 32 }, { col: 14, row: 32 }, { col: 15, row: 32 }],
-        serviceCells: [{ col: 12, row: 32 }, { col: 13, row: 32 }, { col: 14, row: 32 }, { col: 15, row: 32 }],
+        cells: [
+          { col: 12, row: 26 }, { col: 12, row: 25 }, { col: 12, row: 24 }, { col: 12, row: 23 },
+          { col: 15, row: 26 }, { col: 15, row: 25 }, { col: 15, row: 24 }, { col: 15, row: 23 },
+          { col: 18, row: 26 }, { col: 18, row: 25 }, { col: 18, row: 24 }, { col: 18, row: 23 },
+        ],
+        serviceCells: [
+          { col: 12, row: 26 }, { col: 12, row: 25 }, { col: 12, row: 24 }, { col: 12, row: 23 },
+          { col: 15, row: 26 }, { col: 15, row: 25 }, { col: 15, row: 24 }, { col: 15, row: 23 },
+          { col: 18, row: 26 }, { col: 18, row: 25 }, { col: 18, row: 24 }, { col: 18, row: 23 },
+        ],
         queueCells: [],
       },
       maintenanceArea: {
@@ -97,7 +105,7 @@ function createDashboardState() {
       oneWayAisles: [{ row: 7, colStart: 9, colEnd: 26, direction: 'west' }],
       chokePoints: [{ col: 9, row: 7 }],
       slowZones: [],
-      parkingSpots: [{ col: 13, row: 32 }, { col: 14, row: 32 }],
+      parkingSpots: [{ col: 12, row: 26 }, { col: 12, row: 25 }],
       conveyors: [
         {
           id: 'CONV-INBOUND',

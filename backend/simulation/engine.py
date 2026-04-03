@@ -18,7 +18,20 @@ from .scenarios import scenario_profile
 
 
 ITEM_TYPES = ["A", "B", "C", "D", "E", "F", "G", "H", "I", "J"]
-ROBOT_COLORS = ["#d85a30", "#1d9e75", "#4c49c9", "#b5397b", "#0f6f8f", "#cc7a22", "#2277a3", "#7b4db3", "#2f8c4f", "#a34258"]
+ROBOT_COLORS = [
+    "#d85a30",
+    "#1d9e75",
+    "#4c49c9",
+    "#b5397b",
+    "#0f6f8f",
+    "#cc7a22",
+    "#2277a3",
+    "#7b4db3",
+    "#2f8c4f",
+    "#a34258",
+    "#2f6ec8",
+    "#8e5d2a",
+]
 POPULARITY = {"A": 40, "B": 90, "C": 40, "D": 91, "E": 83, "F": 85, "G": 73, "H": 10, "I": 7, "J": 55}
 INVENTORY_STATES = ("received", "staged", "stored", "reserved", "picked", "packed", "shipped", "awaiting_inspection")
 LEGAL_INVENTORY_TRANSITIONS: dict[str, frozenset[str]] = {
@@ -1193,9 +1206,7 @@ class WarehouseSimulation:
         return dict(robot.home_cell)
 
     def _robot_parking_cell(self, robot: RobotRecord) -> dict:
-        if not PARKING_SPOTS:
-            return dict(robot.home_cell)
-        return dict(PARKING_SPOTS[robot.id % len(PARKING_SPOTS)])
+        return dict(robot.home_cell)
 
     def _charging_service_cells(self) -> list[dict]:
         return [dict(cell) for cell in self._charging_area().get("serviceCells", [])]
@@ -1207,10 +1218,11 @@ class WarehouseSimulation:
 
         derived: list[dict] = []
         for service_cell in self._charging_service_cells():
-            queue_row = service_cell["row"] - 1
-            if queue_row < 0 or not self.navigability[queue_row][service_cell["col"]]:
+            queue_col = service_cell["col"] - 1
+            queue_row = service_cell["row"]
+            if queue_col < 0 or not self.navigability[queue_row][queue_col]:
                 continue
-            derived.append({"col": service_cell["col"], "row": queue_row})
+            derived.append({"col": queue_col, "row": queue_row})
         return derived
 
     def _charge_assignment_occupancy(
@@ -1234,51 +1246,27 @@ class WarehouseSimulation:
     def _charge_targets_for_robot(self, robot: RobotRecord) -> tuple[Optional[dict], Optional[dict]]:
         occupied_service, occupied_queue = self._charge_assignment_occupancy(exclude_robot_id=robot.id)
 
-        service_cells = self._charging_service_cells()
-        free_service = [cell for cell in service_cells if (cell["col"], cell["row"]) not in occupied_service]
         home_cell = self._robot_home_charge_cell(robot)
-        if free_service:
-            preferred_service = sorted(
-                free_service,
-                key=lambda cell: (
-                    0 if cell == home_cell else 1,
-                    self._step_travel_cost(robot.cell, cell),
-                    cell["row"],
-                    cell["col"],
-                ),
-            )[0]
-            return dict(preferred_service), None
+        if (home_cell["col"], home_cell["row"]) not in occupied_service:
+            return dict(home_cell), None
 
-        queue_cells = self._charging_queue_cells()
-        free_queue = [cell for cell in queue_cells if (cell["col"], cell["row"]) not in occupied_queue]
-        if not free_queue:
-            return None, None
-        preferred_queue = sorted(
-            free_queue,
-            key=lambda cell: (
-                0 if cell["col"] == home_cell["col"] else 1,
-                self._step_travel_cost(robot.cell, cell),
-                cell["row"],
-                cell["col"],
-            ),
-        )[0]
-        return None, dict(preferred_queue)
+        queue_cell = {"col": home_cell["col"] - 1, "row": home_cell["row"]}
+        if (
+            queue_cell["col"] >= 0
+            and self.navigability[queue_cell["row"]][queue_cell["col"]]
+            and (queue_cell["col"], queue_cell["row"]) not in occupied_queue
+        ):
+            return None, queue_cell
+        return None, None
 
-    def _nearest_charge_service_cell(self, cell: dict) -> dict:
-        service_cells = self._charging_service_cells()
-        if not service_cells:
-            return dict(cell)
-        return min(
-            service_cells,
-            key=lambda candidate: (
-                self._step_travel_cost(cell, candidate),
-                candidate["row"],
-                candidate["col"],
-            ),
-        )
+    def _nearest_charge_service_cell(self, robot: RobotRecord, cell: dict) -> dict:
+        home_cell = self._robot_home_charge_cell(robot)
+        if self._charging_service_cells():
+            return home_cell
+        return dict(cell)
 
     def _battery_margin_after_task(self, robot: RobotRecord, pickup: dict, dropoff: dict) -> float:
-        charge_cell = self._nearest_charge_service_cell(dropoff)
+        charge_cell = self._nearest_charge_service_cell(robot, dropoff)
         projected_drain = (
             self._step_travel_cost(robot.cell, pickup)
             + self._step_travel_cost(pickup, dropoff)

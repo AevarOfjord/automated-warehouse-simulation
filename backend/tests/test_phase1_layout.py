@@ -176,11 +176,16 @@ def test_18_generic_bins_with_capacity_3() -> None:
 
 
 def test_charging_row_8_spots() -> None:
-    assert len(PARKING_SPOTS) == 8
-    assert len(CHARGING_AREA["serviceCells"]) == 8
+    dedicated_cells = {
+        (12, 26), (12, 25), (12, 24), (12, 23),
+        (15, 26), (15, 25), (15, 24), (15, 23),
+        (18, 26), (18, 25), (18, 24), (18, 23),
+    }
+    assert len(PARKING_SPOTS) == 12
+    assert len(CHARGING_AREA["serviceCells"]) == 12
     assert len(CHARGING_AREA["queueCells"]) == 0
-    assert {(cell["col"], cell["row"]) for cell in CHARGING_AREA["cells"]} == {(c, 26) for c in range(12, 20)}
-    assert {(cell["col"], cell["row"]) for cell in PARKING_SPOTS} == {(c, 26) for c in range(12, 20)}
+    assert {(cell["col"], cell["row"]) for cell in CHARGING_AREA["cells"]} == dedicated_cells
+    assert {(cell["col"], cell["row"]) for cell in PARKING_SPOTS} == dedicated_cells
 
 
 def test_maintenance_2_spots_with_2_col_gap() -> None:

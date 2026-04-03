@@ -167,13 +167,28 @@ SHIPPING_DOCKS = [
 TRUCK_DOCKS = RECEIVING_DOCKS + SHIPPING_DOCKS
 
 # ---------------------------------------------------------------------------
-# Charging / home row — 8 spots between receiving and shipping docks.
+# Charging / home cells — 12 dedicated spots in three vertical stacks.
 # ---------------------------------------------------------------------------
+
+CHARGE_HOME_CELLS = [
+    {"col": 12, "row": 26},
+    {"col": 12, "row": 25},
+    {"col": 12, "row": 24},
+    {"col": 12, "row": 23},
+    {"col": 15, "row": 26},
+    {"col": 15, "row": 25},
+    {"col": 15, "row": 24},
+    {"col": 15, "row": 23},
+    {"col": 18, "row": 26},
+    {"col": 18, "row": 25},
+    {"col": 18, "row": 24},
+    {"col": 18, "row": 23},
+]
 
 CHARGING_AREA = {
     "label": "Charging",
-    "cells": [{"col": c, "row": 26} for c in range(12, 20)],
-    "serviceCells": [{"col": c, "row": 26} for c in range(12, 20)],
+    "cells": deepcopy(CHARGE_HOME_CELLS),
+    "serviceCells": deepcopy(CHARGE_HOME_CELLS),
     "queueCells": [],
 }
 
@@ -189,10 +204,10 @@ MAINTENANCE_AREA = {
 }
 
 # ---------------------------------------------------------------------------
-# Parking / robot home spots — aligned with charging service cells.
+# Parking / robot home spots — identical to dedicated charging service cells.
 # ---------------------------------------------------------------------------
 
-PARKING_SPOTS = [{"col": c, "row": 26} for c in range(12, 20)]
+PARKING_SPOTS = deepcopy(CHARGE_HOME_CELLS)
 
 # ---------------------------------------------------------------------------
 # Receiving staging — internal queue state only; no dedicated floor strip.
@@ -237,8 +252,11 @@ OUTBOUND_HOTSPOT_CHOKE_POINTS = (
 )
 
 SUPPORT_APPROACH_CHOKE_POINTS = [
-    {"col": c, "row": 25}
-    for c in list(range(12, 20)) + list(range(22, 24))
+    *({"col": c, "row": 25} for c in list(range(12, 20)) + list(range(22, 24))),
+    *({"col": 11, "row": row} for row in range(23, 27)),
+    *({"col": 14, "row": row} for row in range(23, 27)),
+    *({"col": 17, "row": row} for row in range(23, 27)),
+    {"col": 21, "row": 26},
 ]
 
 CHOKE_POINTS = [

@@ -34,6 +34,10 @@ export const COLORS = {
   robot5: '#CC7A22',
   robot6: '#2277A3',
   robot7: '#7B4DB3',
+  robot8: '#2F8C4F',
+  robot9: '#A34258',
+  robot10: '#2F6EC8',
+  robot11: '#8E5D2A',
 };
 
 export const ITEM_COLORS = {
@@ -58,6 +62,10 @@ export const ROBOT_COLORS = [
   COLORS.robot5,
   COLORS.robot6,
   COLORS.robot7,
+  COLORS.robot8,
+  COLORS.robot9,
+  COLORS.robot10,
+  COLORS.robot11,
 ];
 
 export function darken(hexColor, amount = 0.2) {

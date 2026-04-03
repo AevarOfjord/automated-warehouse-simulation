@@ -399,8 +399,8 @@ class CorridorPlanner:
             "west_hub": {"col": 11, "row": 20},
             "central_hub": {"col": 20, "row": 20},
             "east_hub": {"col": 30, "row": 20},
-            "support_left": {"col": 11, "row": 31},
-            "support_right": {"col": 24, "row": 31},
+            "support_left": {"col": 11, "row": 25},
+            "support_right": {"col": 24, "row": 25},
             "right_wall_top": {"col": 33, "row": 18},
             "right_wall_bottom": {"col": 33, "row": 21},
         }

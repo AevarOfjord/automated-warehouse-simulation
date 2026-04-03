@@ -545,9 +545,9 @@ test('createSimulationStore preserves robot observability fields across refresh 
     state: 'TO_CHARGE',
     plannedPath: [{ col: 16, row: 31 }],
     assignedTaskId: null,
-    goalCell: { col: 12, row: 32 },
+    goalCell: { col: 12, row: 26 },
     blockageReason: '',
-    chargingTargetCell: { col: 12, row: 32 },
+    chargingTargetCell: { col: 12, row: 26 },
     batteryState: {
       levelPercent: 18,
       status: 'low',
@@ -594,8 +594,8 @@ test('createSimulationStore preserves robot observability fields across refresh 
     currentRobot = store.getFrame().currentSnapshot.robots[0];
     assert.equal(store.getFrame().currentSnapshot.snapshotId, 3);
     assert.equal(currentRobot.state, 'TO_CHARGE');
-    assert.deepEqual(currentRobot.goalCell, { col: 12, row: 32 });
-    assert.deepEqual(currentRobot.chargingTargetCell, { col: 12, row: 32 });
+    assert.deepEqual(currentRobot.goalCell, { col: 12, row: 26 });
+    assert.deepEqual(currentRobot.chargingTargetCell, { col: 12, row: 26 });
     assert.equal(currentRobot.health.status, 'low_battery');
 
     store.enterReplay();
@@ -610,6 +610,6 @@ test('createSimulationStore preserves robot observability fields across refresh 
     store.setReplayIndex(1);
     replayRobot = store.getFrame().currentSnapshot.robots[0];
     assert.equal(replayRobot.state, 'TO_CHARGE');
-    assert.deepEqual(replayRobot.chargingTargetCell, { col: 12, row: 32 });
+    assert.deepEqual(replayRobot.chargingTargetCell, { col: 12, row: 26 });
   });
 });
