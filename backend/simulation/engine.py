@@ -12,7 +12,7 @@ from .layout import (
     EXCEPTION_STATION,
     build_buffer_racks, build_navigability_grid, build_primary_racks, build_warehouse,
 )
-from .planner import PlanPathsRequest, PlannerConfig, PlannerEnvironment, PlannerTrafficState, RollingHorizonPlanner
+from .planner import PlanPathsRequest, PlannerEnvironment, PlannerTrafficState
 from .policies import policy_bundle
 from .scenarios import scenario_profile
 
@@ -436,6 +436,8 @@ class WarehouseSimulation:
         self.controller_prefer_store_tasks = False
         self.controller_prefer_retrieve_tasks = False
         self.predictive_flow_control: dict[str, Any] = {}
+        self.dispatch_strategy_config: dict[str, Any] = {}
+        self.traffic_strategy_config: dict[str, Any] = {}
         self.staged_inbound: list[str] = []
         self.stow_queue: list[str] = []
         self.stow_ready_queue: list[str] = []
@@ -542,13 +544,14 @@ class WarehouseSimulation:
         self._dock_cell_to_id: dict[tuple[int, int], str] = {}
         self._active_tasks_by_package_id: dict[str, str] = {}
         self._active_tasks_by_order_id: dict[str, set[str]] = {}
-        if not hasattr(self, "planner"):
-            self.planner = RollingHorizonPlanner(PlannerConfig(planning_window=120, commit_horizon=12))
         self.snapshot_counter = snapshot_counter
         self.control_system.attach(self)
         self._build_slot_index()
         self._build_traffic_index()
         self.control_system.reset_state()
+        if hasattr(self, "planner"):
+            self.planner.close()
+        self.planner = self.control_system.build_planner()
 
         self._seed_shift_schedule()
         self._seed_initial_state()
@@ -569,6 +572,8 @@ class WarehouseSimulation:
         self.storage_policy_interval_ticks = self.policy_bundle.storage_policy_interval_ticks
         self.dock_approach_limit = min(self.scenario_profile.dock_approach_limit, self.policy_bundle.dock_approach_limit)
         self.control_system.reset_state()
+        self.planner.close()
+        self.planner = self.control_system.build_planner()
         self._request_replan(urgent=True)
 
     def scenario_snapshot(self) -> dict[str, Any]:
@@ -1715,6 +1720,7 @@ class WarehouseSimulation:
         if not self.loop_conveyor_slots:
             return
 
+        dropped_into_bin = False
         for index, package_id in list(enumerate(self.loop_conveyor_slots)):
             if not package_id:
                 continue
@@ -1733,7 +1739,11 @@ class WarehouseSimulation:
                     self._set_package_inventory_state(package, "staged")
                 self._enqueue_package(self.stow_ready_queue, package.id)
                 self.metrics["workflowCounts"]["stowReady"] += 1
+                dropped_into_bin = True
             self._push_event("info", "inbound", f"Package {package_id} dropped into {current_bin_id}")
+
+        if dropped_into_bin:
+            self._generate_store_tasks()
 
         if "" not in self.loop_conveyor_slots:
             return
@@ -2671,6 +2681,42 @@ class WarehouseSimulation:
     def _best_idle_hotspot_refuge_path(self, robot: RobotRecord) -> list[dict]:
         return self._best_hotspot_refuge_path(robot, max_distance=4)
 
+    def _preferred_idle_hotspot_clear_path(self, robot: RobotRecord) -> list[dict]:
+        col = robot.cell["col"]
+        row = robot.cell["row"]
+        if col == 34 and 7 <= row <= 21:
+            lateral_exit = {"col": 33, "row": row}
+            if self.navigability[lateral_exit["row"]][lateral_exit["col"]] and not self._occupied_by_other(robot.id, lateral_exit):
+                exit_two = {"col": 32, "row": row}
+                if self.navigability[exit_two["row"]][exit_two["col"]] and not self._occupied_by_other(robot.id, exit_two):
+                    return [dict(robot.cell), lateral_exit, exit_two]
+                return [dict(robot.cell), lateral_exit]
+            for step in (-1, 1):
+                mid = {"col": 34, "row": row + step}
+                exit_one = {"col": 33, "row": row + step}
+                exit_two = {"col": 32, "row": row + step}
+                if not (0 <= mid["row"] < GRID_HEIGHT):
+                    continue
+                if not self.navigability[mid["row"]][mid["col"]]:
+                    continue
+                if not self.navigability[exit_one["row"]][exit_one["col"]]:
+                    continue
+                if not self.navigability[exit_two["row"]][exit_two["col"]]:
+                    continue
+                if self._occupied_by_other(robot.id, mid) or self._occupied_by_other(robot.id, exit_one) or self._occupied_by_other(robot.id, exit_two):
+                    continue
+                return [dict(robot.cell), mid, exit_one, exit_two]
+            for step in (-1, 1):
+                candidate = {"col": col, "row": row + step}
+                if not (0 <= candidate["row"] < GRID_HEIGHT):
+                    continue
+                if not self.navigability[candidate["row"]][candidate["col"]]:
+                    continue
+                if self._occupied_by_other(robot.id, candidate):
+                    continue
+                return [dict(robot.cell), candidate]
+        return [dict(robot.cell)]
+
     def _robot_has_active_choke_claim(self, robot: RobotRecord) -> bool:
         if robot.state in {"OFFLINE", "MAINTENANCE"}:
             return False
@@ -2690,6 +2736,7 @@ class WarehouseSimulation:
         return None
 
     def _active_hotspot_segment_owners(self, horizon: int = 6) -> dict[str, int]:
+        horizon = int(self.traffic_strategy_config.get("segmentReservationHorizon", horizon) or horizon)
         owners: dict[str, int] = {}
         ordered = sorted(
             (robot for robot in self.robots if self._robot_has_active_choke_claim(robot)),
@@ -2709,6 +2756,7 @@ class WarehouseSimulation:
         return owners
 
     def _active_choke_reservation_map(self, horizon: int = 4) -> dict[tuple[int, int], int]:
+        horizon = int(self.traffic_strategy_config.get("chokeCellReservationHorizon", horizon) or horizon)
         reservations: dict[tuple[int, int], int] = {}
         ordered = sorted(
             (robot for robot in self.robots if self._robot_has_active_choke_claim(robot)),
@@ -2829,7 +2877,9 @@ class WarehouseSimulation:
         for robot in sorted(idle_robots, key=lambda entry: entry.id):
             if (robot.cell["col"], robot.cell["row"]) not in self._choke_point_set:
                 continue
-            next_path = self._best_idle_hotspot_refuge_path(robot)
+            next_path = self._preferred_idle_hotspot_clear_path(robot)
+            if len(next_path) <= 1:
+                next_path = self._best_idle_hotspot_refuge_path(robot)
             if len(next_path) <= 1:
                 continue
             if robot.path != next_path:
@@ -3595,12 +3645,14 @@ class WarehouseSimulation:
         return counts
 
     def _effective_task_assignment_capacity(self) -> int:
+        reserve_threshold = int(self.dispatch_strategy_config.get("chargeReserveSlotThreshold", 2) or 2)
+        reserve_slots = int(self.dispatch_strategy_config.get("chargeReserveSlots", 1) or 1)
         charge_pressure = sum(
             1
             for robot in self.robots
             if not robot.task_id and robot.health_status == "low_battery"
         )
-        reserved_charge_slots = 1 if charge_pressure >= 2 else 0
+        reserved_charge_slots = reserve_slots if charge_pressure >= reserve_threshold else 0
         return max(1, self.max_tasks_in_flight - reserved_charge_slots)
 
     def _desired_dispatch_group_floors(self, effective_capacity: int) -> dict[str, int]:
@@ -3613,11 +3665,14 @@ class WarehouseSimulation:
         predictive_pressures = self.predictive_flow_control.get("pressures", {})
         storage_pressure = float(predictive_pressures.get("storagePressure", 0.0) or 0.0)
         outbound_pressure = float(predictive_pressures.get("outboundPressure", 0.0) or 0.0)
+        store_floor_bias = int(self.dispatch_strategy_config.get("storeFloorBias", 0) or 0)
+        retrieve_floor_bias = int(self.dispatch_strategy_config.get("retrieveFloorBias", 0) or 0)
         favor_store_floor = False
         favor_retrieve_floor = False
 
         if storage_backlog > 0:
             floors["store"] = 2 if self.controller_prefer_store_tasks or storage_backlog >= max(3, outbound_backlog + 1) else 1
+            floors["store"] += store_floor_bias
             favor_store_floor = (
                 self.controller_prefer_store_tasks
                 or storage_pressure >= max(outbound_pressure, 1.05)
@@ -3628,6 +3683,7 @@ class WarehouseSimulation:
                 floors["store"] = max(floors["store"], 3)
         if outbound_backlog > 0:
             floors["retrieve"] = 2 if self.controller_prefer_retrieve_tasks or outbound_backlog >= max(3, storage_backlog + 1) else 1
+            floors["retrieve"] += retrieve_floor_bias
             favor_retrieve_floor = (
                 self.controller_prefer_retrieve_tasks
                 or outbound_pressure >= max(storage_pressure, 1.05)

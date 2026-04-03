@@ -10,7 +10,7 @@ This plan breaks the warehouse robot-control overhaul into sequential phases and
 
 The purpose is not to cosmetically tune robot motion. The purpose is to improve realistic warehouse behavior under load by fixing control correctness first, then relieving hotspot traffic, then reworking charging and dispatch balance, then replacing weak conflict handling, and finally upgrading the control architecture.
 
-**Active phase:** Phase 5
+**Active phase:** Complete
 
 ## 2. Current System Diagnosis
 
@@ -359,6 +359,34 @@ Move from heuristic traffic behavior to a clearer control stack.
 - Core dispatch, traffic, and recovery decisions are separated and testable
 - Scenario experiments can compare policy choices without editing engine internals
 - Load behavior improves in a measurable, repeatable way rather than through visual tuning
+
+### Phase 5 Status
+
+Phase 5 is complete.
+
+- control orchestration now uses explicit internal managers for:
+  - workload
+  - dispatch
+  - charge
+  - recovery
+  - planner construction
+- existing policy IDs now resolve to real dispatch and traffic strategy metadata instead of functioning only as decorative labels
+- dispatch and traffic strategies now feed live control parameters into the engine for:
+  - dispatch floor bias
+  - charge reserve behavior
+  - segment reservation horizon
+  - choke-cell reservation horizon
+- planner creation is now routed through a planner manager and a planner facade instead of direct engine-local planner instantiation
+- the planner facade now performs distinct:
+  - corridor waypoint planning for hotspot corridors
+  - local path planning for each route leg
+- benchmark output now exposes planner-strategy and split corridor/local planning metrics for experiment comparison
+- control-summary output now exposes the new internal manager and strategy IDs without breaking the existing contract
+- backend regression coverage now proves:
+  - Phase 1 through Phase 4 behavior remains intact
+  - manager/planner metadata is present in the backend contract
+  - benchmark output exposes comparable planner metrics
+  - the full backend test suite passes after the architecture refactor
 
 ## 5. Acceptance Metrics
 

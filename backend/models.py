@@ -509,6 +509,15 @@ class ControlSummaryModel(BaseModel):
     stationSchedulingService: str
     exceptionHandlingService: str
     predictiveFlowControlService: str = ""
+    workloadManagerService: str = ""
+    dispatcherService: str = ""
+    dispatcherStrategyId: str = ""
+    plannerService: str = ""
+    plannerStrategyId: str = ""
+    chargeManagerService: str = ""
+    chargeStrategyId: str = ""
+    recoveryManagerService: str = ""
+    trafficStrategyId: str = ""
     currentScenarioId: str = ""
     currentScenarioLabel: str = ""
     currentPolicyId: str = ""

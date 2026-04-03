@@ -413,6 +413,12 @@ def test_dashboard_endpoint_contains_metrics_and_events() -> None:
     assert len(payload["warehouse"]["shippingDocks"]) == 2
     assert payload["controlSummary"]["taskGenerationService"] == "task_generation_v1"
     assert payload["controlSummary"]["predictiveFlowControlService"] == "predictive_flow_control_v1"
+    assert payload["controlSummary"]["workloadManagerService"] == "workload_manager_v1"
+    assert payload["controlSummary"]["dispatcherService"] == "dispatcher_v1"
+    assert payload["controlSummary"]["plannerService"] == "planner_manager_v1"
+    assert payload["controlSummary"]["chargeManagerService"] == "charge_manager_v1"
+    assert payload["controlSummary"]["recoveryManagerService"] == "recovery_manager_v1"
+    assert payload["controlSummary"]["plannerStrategyId"].startswith("planner_hierarchical_")
     assert payload["controlSummary"]["currentScenarioId"] == "normal_day"
     assert payload["controlSummary"]["currentPolicyId"] == "balanced"
     assert payload["controlSummary"]["zonePolicies"]
@@ -548,6 +554,9 @@ def test_backend_benchmark_report_is_structurally_deterministic() -> None:
     assert first["simulation"]["finalTick"] == second["simulation"]["finalTick"] == 29
     assert first["simulation"]["measuredTicks"] == second["simulation"]["measuredTicks"] == 24
     assert first["planning"]["calls"] == second["planning"]["calls"]
+    assert first["planning"]["plannerStrategyId"].startswith("planner_hierarchical_")
+    assert first["planning"]["corridorCalls"] >= 0
+    assert first["planning"]["localCalls"] >= 0
     assert first["frame"]["averageBytes"] == second["frame"]["averageBytes"]
     assert first["dashboard"]["averageBytes"] == second["dashboard"]["averageBytes"]
     assert first["frame"]["averageSnapshotMs"] >= 0
@@ -569,6 +578,9 @@ def test_backend_benchmark_script_emits_parseable_json() -> None:
     assert payload["frame"]["averageBytes"] > 0
     assert payload["dashboard"]["averageBytes"] > 0
     assert payload["planning"]["calls"] >= 0
+    assert payload["planning"]["plannerStrategyId"].startswith("planner_hierarchical_")
+    assert "corridorAverageMs" in payload["planning"]
+    assert "localAverageMs" in payload["planning"]
 
 
 def test_stress_capacity_script_emits_parseable_json() -> None:

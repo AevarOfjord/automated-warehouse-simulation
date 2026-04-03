@@ -72,6 +72,7 @@ def benchmark_simulation(
 
         benchmark_elapsed_ms = (time.perf_counter_ns() - benchmark_started_ns) / 1_000_000
         measured_ticks = measured_steps * ticks_per_step
+        planner_metrics = simulation.planner.metrics_snapshot()
 
         return {
             "seed": seed,
@@ -88,10 +89,17 @@ def benchmark_simulation(
                 "benchmarkElapsedMs": benchmark_elapsed_ms,
             },
             "planning": {
+                "plannerStrategyId": planner_metrics.planner_strategy_id,
                 "calls": len(planning_durations_ms),
                 "averageMs": mean(planning_durations_ms) if planning_durations_ms else 0.0,
                 "maxMs": max(planning_durations_ms, default=0.0),
                 "totalMs": sum(planning_durations_ms),
+                "corridorCalls": planner_metrics.corridor_calls,
+                "corridorAverageMs": planner_metrics.corridor_average_ms,
+                "corridorMaxMs": planner_metrics.corridor_max_ms,
+                "localCalls": planner_metrics.local_calls,
+                "localAverageMs": planner_metrics.local_average_ms,
+                "localMaxMs": planner_metrics.local_max_ms,
             },
             "frame": {
                 "averageBytes": mean(frame_sizes) if frame_sizes else 0.0,

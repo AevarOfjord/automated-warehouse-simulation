@@ -10,6 +10,7 @@ import shlex
 import subprocess
 import sys
 import sysconfig
+import time
 from typing import Callable, Optional
 
 from .pathfinding import a_star, prioritized_plan
@@ -56,6 +57,17 @@ class PlanPathsResult:
     committed_paths: dict[int, list[dict]]
     conflicts_resolved: int
     total_nodes: int
+
+
+@dataclass(frozen=True)
+class PlannerMetricsSnapshot:
+    planner_strategy_id: str
+    corridor_calls: int = 0
+    corridor_average_ms: float = 0.0
+    corridor_max_ms: float = 0.0
+    local_calls: int = 0
+    local_average_ms: float = 0.0
+    local_max_ms: float = 0.0
 
 
 def _encode_path(path: list[dict]) -> str:
@@ -128,6 +140,9 @@ class FleetPlanner:
 
     def close(self) -> None:
         return None
+
+    def metrics_snapshot(self) -> PlannerMetricsSnapshot:
+        return PlannerMetricsSnapshot(planner_strategy_id=self.__class__.__name__)
 
 
 class PythonRollingHorizonPlanner(FleetPlanner):
@@ -376,3 +391,282 @@ class RollingHorizonPlanner(FleetPlanner):
 
     def close(self) -> None:
         self.impl.close()
+
+
+class CorridorPlanner:
+    def __init__(self) -> None:
+        self.hubs = {
+            "west_hub": {"col": 11, "row": 20},
+            "central_hub": {"col": 20, "row": 20},
+            "east_hub": {"col": 30, "row": 20},
+            "support_left": {"col": 11, "row": 31},
+            "support_right": {"col": 24, "row": 31},
+            "right_wall_top": {"col": 33, "row": 18},
+            "right_wall_bottom": {"col": 33, "row": 21},
+        }
+        self.graph = {
+            "west_hub": {"central_hub", "support_left"},
+            "central_hub": {"west_hub", "east_hub"},
+            "east_hub": {"central_hub", "right_wall_top", "right_wall_bottom", "support_right"},
+            "support_left": {"west_hub", "support_right"},
+            "support_right": {"support_left", "east_hub"},
+            "right_wall_top": {"east_hub", "right_wall_bottom"},
+            "right_wall_bottom": {"east_hub", "right_wall_top"},
+        }
+
+    def _is_navigable(self, cell: dict, environment: PlannerEnvironment) -> bool:
+        row = cell["row"]
+        col = cell["col"]
+        return 0 <= row < len(environment.navigability) and 0 <= col < len(environment.navigability[row]) and environment.navigability[row][col]
+
+    def _zone(self, cell: dict, environment: PlannerEnvironment) -> str:
+        key = (cell["col"], cell["row"])
+        col = cell["col"]
+        row = cell["row"]
+        if col == 34 and 6 <= row <= 22:
+            return "right_wall"
+        if col == 33 and 18 <= row <= 21:
+            return "right_wall"
+        if row == 31 and (12 <= col <= 19 or 22 <= col <= 23):
+            return "support"
+        if key in environment.buffered_cells:
+            return "dock"
+        if col <= 9:
+            return "west"
+        if col <= 21:
+            return "central"
+        if col <= 33:
+            return "east"
+        return "support"
+
+    def _anchor(self, cell: dict, environment: PlannerEnvironment) -> Optional[str]:
+        zone = self._zone(cell, environment)
+        if zone == "west":
+            return "west_hub"
+        if zone == "central":
+            return "central_hub"
+        if zone == "east":
+            return "east_hub"
+        if zone == "dock":
+            return "west_hub"
+        if zone == "support":
+            return "support_left" if cell["col"] <= 18 else "support_right"
+        if zone == "right_wall":
+            return "right_wall_top" if cell["row"] <= 19 else "right_wall_bottom"
+        return None
+
+    def _bfs_hubs(self, start_hub: str, goal_hub: str) -> list[str]:
+        if start_hub == goal_hub:
+            return [start_hub]
+        queue: list[list[str]] = [[start_hub]]
+        seen = {start_hub}
+        while queue:
+            path = queue.pop(0)
+            last = path[-1]
+            for nxt in sorted(self.graph.get(last, [])):
+                if nxt in seen:
+                    continue
+                next_path = [*path, nxt]
+                if nxt == goal_hub:
+                    return next_path
+                seen.add(nxt)
+                queue.append(next_path)
+        return [start_hub, goal_hub]
+
+    def waypoints(self, start: dict, goal: dict, environment: PlannerEnvironment) -> list[dict]:
+        start_zone = self._zone(start, environment)
+        goal_zone = self._zone(goal, environment)
+        manhattan_distance = abs(start["col"] - goal["col"]) + abs(start["row"] - goal["row"])
+        start_anchor = self._anchor(start, environment)
+        goal_anchor = self._anchor(goal, environment)
+        if start_anchor is None or goal_anchor is None:
+            return []
+
+        if start_zone == goal_zone and manhattan_distance < 8:
+            return []
+
+        use_corridors = (
+            start_zone in {"right_wall", "support", "dock"}
+            or goal_zone in {"right_wall", "support", "dock"}
+            or manhattan_distance >= 12
+        )
+        if not use_corridors:
+            return []
+
+        hub_path = self._bfs_hubs(start_anchor, goal_anchor)
+        waypoints: list[dict] = []
+        for hub_id in hub_path:
+            hub = self.hubs[hub_id]
+            if hub == start or hub == goal or not self._is_navigable(hub, environment):
+                continue
+            if not waypoints or waypoints[-1] != hub:
+                waypoints.append(dict(hub))
+        return waypoints
+
+
+class PlannerFacade(FleetPlanner):
+    service_id = "planner_facade_v1"
+
+    def __init__(
+        self,
+        config: Optional[PlannerConfig] = None,
+        *,
+        strategy_id: str = "planner_hierarchical_balanced_v1",
+        prefer_native: Optional[bool] = None,
+        corridor_planner: Optional[CorridorPlanner] = None,
+    ) -> None:
+        self.config = config or PlannerConfig()
+        self.strategy_id = strategy_id
+        self.local_planner = RollingHorizonPlanner(self.config, prefer_native=prefer_native)
+        self.corridor_planner = corridor_planner or CorridorPlanner()
+        self._corridor_timings_ms: list[float] = []
+        self._local_timings_ms: list[float] = []
+
+    def _record_local_ms(self, started_ns: int) -> None:
+        self._local_timings_ms.append((time.perf_counter_ns() - started_ns) / 1_000_000)
+
+    def _record_corridor_ms(self, started_ns: int) -> None:
+        self._corridor_timings_ms.append((time.perf_counter_ns() - started_ns) / 1_000_000)
+
+    def _route_leg(
+        self,
+        start: dict,
+        goal: dict,
+        environment: PlannerEnvironment,
+        *,
+        cell_cost_fn: Optional[CellCostFn] = None,
+        preferred_path: Optional[list[dict]] = None,
+    ) -> list[dict]:
+        started_ns = time.perf_counter_ns()
+        path = self.local_planner.route_single_agent(
+            start,
+            goal,
+            environment,
+            max_horizon=self.config.planning_window,
+            preferred_path=preferred_path,
+            cell_cost_fn=cell_cost_fn,
+        )
+        self._record_local_ms(started_ns)
+        return path
+
+    def _preferred_path_via_corridors(
+        self,
+        start: dict,
+        goal: dict,
+        environment: PlannerEnvironment,
+        *,
+        cell_cost_fn: Optional[CellCostFn] = None,
+        preferred_path: Optional[list[dict]] = None,
+    ) -> Optional[list[dict]]:
+        corridor_started_ns = time.perf_counter_ns()
+        waypoints = self.corridor_planner.waypoints(start, goal, environment)
+        self._record_corridor_ms(corridor_started_ns)
+        if not waypoints:
+            return preferred_path
+
+        route: list[dict] = [dict(start)]
+        current = dict(start)
+        for waypoint in [*waypoints, dict(goal)]:
+            leg = self._route_leg(
+                current,
+                waypoint,
+                environment,
+                cell_cost_fn=cell_cost_fn,
+                preferred_path=preferred_path if waypoint == goal else None,
+            )
+            if len(leg) <= 1 or leg[-1] != waypoint:
+                return preferred_path
+            route.extend(dict(cell) for cell in leg[1:])
+            current = dict(waypoint)
+        return route
+
+    def plan_paths(self, request: PlanPathsRequest) -> PlanPathsResult:
+        preferred_paths = dict(request.preferred_paths)
+        for robot in request.active:
+            robot_id = robot["id"]
+            goal = request.goals.get(robot_id)
+            if goal is None:
+                continue
+            preferred_paths[robot_id] = self._preferred_path_via_corridors(
+                robot["cell"],
+                goal,
+                request.environment,
+                cell_cost_fn=request.traffic.cell_cost_fn,
+                preferred_path=preferred_paths.get(robot_id),
+            ) or preferred_paths.get(robot_id, [])
+        started_ns = time.perf_counter_ns()
+        result = self.local_planner.plan_paths(
+            PlanPathsRequest(
+                active=request.active,
+                goals=request.goals,
+                fixed_paths=request.fixed_paths,
+                preferred_paths=preferred_paths,
+                environment=request.environment,
+                traffic=request.traffic,
+            )
+        )
+        self._record_local_ms(started_ns)
+        return result
+
+    def route_single_agent(
+        self,
+        start: dict,
+        goal: dict,
+        environment: PlannerEnvironment,
+        *,
+        max_horizon: Optional[int] = None,
+        preferred_path: Optional[list[dict]] = None,
+        cell_cost_fn: Optional[CellCostFn] = None,
+    ) -> list[dict]:
+        route = self._preferred_path_via_corridors(
+            start,
+            goal,
+            environment,
+            cell_cost_fn=cell_cost_fn,
+            preferred_path=preferred_path,
+        )
+        if route:
+            return route
+        return self._route_leg(
+            start,
+            goal,
+            environment,
+            cell_cost_fn=cell_cost_fn,
+            preferred_path=preferred_path,
+        )
+
+    def estimate_path_cost(
+        self,
+        start: dict,
+        goal: dict,
+        environment: PlannerEnvironment,
+        *,
+        max_horizon: Optional[int] = None,
+        preferred_path: Optional[list[dict]] = None,
+        cell_cost_fn: Optional[CellCostFn] = None,
+    ) -> int:
+        path = self.route_single_agent(
+            start,
+            goal,
+            environment,
+            max_horizon=max_horizon,
+            preferred_path=preferred_path,
+            cell_cost_fn=cell_cost_fn,
+        )
+        return max(0, len(path) - 1)
+
+    def metrics_snapshot(self) -> PlannerMetricsSnapshot:
+        corridor_avg = sum(self._corridor_timings_ms) / len(self._corridor_timings_ms) if self._corridor_timings_ms else 0.0
+        local_avg = sum(self._local_timings_ms) / len(self._local_timings_ms) if self._local_timings_ms else 0.0
+        return PlannerMetricsSnapshot(
+            planner_strategy_id=self.strategy_id,
+            corridor_calls=len(self._corridor_timings_ms),
+            corridor_average_ms=corridor_avg,
+            corridor_max_ms=max(self._corridor_timings_ms, default=0.0),
+            local_calls=len(self._local_timings_ms),
+            local_average_ms=local_avg,
+            local_max_ms=max(self._local_timings_ms, default=0.0),
+        )
+
+    def close(self) -> None:
+        self.local_planner.close()
