@@ -1024,6 +1024,104 @@ def test_chokepoint_head_on_swap_assigns_backout_path_to_lower_priority_robot() 
     assert (low.path[-1]["col"], low.path[-1]["row"]) not in simulation._choke_points()
 
 
+def test_non_chokepoint_head_on_deadlock_assigns_recovery_path_to_lower_priority_robot() -> None:
+    simulation.reset()
+    high, low = simulation.robots[:2]
+
+    high.cell = {"col": 20, "row": 9}
+    low.cell = {"col": 21, "row": 9}
+    high.path = [dict(high.cell), {"col": 21, "row": 9}]
+    low.path = [dict(low.cell), {"col": 20, "row": 9}]
+    high.planned_path = list(high.path)
+    low.planned_path = list(low.path)
+    high.carrying_package_id = "PKG-HIGH"
+    high.state = "TO_DROPOFF"
+    low.state = "TO_CHARGE"
+    high.move_timer = simulation._ticks_per_cell_for_robot(high) - 1
+    low.move_timer = simulation._ticks_per_cell_for_robot(low) - 1
+
+    simulation._advance_robots()
+
+    assert high.cell == {"col": 20, "row": 9}
+    assert low.cell == {"col": 21, "row": 9}
+    assert high.blocked_ticks >= 1
+    assert low.blocked_ticks >= 1
+    assert high.last_blockage_reason == "stuck in aisle"
+    assert low.last_blockage_reason == "deadlock recovery"
+    assert len(low.path) > 1
+    assert low.path[-1] != {"col": 20, "row": 9}
+    assert (low.path[-1]["col"], low.path[-1]["row"]) != (21, 9)
+
+
+def test_deadlock_recovery_prefers_robot_with_more_deadline_slack() -> None:
+    simulation.reset()
+    urgent, slack = simulation.robots[:2]
+
+    urgent.cell = {"col": 20, "row": 9}
+    slack.cell = {"col": 21, "row": 9}
+    urgent.path = [dict(urgent.cell), {"col": 21, "row": 9}]
+    slack.path = [dict(slack.cell), {"col": 20, "row": 9}]
+    urgent.planned_path = list(urgent.path)
+    slack.planned_path = list(slack.path)
+    urgent.state = "TO_PICKUP"
+    slack.state = "TO_PICKUP"
+    urgent.task_id = "task_urgent_deadlock"
+    slack.task_id = "task_slack_deadlock"
+    urgent.current_task_deadline_tick = simulation.current_tick + 5
+    slack.current_task_deadline_tick = simulation.current_tick + 50
+    urgent.move_timer = simulation._ticks_per_cell_for_robot(urgent) - 1
+    slack.move_timer = simulation._ticks_per_cell_for_robot(slack) - 1
+
+    simulation._advance_robots()
+
+    assert urgent.last_blockage_reason == "stuck in aisle"
+    assert slack.last_blockage_reason == "deadlock recovery"
+    assert len(slack.path) > 1
+    assert slack.path[-1] != {"col": 20, "row": 9}
+
+
+def test_wait_cycle_detection_finds_multi_robot_cycle() -> None:
+    simulation.reset()
+
+    cycles = simulation._wait_cycles({1: 2, 2: 3, 3: 1, 4: 5})
+
+    normalized = {tuple(sorted(cycle)) for cycle in cycles}
+    assert normalized == {(1, 2, 3)}
+
+
+def test_deadlock_recovery_prevents_traffic_induced_stuck_under_repeated_head_on_conflict() -> None:
+    simulation.reset()
+    lead, yield_robot = simulation.robots[:2]
+
+    lead.cell = {"col": 20, "row": 9}
+    yield_robot.cell = {"col": 21, "row": 9}
+    lead.path = [dict(lead.cell), {"col": 21, "row": 9}]
+    yield_robot.path = [dict(yield_robot.cell), {"col": 20, "row": 9}]
+    lead.planned_path = list(lead.path)
+    yield_robot.planned_path = list(yield_robot.path)
+    lead.carrying_package_id = "PKG-LEAD"
+    lead.state = "TO_DROPOFF"
+    yield_robot.state = "TO_CHARGE"
+    lead.move_timer = simulation._ticks_per_cell_for_robot(lead) - 1
+    yield_robot.move_timer = simulation._ticks_per_cell_for_robot(yield_robot) - 1
+
+    lead_trace = []
+    yield_trace = []
+    for tick in range(STUCK_THRESHOLD_TICKS - 1):
+        simulation.current_tick = tick + 1
+        simulation._advance_robots()
+        lead_trace.append((dict(lead.cell), lead.health_status, lead.last_blockage_reason))
+        yield_trace.append((dict(yield_robot.cell), yield_robot.health_status, yield_robot.last_blockage_reason))
+
+    assert lead.health_status != "stuck"
+    assert yield_robot.health_status != "stuck"
+    assert lead.state != "OFFLINE"
+    assert yield_robot.state != "OFFLINE"
+    assert any(reason == "deadlock recovery" for _, _, reason in yield_trace)
+    assert any(cell != {"col": 21, "row": 9} for cell, _, _ in yield_trace)
+    assert any(cell == {"col": 21, "row": 9} for cell, _, _ in lead_trace)
+
+
 def test_lower_priority_robot_cannot_enter_future_reserved_right_wall_choke_cell() -> None:
     simulation.reset()
     owner, intruder = simulation.robots[:2]

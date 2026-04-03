@@ -2733,6 +2733,7 @@ class WarehouseSimulation:
         *,
         conflict_cells: list[dict],
         yield_paths: dict[int, list[dict]],
+        yield_reasons: Optional[dict[int, str]] = None,
     ) -> None:
         if robot.id in yield_paths:
             return
@@ -2743,6 +2744,78 @@ class WarehouseSimulation:
         if len(backout_path) <= 1:
             return
         yield_paths[robot.id] = backout_path
+        if yield_reasons is not None:
+            yield_reasons[robot.id] = "yielding from choke point"
+
+    def _wait_cycles(self, wait_edges: dict[int, int]) -> list[list[int]]:
+        cycles: list[list[int]] = []
+        seen_cycles: set[tuple[int, ...]] = set()
+        for start in wait_edges:
+            order: list[int] = []
+            positions: dict[int, int] = {}
+            current = start
+            while current in wait_edges:
+                if current in positions:
+                    cycle = order[positions[current]:]
+                    if cycle:
+                        normalized = tuple(sorted(cycle))
+                        if normalized not in seen_cycles:
+                            seen_cycles.add(normalized)
+                            cycles.append(cycle)
+                    break
+                positions[current] = len(order)
+                order.append(current)
+                current = wait_edges[current]
+        return cycles
+
+    def _deadlock_recovery_victim(self, cycle_robot_ids: list[int]) -> Optional[RobotRecord]:
+        candidates = [robot for robot in self.robots if robot.id in cycle_robot_ids]
+        if not candidates:
+            return None
+
+        def victim_key(robot: RobotRecord) -> tuple[int, int, int, int, int]:
+            deadline_slack = (
+                robot.current_task_deadline_tick - self.current_tick
+                if robot.current_task_deadline_tick >= 0
+                else 10**9
+            )
+            return (
+                1 if not robot.carrying_package_id else 0,
+                1 if self._robot_motion_priority_rank(robot) >= 3 else 0,
+                deadline_slack,
+                self._robot_motion_priority_rank(robot),
+                robot.blocked_ticks,
+            )
+
+        return max(candidates, key=victim_key)
+
+    def _resolve_wait_cycle_deadlocks(
+        self,
+        *,
+        wait_edges: dict[int, int],
+        intents: dict[int, dict],
+        blocked: set[int],
+        yield_paths: dict[int, list[dict]],
+        yield_reasons: dict[int, str],
+    ) -> None:
+        for cycle_robot_ids in self._wait_cycles(wait_edges):
+            victim = self._deadlock_recovery_victim(cycle_robot_ids)
+            if victim is None or victim.id in yield_paths:
+                continue
+            conflict_cells = [dict(victim.cell)]
+            for robot_id in cycle_robot_ids:
+                robot = next((entry for entry in self.robots if entry.id == robot_id), None)
+                if robot is not None:
+                    conflict_cells.append(dict(robot.cell))
+                intent = intents.get(robot_id)
+                if intent is not None:
+                    conflict_cells.append(dict(intent))
+            backout_path = self._best_hotspot_refuge_path(victim, max_distance=6, blocked_cells=conflict_cells)
+            if len(backout_path) <= 1:
+                continue
+            blocked.add(victim.id)
+            yield_paths[victim.id] = backout_path
+            yield_reasons[victim.id] = "deadlock recovery"
 
     def _evacuate_idle_hotspot_robots(self) -> None:
         if not self._has_pending_robot_work():
@@ -2932,6 +3005,8 @@ class WarehouseSimulation:
         choke_reservations = self._active_choke_reservation_map()
         segment_owners = self._active_hotspot_segment_owners()
         yield_paths: dict[int, list[dict]] = {}
+        yield_reasons: dict[int, str] = {}
+        wait_edges: dict[int, int] = {}
         target_winners: dict[tuple[int, int], int] = {}
         for target_key, count in target_counts.items():
             if count <= 1:
@@ -2953,10 +3028,12 @@ class WarehouseSimulation:
                     owner_robot = robots_by_id.get(owner_id)
                     if owner_robot is not None and self._robot_motion_priority_key(owner_robot) <= priority_by_id[robot.id]:
                         blocked.add(robot.id)
+                        wait_edges[robot.id] = owner_id
                         self._maybe_assign_hotspot_yield_path(
                             robot,
                             conflict_cells=[next_cell, owner_robot.cell],
                             yield_paths=yield_paths,
+                            yield_reasons=yield_reasons,
                         )
                         continue
 
@@ -2965,10 +3042,12 @@ class WarehouseSimulation:
                 owner_robot = robots_by_id.get(reserved_owner_id)
                 if owner_robot is not None and self._robot_motion_priority_key(owner_robot) <= priority_by_id[robot.id]:
                     blocked.add(robot.id)
+                    wait_edges[robot.id] = reserved_owner_id
                     self._maybe_assign_hotspot_yield_path(
                         robot,
                         conflict_cells=[next_cell, owner_robot.cell],
                         yield_paths=yield_paths,
+                        yield_reasons=yield_reasons,
                     )
                     continue
 
@@ -2979,10 +3058,12 @@ class WarehouseSimulation:
             winner = target_winners.get(target_key)
             if winner is not None and winner != robot.id:
                 blocked.add(robot.id)
+                wait_edges[robot.id] = winner
                 self._maybe_assign_hotspot_yield_path(
                     robot,
                     conflict_cells=[next_cell],
                     yield_paths=yield_paths,
+                    yield_reasons=yield_reasons,
                 )
                 continue
 
@@ -2993,11 +3074,13 @@ class WarehouseSimulation:
             occupant_next = intents.get(occupant_id)
             if occupant_next is None:
                 blocked.add(robot.id)
+                wait_edges[robot.id] = occupant_id
                 occupant_robot = robots_by_id.get(occupant_id)
                 self._maybe_assign_hotspot_yield_path(
                     robot,
                     conflict_cells=[next_cell, occupant_robot.cell if occupant_robot is not None else next_cell],
                     yield_paths=yield_paths,
+                    yield_reasons=yield_reasons,
                 )
                 continue
 
@@ -3005,6 +3088,8 @@ class WarehouseSimulation:
                 occupant_robot = robots_by_id.get(occupant_id)
                 blocked.add(robot.id)
                 blocked.add(occupant_id)
+                wait_edges[robot.id] = occupant_id
+                wait_edges[occupant_id] = robot.id
                 if occupant_robot is None:
                     continue
                 robot_priority = priority_by_id[robot.id]
@@ -3014,7 +3099,16 @@ class WarehouseSimulation:
                     loser,
                     conflict_cells=[next_cell, occupant_next],
                     yield_paths=yield_paths,
+                    yield_reasons=yield_reasons,
                 )
+
+        self._resolve_wait_cycle_deadlocks(
+            wait_edges=wait_edges,
+            intents=intents,
+            blocked=blocked,
+            yield_paths=yield_paths,
+            yield_reasons=yield_reasons,
+        )
 
         for robot, next_cell in ready_moves:
             if robot.id in blocked:
@@ -3023,7 +3117,11 @@ class WarehouseSimulation:
                     if robot.path != backout_path:
                         robot.path = backout_path
                         robot.planned_path = list(backout_path)
-                    self._register_robot_blockage(robot, reason="yielding from choke point", heat_weight=1.4)
+                    self._register_robot_blockage(
+                        robot,
+                        reason=yield_reasons.get(robot.id, "yielding from choke point"),
+                        heat_weight=1.4,
+                    )
                     continue
 
                 if not robot.task_id and robot.state == "IDLE":

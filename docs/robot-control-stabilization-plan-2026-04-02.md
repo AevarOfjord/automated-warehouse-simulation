@@ -10,7 +10,7 @@ This plan breaks the warehouse robot-control overhaul into sequential phases and
 
 The purpose is not to cosmetically tune robot motion. The purpose is to improve realistic warehouse behavior under load by fixing control correctness first, then relieving hotspot traffic, then reworking charging and dispatch balance, then replacing weak conflict handling, and finally upgrading the control architecture.
 
-**Active phase:** Phase 4
+**Active phase:** Phase 5
 
 ## 2. Current System Diagnosis
 
@@ -168,6 +168,37 @@ Phase 3 is complete enough to move on.
 - regression coverage now proves both:
   - safe low-battery robots can keep working
   - aged inbound pressure drains store work harder instead of collapsing back into retrieve bias
+
+### Phase 4 Status At Start
+
+The first deadlock-recovery slice has now landed:
+
+- the movement loop now builds a wait-edge graph for robot-vs-robot blocking cases
+- direct wait cycles are now detected before traffic-induced fault escalation
+- a deterministic deadlock victim is selected from the cycle instead of letting every robot age into `stuck`
+- the victim is assigned an explicit refuge/backout path even outside chokepoint-only logic
+- regression coverage now verifies a non-chokepoint head-on deadlock resolves into:
+  - higher-priority robot holding position
+  - lower-priority robot entering `deadlock recovery`
+  - lower-priority robot receiving a real backout path rather than only accumulating blocked ticks
+
+### Phase 4 Status
+
+Phase 4 is complete enough to move on.
+
+- hotspot segment ownership from Phase 2 now combines with explicit wait-edge tracking in the movement loop
+- direct robot-vs-robot wait cycles are detected before they age into traffic-induced `stuck`
+- deadlock victim selection now favors protecting:
+  - payload-carrying robots
+  - higher-priority task classes
+  - robots with tighter task-deadline slack
+- lower-priority victims now receive explicit recovery/backout paths both:
+  - in chokepoint conflicts
+  - in non-chokepoint head-on corridor deadlocks
+- regression coverage now proves:
+  - multi-node wait-cycle detection works at the graph level
+  - non-chokepoint deadlock recovery respects deadline slack
+  - repeated head-on conflicts recover without escalating into `stuck` or `OFFLINE` from traffic alone
 
 ## 3. Phase Roadmap Table
 
