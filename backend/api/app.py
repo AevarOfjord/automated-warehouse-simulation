@@ -219,6 +219,12 @@ def _run_studio_analysis(customer_input: CustomerInput) -> StudioAnalysisRespons
     recommendation = recommend_robots(manual_report, facility)
     roi = compute_roi(manual_report, automated_report, facility, recommendation.recommendedRobotCount)
 
+    def _avg_dock_utilization(report: dict) -> float:
+        util = report["summary"]["dockUtilization"]
+        if isinstance(util, dict) and util:
+            return sum(util.values()) / len(util)
+        return 0.0
+
     comparisons = [
         ("ordersPerHour", roi.ordersPerHourManual, roi.ordersPerHourAutomated),
         ("onTimeRate", roi.onTimeRateManual, roi.onTimeRateAutomated),
@@ -226,9 +232,9 @@ def _run_studio_analysis(customer_input: CustomerInput) -> StudioAnalysisRespons
         ("workerBottleneckTicks",
          manual_report["summary"]["workerBottleneckTicks"],
          automated_report["summary"]["workerBottleneckTicks"]),
-        ("dockUtilization",
-         manual_report["summary"]["dockUtilization"],
-         automated_report["summary"]["dockUtilization"]),
+        ("dockUtilizationAvg",
+         _avg_dock_utilization(manual_report),
+         _avg_dock_utilization(automated_report)),
     ]
 
     return StudioAnalysisResponse(

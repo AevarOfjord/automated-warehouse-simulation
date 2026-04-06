@@ -1,4 +1,5 @@
 import { defineConfig } from 'vite';
+import { resolve } from 'path';
 
 export default defineConfig({
   base: '/Automated-Warehouse/',
@@ -8,9 +9,14 @@ export default defineConfig({
   build: {
     chunkSizeWarningLimit: 700,
     rollupOptions: {
+      input: {
+        main: resolve(__dirname, 'index.html'),
+        demo: resolve(__dirname, 'demo.html'),
+      },
       output: {
         manualChunks: {
           react: ['react', 'react-dom'],
+          mantine: ['@mantine/core', '@mantine/hooks'],
         },
       },
     },
