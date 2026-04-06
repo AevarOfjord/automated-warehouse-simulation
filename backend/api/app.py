@@ -2,12 +2,18 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import logging
 import os
 from contextlib import asynccontextmanager
 from contextlib import suppress
 from typing import Optional
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
+
+from backend.logging_config import setup_logging
+
+setup_logging()
+logger = logging.getLogger(__name__)
 
 from backend.analytics.benchmarking import benchmark_simulation, benchmark_studio_run
 from backend.analytics.experiments import generate_run_artifact
@@ -47,11 +53,13 @@ async def _simulation_runner() -> None:
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     global _runner_task
+    logger.info("Warehouse backend starting up")
     if _runner_task is None or _runner_task.done():
         _runner_task = asyncio.create_task(_simulation_runner())
     try:
         yield
     finally:
+        logger.info("Warehouse backend shutting down")
         if _runner_task is not None:
             _runner_task.cancel()
             with suppress(asyncio.CancelledError):
@@ -104,34 +112,38 @@ def reset(
     scenario: Optional[str] = Query(default=None),
     policy: Optional[str] = Query(default=None),
 ) -> dict:
-    simulation.reset(
-        seed=seed or simulation.seed,
-        scenario_id=scenario or simulation.scenario_id,
-        policy_id=policy or simulation.policy_id,
-    )
+    resolved_seed = seed or simulation.seed
+    resolved_scenario = scenario or simulation.scenario_id
+    resolved_policy = policy or simulation.policy_id
+    logger.info("Reset requested – seed=%s scenario=%s policy=%s", resolved_seed, resolved_scenario, resolved_policy)
+    simulation.reset(seed=resolved_seed, scenario_id=resolved_scenario, policy_id=resolved_policy)
     return simulation.frame_snapshot()
 
 
 @app.get("/pause", response_model=FrameResponse)
 def pause() -> dict:
+    logger.info("Simulation paused")
     simulation.pause()
     return simulation.frame_snapshot()
 
 
 @app.get("/resume", response_model=FrameResponse)
 def resume() -> dict:
+    logger.info("Simulation resumed")
     simulation.resume()
     return simulation.frame_snapshot()
 
 
 @app.get("/speed", response_model=FrameResponse)
 def speed(value: float = Query(default=1.0, ge=0.5, le=20.0)) -> dict:
+    logger.info("Speed set to %.1fx", value)
     simulation.set_speed(value)
     return simulation.frame_snapshot()
 
 
 @app.get("/policy", response_model=FrameResponse)
 def policy(value: str = Query(default="balanced")) -> dict:
+    logger.info("Policy changed to '%s'", value)
     simulation.set_policy(value)
     return simulation.frame_snapshot()
 
@@ -151,8 +163,10 @@ def compare(
     scenario_id = scenario_profile(scenario).id
     baseline_id = policy_bundle(baseline_policy).id
     candidate_id = policy_bundle(candidate_policy).id
+    logger.info("Compare started – scenario=%s seed=%s baseline=%s candidate=%s", scenario_id, seed, baseline_id, candidate_id)
     baseline = benchmark_simulation(seed=seed, scenario_id=scenario_id, policy_id=baseline_id, warmup_ticks=25, measured_steps=60, ticks_per_step=2)
     candidate = benchmark_simulation(seed=seed, scenario_id=scenario_id, policy_id=candidate_id, warmup_ticks=25, measured_steps=60, ticks_per_step=2)
+    logger.info("Compare finished – scenario=%s seed=%s", scenario_id, seed)
 
     comparisons = [
         ("ticksPerSecond", baseline["simulation"]["ticksPerSecond"], candidate["simulation"]["ticksPerSecond"]),
@@ -193,6 +207,7 @@ def experiment(
 ) -> dict:
     scenario_id = scenario_profile(scenario).id
     policy_id = policy_bundle(policy).id
+    logger.info("Experiment started – scenario=%s policy=%s seed=%s warmup=%s steps=%s", scenario_id, policy_id, seed, warmup, steps)
     return generate_run_artifact(
         seed=seed,
         scenario_id=scenario_id,
@@ -293,9 +308,12 @@ def studio_analyze(body: CustomerInput) -> StudioAnalysisResponse:
     """Run manual baseline + automated benchmark and return the full ROI comparison."""
     key = _cache_key(body)
     if key in _analysis_cache:
+        logger.info("Studio analyze – cache hit for session %s", body.resolved_session_id())
         return _analysis_cache[key]
+    logger.info("Studio analyze – running full benchmark for session %s", body.resolved_session_id())
     result = _run_studio_analysis(body)
     _analysis_cache[key] = result
+    logger.info("Studio analyze – complete for session %s", result.sessionId)
     return result
 
 

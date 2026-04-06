@@ -1,10 +1,13 @@
 from __future__ import annotations
 
 import json
+import logging
 import time
 from statistics import mean
 from types import MethodType
 from typing import Any, Optional
+
+logger = logging.getLogger(__name__)
 
 from backend.simulation.engine import WarehouseSimulation
 from backend.integration.schedule_input import CustomerInput
@@ -32,6 +35,7 @@ def benchmark_simulation(
 ) -> dict[str, Any]:
     simulation = WarehouseSimulation()
     try:
+        logger.info("Benchmark starting – seed=%s scenario=%s policy=%s warmup=%d steps=%d", seed, scenario_id, policy_id, warmup_ticks, measured_steps)
         simulation.reset(seed=seed, scenario_id=scenario_id, policy_id=policy_id)
 
         if warmup_ticks > 0:
@@ -74,6 +78,13 @@ def benchmark_simulation(
         benchmark_elapsed_ms = (time.perf_counter_ns() - benchmark_started_ns) / 1_000_000
         measured_ticks = measured_steps * ticks_per_step
         planner_metrics = simulation.planner.metrics_snapshot()
+        logger.info(
+            "Benchmark complete – seed=%s scenario=%s policy=%s elapsed=%.0fms ticks/s=%.1f outbound=%d",
+            seed, scenario_id, policy_id,
+            benchmark_elapsed_ms,
+            measured_ticks / (benchmark_elapsed_ms / 1000) if benchmark_elapsed_ms > 0 else 0.0,
+            simulation.metrics["outboundCompleted"],
+        )
 
         return {
             "seed": seed,
@@ -155,6 +166,8 @@ def benchmark_studio_run(
     """
     simulation = WarehouseSimulation()
     try:
+        mode_label = "manual" if manual_mode else "automated"
+        logger.info("Studio benchmark starting – mode=%s scenario=%s policy=%s warmup=%d steps=%d", mode_label, scenario_id, policy_id, warmup_ticks, measured_steps)
         simulation.reset(
             seed=seed,
             scenario_id=scenario_id,
@@ -170,6 +183,7 @@ def benchmark_studio_run(
         for _ in range(measured_steps):
             simulation.step(ticks_per_step)
         benchmark_elapsed_ms = (time.perf_counter_ns() - benchmark_started_ns) / 1_000_000
+        logger.info("Studio benchmark complete – mode=%s elapsed=%.0fms outbound=%d", mode_label, benchmark_elapsed_ms, simulation.metrics["outboundCompleted"])
 
         measured_ticks = measured_steps * ticks_per_step
         analytics = simulation._analytics_summary_snapshot()

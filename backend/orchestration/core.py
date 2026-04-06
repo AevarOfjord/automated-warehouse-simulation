@@ -1,6 +1,9 @@
 from __future__ import annotations
 
+import logging
 from typing import TYPE_CHECKING, Any, Optional
+
+logger = logging.getLogger(__name__)
 
 from backend.orchestration.dispatch import (
     FleetDispatchService,
@@ -68,11 +71,13 @@ class WarehouseControlSystem:
 
     def attach(self, simulation: WarehouseSimulation) -> None:
         self.simulation = simulation
+        logger.info("WarehouseControlSystem attached to simulation")
 
     def reset_state(self) -> None:
         simulation = self._require_simulation()
         dispatch_strategy = dispatch_strategy_for_id(simulation.policy_bundle.dispatch_policy_id)
         traffic_strategy = traffic_strategy_for_id(simulation.policy_bundle.traffic_policy_id)
+        logger.info("Control system reset – dispatch=%s traffic=%s", dispatch_strategy.id, traffic_strategy.id)
         simulation.dispatch_strategy_config = {
             "id": dispatch_strategy.id,
             "label": dispatch_strategy.label,
@@ -160,5 +165,6 @@ class WarehouseControlSystem:
 
     def _require_simulation(self) -> WarehouseSimulation:
         if self.simulation is None:
+            logger.error("WarehouseControlSystem method called before attach()")
             raise RuntimeError("WarehouseControlSystem is not attached to a simulation")
         return self.simulation

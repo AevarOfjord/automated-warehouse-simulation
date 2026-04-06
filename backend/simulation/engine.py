@@ -1,11 +1,14 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+import logging
 import random
 import time
 from typing import Any, Optional
 
 from backend.orchestration.core import WarehouseControlSystem
+
+logger = logging.getLogger(__name__)
 from backend.integration.schedule_input import CustomerInput
 from .layout import (
     CELL_SIZE, PARKING_SPOTS, GRID_HEIGHT, GRID_WIDTH,
@@ -603,8 +606,14 @@ class WarehouseSimulation:
         self.control_system.update_predictive_flow()
         self._push_event("info", "system", "Python FastAPI simulation core initialized")
         self._update_metrics()
+        logger.info(
+            "Simulation reset – seed=%s scenario=%s policy=%s robots=%d workers=%d",
+            self.seed, self.scenario_id, self.policy_id,
+            len(self.robots), len(self.workers),
+        )
 
     def close(self) -> None:
+        logger.info("Simulation closed")
         self.planner.close()
 
     def set_policy(self, policy_id: str) -> None:
@@ -617,6 +626,7 @@ class WarehouseSimulation:
         self.control_system.reset_state()
         self.planner.close()
         self.planner = self.control_system.build_planner()
+        logger.info("Policy updated to '%s'", policy_id)
         self._request_replan(urgent=True)
 
     def scenario_snapshot(self) -> dict[str, Any]:
@@ -1103,6 +1113,8 @@ class WarehouseSimulation:
             return
         if fault in {"degraded", "offline", "maintenance", "stuck", "missed_task_deadline"} and robot.fault_started_at < 0:
             robot.fault_started_at = self.current_tick
+        if status in {"offline", "maintenance", "stuck"} and robot.health_status != status:
+            logger.warning("Robot %s entered fault state – status=%s fault=%s tick=%d", robot.id, status, fault, self.current_tick)
         robot.health_status = status
         robot.health_fault = fault
         robot.recovery_tick = self.current_tick + recovery_ticks if recovery_ticks > 0 else -1
@@ -1110,8 +1122,10 @@ class WarehouseSimulation:
 
     def _clear_robot_fault(self, robot: RobotRecord) -> None:
         if robot.fault_started_at >= 0 and robot.health_fault in {"degraded", "offline", "maintenance", "stuck", "missed_task_deadline"}:
-            self.failure_recovery_durations.append(self.current_tick - robot.fault_started_at)
-            robot.recovery_durations.append(self.current_tick - robot.fault_started_at)
+            duration = self.current_tick - robot.fault_started_at
+            self.failure_recovery_durations.append(duration)
+            robot.recovery_durations.append(duration)
+            logger.info("Robot %s recovered from fault – fault=%s duration=%d ticks", robot.id, robot.health_fault, duration)
         robot.health_status = "ok"
         robot.health_fault = ""
         robot.fault_started_at = -1
