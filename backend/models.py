@@ -756,6 +756,95 @@ class HealthResponse(BaseModel):
     currentTick: int
 
 
+class OrchestrationRobotModel(BaseModel):
+    id: int
+    state: str
+    cell: CellModel
+    homeCell: CellModel
+    assignedTaskId: Optional[str] = None
+    goalCell: Optional[CellModel] = None
+    chargingTargetCell: Optional[CellModel] = None
+    batteryLevelPercent: float
+    batteryStatus: str
+    healthStatus: str
+    blockedTicks: int = 0
+    blockageReason: str = ""
+    carryingPackageId: Optional[str] = None
+
+
+class OrchestrationTaskModel(BaseModel):
+    id: str
+    type: str
+    itemType: str
+    status: str
+    assignedRobotId: Optional[int] = None
+    packageId: Optional[str] = None
+    orderId: Optional[str] = None
+    pickupCell: Optional[CellModel] = None
+    depositCell: Optional[CellModel] = None
+
+
+class OrchestrationStationModel(BaseModel):
+    id: str
+    type: str
+    queueDepth: int
+    activeWorkId: Optional[str] = None
+    assignedWorkerId: Optional[str] = None
+    laborState: str
+    queueBlockedByWorker: bool = False
+
+
+class OrchestrationChargeSlotModel(BaseModel):
+    cell: CellModel
+    dedicatedRobotId: int
+    occupiedByRobotId: Optional[int] = None
+    queueCell: Optional[CellModel] = None
+
+
+class OrchestrationBacklogModel(BaseModel):
+    inboundQueue: int = 0
+    stowQueue: int = 0
+    stowReady: int = 0
+    waitingInbound: int = 0
+    outboundQueue: int = 0
+    waitingOutbound: int = 0
+    outboundPlacement: int = 0
+    outboundConveyor: int = 0
+    shippingReady: int = 0
+
+
+class OrchestrationTrafficModel(BaseModel):
+    blockedMoves: int = 0
+    waitTicks: int = 0
+    routeChurn: int = 0
+    activeChokeReservations: int = 0
+    congestionHotspots: list[HeatmapCellModel] = Field(default_factory=list)
+
+
+class OrchestrationPolicyModel(BaseModel):
+    scenarioId: str = ""
+    policyId: str = ""
+    dispatchStrategyId: str = ""
+    trafficStrategyId: str = ""
+    plannerStrategyId: str = ""
+    chargeStrategyId: str = ""
+    recoveryManagerService: str = ""
+
+
+class OrchestrationSnapshotResponse(BaseModel):
+    snapshotId: int
+    generatedAtMs: int
+    currentTick: int
+    simulationSeconds: float
+    backlog: OrchestrationBacklogModel = Field(default_factory=OrchestrationBacklogModel)
+    robots: list[OrchestrationRobotModel] = Field(default_factory=list)
+    tasks: list[OrchestrationTaskModel] = Field(default_factory=list)
+    stations: list[OrchestrationStationModel] = Field(default_factory=list)
+    chargeSlots: list[OrchestrationChargeSlotModel] = Field(default_factory=list)
+    traffic: OrchestrationTrafficModel = Field(default_factory=OrchestrationTrafficModel)
+    policies: OrchestrationPolicyModel = Field(default_factory=OrchestrationPolicyModel)
+
+
 class ScenarioPresetModel(BaseModel):
     id: str
     label: str

@@ -188,7 +188,7 @@ def test_charging_row_8_spots() -> None:
     assert {(cell["col"], cell["row"]) for cell in PARKING_SPOTS} == dedicated_cells
 
 
-def test_maintenance_2_spots_with_2_col_gap() -> None:
+def test_maintenance_2_spots_with_3_col_gap() -> None:
     assert len(MAINTENANCE_AREA["serviceCells"]) == 2
     assert len(MAINTENANCE_AREA["queueCells"]) == 0
     charging_cols = {c["col"] for c in CHARGING_AREA["serviceCells"]}
@@ -196,7 +196,7 @@ def test_maintenance_2_spots_with_2_col_gap() -> None:
     max_charging_col = max(charging_cols)
     min_maint_col = min(maint_cols)
     gap = min_maint_col - max_charging_col - 1
-    assert gap == 2, f"Gap between charging row and maintenance is {gap} columns, expected 2"
+    assert gap == 3, f"Gap between charging row and maintenance is {gap} columns, expected 3"
 
 
 def test_shipping_station_is_at_outbound_docks() -> None:

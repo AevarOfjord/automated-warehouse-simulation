@@ -9,7 +9,16 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from .benchmarking import benchmark_simulation
 from .experiments import generate_run_artifact
-from .models import DashboardResponse, ExperimentArtifactResponse, FrameResponse, HealthResponse, ScenarioCatalogResponse, ScenarioComparisonResponse
+from .models import (
+    DashboardResponse,
+    ExperimentArtifactResponse,
+    FrameResponse,
+    HealthResponse,
+    OrchestrationSnapshotResponse,
+    ScenarioCatalogResponse,
+    ScenarioComparisonResponse,
+)
+from .orchestration import build_orchestration_snapshot
 from .simulation.engine import WarehouseSimulation
 from .simulation.policies import policy_bundle
 from .simulation.scenarios import scenario_catalog_snapshot, scenario_profile
@@ -72,6 +81,11 @@ def frame(step: int = Query(default=0, ge=0, le=100)) -> dict:
 @app.get("/dashboard", response_model=DashboardResponse)
 def dashboard() -> dict:
     return simulation.dashboard_snapshot()
+
+
+@app.get("/orchestration/snapshot", response_model=OrchestrationSnapshotResponse)
+def orchestration_snapshot() -> dict:
+    return build_orchestration_snapshot(simulation)
 
 
 @app.get("/reset", response_model=FrameResponse)

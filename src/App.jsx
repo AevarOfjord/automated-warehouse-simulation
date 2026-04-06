@@ -53,8 +53,8 @@ export default function App() {
       <header className="topbar">
         <h1>Automated Warehouse</h1>
         <p className="hero-copy">
-          Ten robots coordinate shared bottom-side truck docks, wider storage aisles, direct pickups, deliveries, and
-          replenishment with conflict-free path planning.
+          Twelve robots coordinate inbound, storage, outbound, charging, and recovery behavior in the current visual
+          warehouse demo.
         </p>
       </header>
 

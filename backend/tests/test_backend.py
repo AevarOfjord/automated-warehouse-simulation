@@ -149,6 +149,55 @@ def test_frame_endpoint_exposes_robot_observability_fields() -> None:
     assert observed_charge_robot["blockageReason"] == ""
 
 
+def test_orchestration_snapshot_endpoint_exposes_anylogic_ready_contract() -> None:
+    simulation.tasks.clear()
+
+    task = TaskRecord(
+        id="task_orch_snapshot",
+        type="STORE",
+        item_type="A",
+        package_id="PKG-ORCH-1",
+        pickup_cell={"col": 7, "row": 20},
+        deposit_cell={"col": 12, "row": 14},
+        assigned_robot_id=0,
+        status="ASSIGNED",
+    )
+    simulation._register_task(task)
+
+    robot = simulation.robots[0]
+    robot.task_id = task.id
+    robot.state = "TO_PICKUP"
+    robot.blocked_ticks = 2
+    robot.last_blockage_reason = "waiting for corridor"
+
+    response = client.get("/orchestration/snapshot")
+    assert response.status_code == 200
+    payload = response.json()
+
+    assert payload["currentTick"] == simulation.current_tick
+    assert "backlog" in payload
+    assert "traffic" in payload
+    assert "policies" in payload
+    assert len(payload["robots"]) == 12
+    assert len(payload["chargeSlots"]) == 12
+
+    observed_robot = next(entry for entry in payload["robots"] if entry["id"] == robot.id)
+    assert observed_robot["assignedTaskId"] == task.id
+    assert observed_robot["blockageReason"] == "waiting for corridor"
+    assert observed_robot["batteryStatus"] == robot.battery_status
+    assert observed_robot["homeCell"] == robot.home_cell
+
+    observed_task = next(entry for entry in payload["tasks"] if entry["id"] == task.id)
+    assert observed_task["assignedRobotId"] == robot.id
+    assert observed_task["pickupCell"] == {"col": 7, "row": 20}
+    assert observed_task["depositCell"] == {"col": 12, "row": 14}
+
+    observed_slot = next(entry for entry in payload["chargeSlots"] if entry["dedicatedRobotId"] == robot.id)
+    assert observed_slot["cell"] == robot.home_cell
+    assert payload["policies"]["policyId"] == simulation.policy_bundle.id
+    assert payload["policies"]["plannerStrategyId"]
+
+
 def test_deterministic_stall_stress_scenario_exposes_repeated_blockage_diagnostics() -> None:
     simulation.reset()
     simulation.tasks.clear()
