@@ -4,7 +4,7 @@ from dataclasses import dataclass
 import json
 from pathlib import Path
 
-from .policies import DEFAULT_POLICY_ID, policy_catalog_snapshot
+from backend.domain.policies import DEFAULT_POLICY_ID, policy_catalog_snapshot
 
 
 CATALOG_PATH = Path(__file__).resolve().parents[2] / "config" / "scenarios" / "catalog.json"

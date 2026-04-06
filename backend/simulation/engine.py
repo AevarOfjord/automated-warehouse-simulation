@@ -5,7 +5,8 @@ import random
 import time
 from typing import Any, Optional
 
-from .control import WarehouseControlSystem
+from backend.orchestration.core import WarehouseControlSystem
+from backend.integration.schedule_input import CustomerInput
 from .layout import (
     CELL_SIZE, PARKING_SPOTS, GRID_HEIGHT, GRID_WIDTH,
     RECEIVING_STATION, STOW_STATION, PICK_STATION, PACK_STATION, SHIPPING_STATION,
@@ -13,8 +14,8 @@ from .layout import (
     build_buffer_racks, build_navigability_grid, build_primary_racks, build_warehouse,
 )
 from .planner import PlanPathsRequest, PlannerEnvironment, PlannerTrafficState
-from .policies import policy_bundle
-from .scenarios import scenario_profile
+from backend.domain.policies import policy_bundle
+from backend.domain.scenarios import scenario_profile
 
 
 ITEM_TYPES = ["A", "B", "C", "D", "E", "F", "G", "H", "I", "J"]
@@ -72,6 +73,8 @@ DOCK_WORKER_PLACE_TICKS = 4
 DOCK_WORKER_TURN_TICKS = 2
 INITIAL_STOCK_PER_RACK = 2
 REPLENISHMENT_THRESHOLD = 2
+MANUAL_STORE_TICKS = 80   # simulated ticks for a worker to stow one package (~8 s at TICK_RATE=10)
+MANUAL_RETRIEVE_TICKS = 60  # simulated ticks for a worker to retrieve and ship one package
 MAX_SIMULTANEOUS_REPLENISH = 4
 MAX_TASKS_IN_FLIGHT = 18
 MAX_EVENT_LOG = 50
@@ -311,7 +314,14 @@ class WarehouseSimulation:
         self.control_system = control_system or WarehouseControlSystem()
         self.reset()
 
-    def reset(self, seed: int = 1337, scenario_id: str = "normal_day", policy_id: str = "balanced") -> None:
+    def reset(
+        self,
+        seed: int = 1337,
+        scenario_id: str = "normal_day",
+        policy_id: str = "balanced",
+        customer_input: Optional[CustomerInput] = None,
+        manual_mode: bool = False,
+    ) -> None:
         snapshot_counter = getattr(self, "snapshot_counter", 0)
         self.seed = seed
         self.scenario_id = scenario_id
@@ -356,6 +366,24 @@ class WarehouseSimulation:
         self.inbound_manifest_size_range = tuple(self.scenario_profile.inbound_manifest_size_range)
         self.shipping_wave_order_count_range = tuple(self.scenario_profile.shipping_wave_order_count_range)
         self.outbound_order_lines_range = tuple(self.scenario_profile.outbound_order_lines_range)
+
+        # ── Customer input overrides ──────────────────────────────────────────
+        self.manual_mode = manual_mode
+        self._manual_pending: list[tuple[str, str, int, str]] = []  # (pkg_id, slot_id, release_tick, op)
+        self._manual_worker_count = 6  # default: 4 pickers + 2 receivers
+        if customer_input is not None:
+            schedule = customer_input.schedule
+            self.inbound_trucks_per_shift = schedule.trucks_per_shift_tuple()
+            self.outbound_backlog_orders_per_shift = schedule.orders_per_shift_tuple()
+            self.shipping_waves_per_shift = schedule.waves_per_shift_tuple()
+            self.inbound_mean_seconds = schedule.inbound_mean_seconds
+            self.outbound_mean_seconds = schedule.outbound_mean_seconds
+            avg_manifest = max(1, round(schedule.shifts[0].inbound_manifest_size_avg))
+            self.inbound_manifest_size_range = (max(1, avg_manifest - 2), avg_manifest + 3)
+            avg_lines = schedule.shifts[0].outbound_lines_per_order_avg
+            self.outbound_order_lines_range = (max(1, round(avg_lines)), round(avg_lines) + 1)
+            facility = customer_input.facility
+            self._manual_worker_count = max(2, facility.picker_count + facility.receiver_count)
         self.next_fault_tick = self._next_interval_ticks(self.fault_mean_seconds)
         self.packages: dict[str, PackageRecord] = {}
         self.orders: dict[str, OrderRecord] = {}
@@ -465,7 +493,7 @@ class WarehouseSimulation:
         self.waiting_inbound: list[str] = []
         self.waiting_outbound: list[OrderRecord] = []
         self.tasks: list[TaskRecord] = []
-        self.robots = [
+        self.robots = [] if manual_mode else [
             RobotRecord(index, ROBOT_COLORS[index], dict(PARKING_SPOTS[index]), dict(PARKING_SPOTS[index]))
             for index in range(len(PARKING_SPOTS))
         ]
@@ -1410,6 +1438,9 @@ class WarehouseSimulation:
         self._replenish_inbound_dock_queues()
         self._complete_finished_trucks_and_waves()
         self.control_system.pre_motion_step()
+
+        if self.manual_mode:
+            self._process_manual_transport()
 
         # Robot motion and action handling
         self._advance_robots()
@@ -2357,6 +2388,9 @@ class WarehouseSimulation:
         package.bin_id = ""
 
     def _generate_store_tasks(self) -> None:
+        if self.manual_mode:
+            self._schedule_manual_store()
+            return
         for package_id in list(self.stow_ready_queue):
             if self._task_exists_for_package(package_id):
                 continue
@@ -2393,6 +2427,9 @@ class WarehouseSimulation:
         return
 
     def _generate_retrieve_tasks(self) -> None:
+        if self.manual_mode:
+            self._schedule_manual_retrieve()
+            return
         if self.controller_delay_outbound_retrieval:
             return
         outbound_placement_cells = self._available_outbound_placement_cells()
@@ -2443,6 +2480,111 @@ class WarehouseSimulation:
                 )
                 self._remove_waiting_outbound(order.id)
                 self._request_replan()
+
+    # ── Manual-mode transport (no robots) ────────────────────────────────────
+
+    @property
+    def _manual_worker_slots(self) -> int:
+        """Maximum concurrent manual transport operations (bounded by worker count)."""
+        return getattr(self, "_manual_worker_count", 6)
+
+    def _schedule_manual_store(self) -> None:
+        """Queue inbound packages for manual stowing with a travel-time delay."""
+        pending_store = [e for e in self._manual_pending if e[3] == "store"]
+        if len(pending_store) >= self._manual_worker_slots:
+            return
+        pending_ids = {entry[0] for entry in self._manual_pending}
+        for package_id in list(self.stow_ready_queue):
+            if package_id in pending_ids:
+                continue
+            package = self.packages.get(package_id)
+            if package is None:
+                continue
+            slot = self._find_storage_slot(package.item_type)
+            if not slot:
+                self._ensure_waiting_inbound(package_id)
+                continue
+            self._reserve_slot(slot, package_id)
+            self._remove_waiting_inbound(package_id)
+            self._manual_pending.append((package_id, slot["id"], self.current_tick + MANUAL_STORE_TICKS, "store"))
+            pending_store.append(None)
+            if len(pending_store) >= self._manual_worker_slots:
+                break
+
+    def _schedule_manual_retrieve(self) -> None:
+        """Queue outbound packages for manual retrieval with a travel-time delay."""
+        if self.controller_delay_outbound_retrieval:
+            return
+        pending_retrieve = [e for e in self._manual_pending if e[3] == "retrieve"]
+        if len(pending_retrieve) >= self._manual_worker_slots:
+            return
+        pending_ids = {entry[0] for entry in self._manual_pending}
+        self._refresh_outbound_line_targets()
+        for order in list(self.outbound_queue):
+            if order.status not in {"queued", "allocated"}:
+                continue
+            if not order.target_dock_id:
+                self._ensure_waiting_outbound(order)
+                continue
+            for line in order.line_items:
+                if line.allocated_quantity >= line.quantity:
+                    continue
+                slot = self._find_item_slot(line.item_type)
+                if not slot:
+                    self._ensure_waiting_outbound(order)
+                    continue
+                package = self.packages.get(slot["packageId"] or "")
+                if package is None or package.id in pending_ids:
+                    continue
+                package.order_id = order.id
+                package.wave_id = order.wave_id
+                package.request_state = "retrieving"
+                self._set_package_inventory_state(package, "reserved")
+                line.allocated_quantity += 1
+                line.request_state = "retrieving"
+                if order.status == "queued":
+                    order.allocated_at = self.current_tick
+                self._mark_order_status(order.id, "allocated")
+                self._manual_pending.append((package.id, slot["id"], self.current_tick + MANUAL_RETRIEVE_TICKS, "retrieve"))
+                pending_retrieve.append(None)
+                if len(pending_retrieve) >= self._manual_worker_slots:
+                    return
+
+    def _process_manual_transport(self) -> None:
+        """Complete pending manual transport operations whose delay has elapsed."""
+        ready = [entry for entry in self._manual_pending if entry[2] <= self.current_tick]
+        self._manual_pending = [entry for entry in self._manual_pending if entry[2] > self.current_tick]
+        for package_id, slot_id, _, op in ready:
+            package = self.packages.get(package_id)
+            if package is None:
+                continue
+            if op == "store":
+                if package_id in self.stow_ready_queue:
+                    self.stow_ready_queue.remove(package_id)
+                self._fill_slot(slot_id, package)
+                package.location = "SLOT"
+                package.slot_id = slot_id
+                self._set_package_inventory_state(package, "stored")
+                self.metrics["workflowCounts"]["stored"] += 1
+            elif op == "retrieve":
+                order_id = package.order_id
+                self._clear_slot(slot_id)
+                package.location = "OUTBOUND_DOCK"
+                self._set_package_inventory_state(package, "picked")
+                self._set_package_inventory_state(package, "packed")
+                self._set_package_inventory_state(package, "shipped")
+                self.packages.pop(package_id, None)
+                if order_id:
+                    self._record_shipped_line(order_id, package.item_type)
+                    if self._order_fully_shipped(order_id):
+                        self._mark_order_status(order_id, "shipped")
+                        order = next((o for o in self.outbound_queue if o.id == order_id), None)
+                        if order is not None:
+                            self.outbound_queue.remove(order)
+                self._remove_waiting_outbound(order_id or "")
+                self.metrics["outboundCompleted"] += 1
+                self.metrics["workflowCounts"]["shipped"] += 1
+                self.completed_outbound_ticks.append(self.current_tick)
 
     def _generate_ship_tasks(self) -> None:
         return
@@ -4149,7 +4291,7 @@ class WarehouseSimulation:
             worker_utilization.append({"id": worker.id, "utilization": round(value, 1)})
         self.metrics["robotUtilization"] = utilization
         self.metrics["workerUtilization"] = worker_utilization
-        self.metrics["avgRobotUtilization"] = round(sum(entry["utilization"] for entry in utilization) / len(utilization), 1)
+        self.metrics["avgRobotUtilization"] = round(sum(entry["utilization"] for entry in utilization) / max(1, len(utilization)), 1)
         self.metrics["avgWorkerUtilization"] = round(sum(entry["utilization"] for entry in worker_utilization) / max(1, len(worker_utilization)), 1)
         shipped_orders = [order for order in self.orders.values() if order.shipped_at >= 0]
         if shipped_orders:

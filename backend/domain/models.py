@@ -885,6 +885,17 @@ class ScenarioComparisonResponse(BaseModel):
     deltas: list[ComparisonMetricDeltaModel] = Field(default_factory=list)
 
 
+class StudioAnalysisResponse(BaseModel):
+    sessionId: str
+    facilityConfig: dict[str, Any]
+    scheduleInput: dict[str, Any]
+    recommendedRobots: dict[str, Any]
+    manualReport: dict[str, Any]
+    automatedReport: dict[str, Any]
+    roiProjection: dict[str, Any]
+    comparisonDeltas: list[dict[str, Any]]
+
+
 class ExperimentArtifactResponse(BaseModel):
     artifactVersion: int
     artifactId: str

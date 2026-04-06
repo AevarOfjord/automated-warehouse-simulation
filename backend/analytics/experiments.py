@@ -4,12 +4,12 @@ import json
 from pathlib import Path
 from typing import Any
 
-from .benchmarking import benchmark_simulation
-from .simulation.engine import WarehouseSimulation
+from backend.analytics.benchmarking import benchmark_simulation
+from backend.simulation.engine import WarehouseSimulation
 
 
 ARTIFACT_VERSION = 1
-DEFAULT_ARTIFACTS_DIR = Path(__file__).resolve().parents[1] / "artifacts" / "runs"
+DEFAULT_ARTIFACTS_DIR = Path(__file__).resolve().parents[2] / "artifacts" / "runs"
 
 
 def build_artifact_id(*, scenario_id: str, policy_id: str, seed: int, warmup_ticks: int, measured_steps: int, ticks_per_step: int) -> str:

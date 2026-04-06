@@ -10,9 +10,10 @@ from fastapi.testclient import TestClient
 os.environ["WAREHOUSE_USE_NATIVE_PLANNER"] = "0"
 
 from backend.app import app, simulation
-from backend.benchmarking import benchmark_simulation
-from backend.experiments import generate_run_artifact
-from backend.simulation.control import TaskGenerationService, WarehouseControlSystem
+from backend.analytics.benchmarking import benchmark_simulation
+from backend.analytics.experiments import generate_run_artifact
+from backend.orchestration.core import WarehouseControlSystem
+from backend.orchestration.task_intake import TaskGenerationService
 from backend.simulation.layout import build_navigability_grid, build_warehouse
 from backend.simulation.engine import (
     BATTERY_CARRYING_DRAIN,
