@@ -269,7 +269,6 @@ class PredictiveFlowControlService:
         storage_pressure = min(
             2.0,
             storage_backlog / 4.0
-            + max(0, 4 - robot_availability) * 0.2
             + len(simulation.waiting_inbound) * 0.25,
         )
         outbound_pressure = min(
@@ -305,7 +304,7 @@ class PredictiveFlowControlService:
         else:
             loop_metering_gap = 3
         delay_outbound_retrieval = checkout_to_dock_blocked or outbound_pressure >= 1.1
-        prefer_store_tasks = storage_pressure >= max(outbound_pressure, 0.95) or loop_pressure >= 1.0
+        prefer_store_tasks = storage_pressure >= max(outbound_pressure + 0.3, 1.2) or loop_pressure >= 1.0
         prefer_retrieve_tasks = (
             not delay_outbound_retrieval
             and not prefer_store_tasks

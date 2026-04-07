@@ -8,7 +8,7 @@
       "defaultSeed": 1337,
       "parameters": {
         "shiftDurationSeconds": 24,
-        "inboundTrucksPerShift": [2, 3, 2],
+        "inboundTrucksPerShift": [1, 2, 1],
         "outboundBacklogOrdersPerShift": [8, 10, 9],
         "shippingWavesPerShift": [1, 2, 2],
         "inboundManifestSizeRange": [8, 14],
@@ -39,7 +39,7 @@
       "defaultSeed": 2031,
       "parameters": {
         "shiftDurationSeconds": 24,
-        "inboundTrucksPerShift": [4, 5, 4],
+        "inboundTrucksPerShift": [2, 3, 2],
         "outboundBacklogOrdersPerShift": [6, 7, 6],
         "shippingWavesPerShift": [1, 1, 2],
         "inboundManifestSizeRange": [10, 18],
@@ -57,7 +57,7 @@
       "defaultSeed": 2032,
       "parameters": {
         "shiftDurationSeconds": 24,
-        "inboundTrucksPerShift": [1, 2, 1],
+        "inboundTrucksPerShift": [1, 1, 1],
         "outboundBacklogOrdersPerShift": [10, 12, 14],
         "shippingWavesPerShift": [1, 2, 3],
         "inboundManifestSizeRange": [7, 12],
@@ -75,7 +75,7 @@
       "defaultSeed": 2033,
       "parameters": {
         "shiftDurationSeconds": 24,
-        "inboundTrucksPerShift": [2, 2, 2],
+        "inboundTrucksPerShift": [1, 1, 1],
         "outboundBacklogOrdersPerShift": [8, 9, 8],
         "shippingWavesPerShift": [1, 2, 2],
         "inboundManifestSizeRange": [8, 13],
@@ -93,7 +93,7 @@
       "defaultSeed": 2034,
       "parameters": {
         "shiftDurationSeconds": 24,
-        "inboundTrucksPerShift": [2, 3, 2],
+        "inboundTrucksPerShift": [1, 2, 1],
         "outboundBacklogOrdersPerShift": [8, 10, 9],
         "shippingWavesPerShift": [1, 2, 2],
         "inboundManifestSizeRange": [8, 14],
@@ -110,7 +110,7 @@
       "defaultSeed": 2035,
       "parameters": {
         "shiftDurationSeconds": 24,
-        "inboundTrucksPerShift": [2, 3, 2],
+        "inboundTrucksPerShift": [1, 2, 1],
         "outboundBacklogOrdersPerShift": [7, 9, 8],
         "shippingWavesPerShift": [1, 2, 2],
         "inboundManifestSizeRange": [8, 14],
@@ -127,7 +127,7 @@
       "defaultSeed": 2036,
       "parameters": {
         "shiftDurationSeconds": 24,
-        "inboundTrucksPerShift": [2, 3, 2],
+        "inboundTrucksPerShift": [1, 2, 1],
         "outboundBacklogOrdersPerShift": [8, 10, 9],
         "shippingWavesPerShift": [1, 2, 2],
         "inboundManifestSizeRange": [8, 14],
@@ -146,7 +146,7 @@
       "defaultSeed": 2037,
       "parameters": {
         "shiftDurationSeconds": 24,
-        "inboundTrucksPerShift": [2, 3, 2],
+        "inboundTrucksPerShift": [1, 2, 1],
         "outboundBacklogOrdersPerShift": [8, 10, 9],
         "shippingWavesPerShift": [1, 2, 2],
         "inboundManifestSizeRange": [8, 14],

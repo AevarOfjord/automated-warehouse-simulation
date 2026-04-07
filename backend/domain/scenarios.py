@@ -17,7 +17,7 @@ class ScenarioProfile:
     description: str
     default_seed: int
     shift_duration_seconds: float = 24.0
-    inbound_trucks_per_shift: tuple[int, int, int] = (2, 3, 2)
+    inbound_trucks_per_shift: tuple[int, int, int] = (1, 2, 1)
     outbound_backlog_orders_per_shift: tuple[int, int, int] = (8, 10, 9)
     shipping_waves_per_shift: tuple[int, int, int] = (1, 2, 2)
     inbound_manifest_size_range: tuple[int, int] = (8, 14)

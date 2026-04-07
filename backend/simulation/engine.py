@@ -89,7 +89,7 @@ TASK_PRUNE_INTERVAL = 200
 BATTERY_LOW_THRESHOLD = 35.0
 BATTERY_CRITICAL_THRESHOLD = 20.0
 BATTERY_RESUME_THRESHOLD = 85.0
-BATTERY_MOVE_DRAIN = 0.10
+BATTERY_MOVE_DRAIN = 0.0333  # ~3000 cell moves per full charge
 BATTERY_CARRYING_DRAIN = 0.0
 BATTERY_BUSY_DRAIN = 0.04
 BATTERY_IDLE_DRAIN = 0.01
@@ -2690,6 +2690,11 @@ class WarehouseSimulation:
         effective_capacity = self._effective_task_assignment_capacity()
         group_counts = self._inflight_dispatch_group_counts()
         group_floors = self._desired_dispatch_group_floors(effective_capacity)
+        pending_group_counts: dict[str, int] = {"store": 0, "retrieve": 0}
+        for t in pending:
+            g = self._dispatch_group_for_task(t)
+            if g in pending_group_counts:
+                pending_group_counts[g] += 1
         for task in pending:
             if self.controller_delay_outbound_retrieval and task.type == "RETRIEVE":
                 continue
@@ -2700,7 +2705,7 @@ class WarehouseSimulation:
                 remaining_slots = effective_capacity - self._inflight_task_count()
                 other_group = "retrieve" if task_group == "store" else "store"
                 missing_other = max(0, group_floors.get(other_group, 0) - group_counts.get(other_group, 0))
-                if missing_other > 0 and remaining_slots <= missing_other:
+                if missing_other > 0 and remaining_slots <= missing_other and pending_group_counts.get(other_group, 0) > 0:
                     continue
             idle_robots = [
                 robot for robot in self.robots
@@ -3844,7 +3849,7 @@ class WarehouseSimulation:
             if effective_capacity >= 3 and favor_store_floor:
                 floors["store"] = max(floors["store"], 3)
         if outbound_backlog > 0:
-            floors["retrieve"] = 2 if self.controller_prefer_retrieve_tasks or outbound_backlog >= max(3, storage_backlog + 1) else 1
+            floors["retrieve"] = max(4, 2 if self.controller_prefer_retrieve_tasks or outbound_backlog >= max(3, storage_backlog) else 1)
             floors["retrieve"] += retrieve_floor_bias
             favor_retrieve_floor = (
                 self.controller_prefer_retrieve_tasks
