@@ -262,6 +262,7 @@ class RobotRecord:
     current_task_started_at: int = -1
     current_task_deadline_tick: int = -1
     recovery_durations: list[int] = field(default_factory=list)
+    dispatch_role: str = "flex"  # "inbound" | "outbound" | "flex"
 
 
 @dataclass
@@ -500,6 +501,7 @@ class WarehouseSimulation:
             RobotRecord(index, ROBOT_COLORS[index], dict(PARKING_SPOTS[index]), dict(PARKING_SPOTS[index]))
             for index in range(len(PARKING_SPOTS))
         ]
+        self._assign_dispatch_roles()
         self.stations = self._build_stations()
         self.workers = self._build_workers()
         self.event_log: list[dict[str, Any]] = []
@@ -697,6 +699,15 @@ class WarehouseSimulation:
             if 0 <= robot_id < len(self.robots):
                 robot = self.robots[robot_id]
                 self._set_robot_health(robot, "degraded", "scenario_degraded", DEGRADED_RECOVERY_TICKS)
+
+    def _assign_dispatch_roles(self) -> None:
+        for robot in self.robots:
+            if robot.id <= 3:
+                robot.dispatch_role = "inbound"
+            elif robot.id >= 8:
+                robot.dispatch_role = "outbound"
+            else:
+                robot.dispatch_role = "flex"
 
     def _build_stations(self) -> list[StationRecord]:
         station_specs = [
@@ -2716,6 +2727,14 @@ class WarehouseSimulation:
                     and robot.battery_level > BATTERY_CRITICAL_THRESHOLD
                 )
             ]
+            if task_group == "store":
+                role_filtered = [r for r in idle_robots if r.dispatch_role in {"inbound", "flex"}]
+                if role_filtered:
+                    idle_robots = role_filtered
+            elif task_group == "retrieve":
+                role_filtered = [r for r in idle_robots if r.dispatch_role in {"outbound", "flex"}]
+                if role_filtered:
+                    idle_robots = role_filtered
             if not idle_robots:
                 break
             available_pickups = [cell for cell in task.pickup_options if (cell["col"], cell["row"]) not in claimed_cells]
@@ -3826,6 +3845,10 @@ class WarehouseSimulation:
         floors = {"store": 0, "retrieve": 0}
         storage_backlog = len(self.stow_ready_queue) + len(self.waiting_inbound)
         outbound_backlog = len(self.waiting_outbound)
+        pending_retrieve_tasks = sum(
+            1 for t in self.tasks if t.status == "PENDING" and t.type in {"RETRIEVE", "CROSS_DOCK"}
+        )
+        active_outbound_demand = outbound_backlog + pending_retrieve_tasks
         stow_ready_age = self._queue_age_seconds(self.stow_ready_queue)
         waiting_inbound_age = self._queue_age_seconds(self.waiting_inbound)
         storage_backlog_age = max(stow_ready_age, waiting_inbound_age)
@@ -3848,13 +3871,13 @@ class WarehouseSimulation:
             )
             if effective_capacity >= 3 and favor_store_floor:
                 floors["store"] = max(floors["store"], 3)
-        if outbound_backlog > 0:
-            floors["retrieve"] = max(4, 2 if self.controller_prefer_retrieve_tasks or outbound_backlog >= max(3, storage_backlog) else 1)
+        if active_outbound_demand > 0:
+            floors["retrieve"] = min(4, active_outbound_demand)
             floors["retrieve"] += retrieve_floor_bias
             favor_retrieve_floor = (
                 self.controller_prefer_retrieve_tasks
                 or outbound_pressure >= max(storage_pressure, 1.05)
-                or outbound_backlog >= max(5, storage_backlog + 2)
+                or active_outbound_demand >= max(5, storage_backlog + 2)
             )
 
         while floors["store"] + floors["retrieve"] > effective_capacity:

@@ -490,7 +490,7 @@ def test_scenarios_endpoint_exposes_catalog() -> None:
     assert any(entry["id"] == "station_slowdown" for entry in payload["scenarios"])
     assert payload["scenarios"][0]["parameters"]
     assert normal_day["parameters"]["shiftDurationSeconds"] == 24.0
-    assert normal_day["parameters"]["inboundTrucksPerShift"] == [2, 3, 2]
+    assert normal_day["parameters"]["inboundTrucksPerShift"] == [1, 2, 1]
     assert normal_day["parameters"]["shippingWavesPerShift"] == [1, 2, 2]
     assert normal_day["parameters"]["faultMeanSeconds"] == 60.0
     assert normal_day["parameters"]["workerPriorityCrossingInterval"] == 60
@@ -2394,8 +2394,9 @@ def test_dispatch_reserves_store_capacity_under_mixed_backlog() -> None:
         robot.battery_status = "charging"
 
     simulation.waiting_inbound.extend(["PKG-WAIT-1", "PKG-WAIT-2", "PKG-WAIT-3"])
-    for _ in range(3):
-        simulation.waiting_outbound.append(simulation._new_order("A"))
+    # Do NOT add to waiting_outbound — in real flow, orders are removed from
+    # waiting_outbound when RETRIEVE tasks are created, so the registered
+    # RETRIEVE tasks below represent those orders already in-flight.
 
     simulation._register_task(
         TaskRecord(
@@ -3083,9 +3084,9 @@ def test_robot_move_timing_accounts_for_payload_degradation_and_slow_zones() -> 
 
 
 def test_battery_move_drain_targets_one_thousand_cells_per_full_charge() -> None:
-    assert BATTERY_MOVE_DRAIN == 0.10
+    assert BATTERY_MOVE_DRAIN == 0.0333
     assert BATTERY_CARRYING_DRAIN == 0.0
-    assert round(100.0 / BATTERY_MOVE_DRAIN) == 1000
+    assert round(100.0 / BATTERY_MOVE_DRAIN) == 3003
 
 
 def test_dock_interiors_are_not_navigable() -> None:

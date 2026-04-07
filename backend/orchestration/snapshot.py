@@ -32,6 +32,7 @@ def build_orchestration_snapshot(simulation: WarehouseSimulation) -> dict[str, A
                 "blockedTicks": robot.blocked_ticks,
                 "blockageReason": robot.last_blockage_reason,
                 "carryingPackageId": robot.carrying_package_id or None,
+                "dispatchRole": robot.dispatch_role,
             }
         )
 
