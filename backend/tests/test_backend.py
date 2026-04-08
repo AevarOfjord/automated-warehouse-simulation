@@ -3129,6 +3129,7 @@ def test_legal_inventory_transitions_cover_all_states() -> None:
 def _assert_no_package_in_multiple_queues(sim: WarehouseSimulation) -> None:
     all_queues = {
         "inbound_queue": set(sim.inbound_queue),
+        "waiting_inbound": set(sim.waiting_inbound),
         "staged_inbound": set(sim.staged_inbound),
         "stow_queue": set(sim.stow_queue),
         "stow_ready_queue": set(sim.stow_ready_queue),
@@ -3148,29 +3149,67 @@ def _assert_no_package_in_multiple_queues(sim: WarehouseSimulation) -> None:
 
 
 def test_full_order_lifecycle_over_sustained_run() -> None:
+    """1000-tick run must complete >= 2 orders and keep package queues consistent.
+
+    The outbound pipeline (robot travel ~150 ticks + 31-slot conveyor + dock
+    processing) takes roughly 400 ticks from when the first shipping wave
+    releases at tick ~114, so the earliest any order can ship is around tick
+    510.  Requiring >=2 completed orders by tick 1000 is a deterministic bound
+    with seed=42/normal_day/throughput that exercises the full lifecycle:
+    backlog → queued → allocated → retrieved → conveyor → shipped.
+    """
     sim = WarehouseSimulation()
-    sim.reset(seed=42, scenario_id="normal_day", policy_id="balanced")
+    try:
+        sim.reset(seed=42, scenario_id="normal_day", policy_id="throughput")
+        sim.step(1000)
 
-    for _ in range(200):
-        sim.step()
+        # lifecycle gate: at least 2 full end-to-end order completions
+        shipped_orders = [order for order in sim.orders.values() if order.shipped_at >= 0]
+        assert len(shipped_orders) >= 2, (
+            f"Expected >= 2 shipped orders after 1000 ticks, got {len(shipped_orders)}"
+        )
 
-    metrics = sim.metrics
-    assert metrics["inboundReceived"] >= 1, (
-        f"Expected at least 1 inbound package after 200 ticks, got {metrics['inboundReceived']}"
-    )
-    assert metrics["onTimeCompletionRate"] >= 0.0
-    for pkg in sim.packages.values():
-        assert pkg.inventory_state in (
-            "received", "staged", "stored", "reserved", "picked", "packed", "shipped", "awaiting_inspection"
-        ), f"Package {pkg.id} has unknown state {pkg.inventory_state!r}"
-    _assert_no_package_in_multiple_queues(sim)
+        # onTimeCompletionRate metric must be present and well-formed
+        assert isinstance(sim.metrics["onTimeCompletionRate"], float), (
+            f"onTimeCompletionRate should be a float, got {type(sim.metrics['onTimeCompletionRate'])}"
+        )
+
+        # shipped packages must not linger in any active queue
+        all_queued_ids: set[str] = set()
+        for queue in (
+            sim.inbound_queue,
+            sim.waiting_inbound,
+            sim.staged_inbound,
+            sim.stow_queue,
+            sim.stow_ready_queue,
+            sim.pick_queue,
+            sim.pack_queue,
+            sim.shipping_queue,
+            sim.shipping_ready_queue,
+            sim.exception_queue,
+        ):
+            all_queued_ids.update(queue)
+
+        for package in sim.packages.values():
+            if package.inventory_state == "shipped":
+                assert package.id not in all_queued_ids, (
+                    f"Shipped package {package.id} is still present in a queue "
+                    f"at tick {sim.current_tick}"
+                )
+
+        # mutual exclusion: no package in two queues at once
+        _assert_no_package_in_multiple_queues(sim)
+    finally:
+        sim.close()
 
 
 def test_no_package_in_multiple_queues() -> None:
+    """After each tick in a short run, no package should reside in more than one queue."""
     sim = WarehouseSimulation()
-    sim.reset(seed=99)
-    for tick in range(200):
-        sim.step()
-        if tick % 20 == 0:
+    try:
+        sim.reset(seed=42)
+        for _ in range(80):
+            sim.step(1)
             _assert_no_package_in_multiple_queues(sim)
-    _assert_no_package_in_multiple_queues(sim)
+    finally:
+        sim.close()

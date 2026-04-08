@@ -247,9 +247,12 @@ class PredictiveFlowControlService:
             len(simulation.outbound_placement_slots) + len(simulation.outbound_conveyor_slots) - outbound_placement_occupancy - outbound_conveyor_occupancy,
         )
         inbound_forecast_gap = max(0.0, weighted_inbound_forecast - (free_straight_slots + free_bin_slots))
+        # waiting_outbound orders represent unfulfilled demand, not pipeline backpressure.
+        # Including them here inflates outbound_forecast_gap → outbound_pressure, which then
+        # delays retrieval under high demand (the opposite of what we want), so it is excluded.
         outbound_forecast_gap = max(
             0.0,
-            weighted_outbound_forecast + len(simulation.waiting_outbound) - (free_outbound_cells + robot_availability * 0.5),
+            weighted_outbound_forecast - (free_outbound_cells + robot_availability * 0.5),
         )
         bin_fill_percent = round((used_bin_slots / max(1, total_bin_slots)) * 100, 1)
         inbound_pressure = min(
@@ -271,12 +274,14 @@ class PredictiveFlowControlService:
             storage_backlog / 4.0
             + len(simulation.waiting_inbound) * 0.25,
         )
+        # waiting_outbound contains orders that can't be fulfilled yet (no dock/slot),
+        # not packages on the conveyor. Including demand signals here causes high demand to
+        # *halt* retrieval (the opposite of what we want), so outbound_pressure is limited
+        # to pipeline congestion only (conveyor/placement occupancy and dock readiness).
         outbound_pressure = min(
             2.0,
-            len(simulation.waiting_outbound) / 3.0
-            + ((outbound_placement_occupancy + outbound_conveyor_occupancy) / max(1, len(simulation.outbound_placement_slots) + len(simulation.outbound_conveyor_slots))) * 1.1
-            + (0.85 if checkout_to_dock_blocked else 0.0)
-            + outbound_forecast_gap * 0.08,
+            ((outbound_placement_occupancy + outbound_conveyor_occupancy) / max(1, len(simulation.outbound_placement_slots) + len(simulation.outbound_conveyor_slots))) * 1.1
+            + (0.85 if checkout_to_dock_blocked else 0.0),
         )
         forecast_mismatch = round(inbound_forecast_gap + outbound_forecast_gap, 2)
         pressure_map = {

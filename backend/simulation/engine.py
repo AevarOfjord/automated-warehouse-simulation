@@ -2460,7 +2460,10 @@ class WarehouseSimulation:
         outbound_placement_cells = self._available_outbound_placement_cells()
         self._refresh_outbound_line_targets()
         for order in list(self.outbound_queue):
-            if order.status not in {"queued", "allocated"}:
+            # Allow multi-line orders that already have some lines in the pipeline
+            # (picking/packing/ready_to_ship) to still get retrieve tasks for
+            # remaining unfulfilled lines.  "shipped" and error states are excluded.
+            if order.status not in {"queued", "allocated", "picking", "packing", "ready_to_ship"}:
                 continue
             if not order.target_dock_id:
                 self._ensure_waiting_outbound(order)
@@ -2472,6 +2475,10 @@ class WarehouseSimulation:
                     continue
                 slot = self._find_item_slot(line.item_type)
                 if not slot:
+                    # Release the worker slot so it can serve an in-stock line;
+                    # we'll reassign once inventory arrives.
+                    self._clear_outbound_line_target(line)
+                    self._set_line_request_state(order, line, "queued")
                     self._ensure_waiting_outbound(order)
                     continue
                 if self._task_exists_for_package(slot["packageId"] or ""):
@@ -2487,9 +2494,13 @@ class WarehouseSimulation:
                     package.request_state = "retrieving"
                 line.allocated_quantity += 1
                 line.request_state = "retrieving"
-                if order.status == "queued":
-                    order.allocated_at = self.current_tick
-                self._mark_order_status(order.id, "allocated")
+                # Only advance to "allocated" from early statuses; don't downgrade
+                # an order already in a later stage (e.g. ready_to_ship) just
+                # because a new retrieve task was queued for another line.
+                if order.status in {"queued", "allocated"}:
+                    if order.status == "queued":
+                        order.allocated_at = self.current_tick
+                    self._mark_order_status(order.id, "allocated")
                 self._register_task(
                     TaskRecord(
                         id=self._next_task_id(),
@@ -2546,7 +2557,7 @@ class WarehouseSimulation:
         pending_ids = {entry[0] for entry in self._manual_pending}
         self._refresh_outbound_line_targets()
         for order in list(self.outbound_queue):
-            if order.status not in {"queued", "allocated"}:
+            if order.status not in {"queued", "allocated", "picking", "packing", "ready_to_ship"}:
                 continue
             if not order.target_dock_id:
                 self._ensure_waiting_outbound(order)
@@ -2567,9 +2578,10 @@ class WarehouseSimulation:
                 self._set_package_inventory_state(package, "reserved")
                 line.allocated_quantity += 1
                 line.request_state = "retrieving"
-                if order.status == "queued":
-                    order.allocated_at = self.current_tick
-                self._mark_order_status(order.id, "allocated")
+                if order.status in {"queued", "allocated"}:
+                    if order.status == "queued":
+                        order.allocated_at = self.current_tick
+                    self._mark_order_status(order.id, "allocated")
                 self._manual_pending.append((package.id, slot["id"], self.current_tick + MANUAL_RETRIEVE_TICKS, "retrieve"))
                 pending_retrieve.append(None)
                 if len(pending_retrieve) >= self._manual_worker_slots:
@@ -2712,11 +2724,19 @@ class WarehouseSimulation:
             if self._inflight_task_count() >= effective_capacity:
                 break
             task_group = self._dispatch_group_for_task(task)
-            if task_group in {"store", "retrieve"}:
+            if task_group == "store":
+                # Actively hold store tasks until the retrieve floor is met — BUT
+                # only when the controller is not explicitly preferring store tasks.
+                # When prefer_store_tasks is True the retrieve floor must not block
+                # store execution, otherwise the priority inversion defeats the purpose.
+                if not self.controller_prefer_store_tasks:
+                    missing_retrieve = max(0, group_floors.get("retrieve", 0) - group_counts.get("retrieve", 0))
+                    if missing_retrieve > 0 and pending_group_counts.get("retrieve", 0) > 0:
+                        continue
+            elif task_group == "retrieve":
                 remaining_slots = effective_capacity - self._inflight_task_count()
-                other_group = "retrieve" if task_group == "store" else "store"
-                missing_other = max(0, group_floors.get(other_group, 0) - group_counts.get(other_group, 0))
-                if missing_other > 0 and remaining_slots <= missing_other and pending_group_counts.get(other_group, 0) > 0:
+                missing_store = max(0, group_floors.get("store", 0) - group_counts.get("store", 0))
+                if missing_store > 0 and remaining_slots <= missing_store and pending_group_counts.get("store", 0) > 0:
                     continue
             idle_robots = [
                 robot for robot in self.robots
@@ -2729,8 +2749,10 @@ class WarehouseSimulation:
             ]
             if task_group == "store":
                 role_filtered = [r for r in idle_robots if r.dispatch_role in {"inbound", "flex"}]
-                if role_filtered:
-                    idle_robots = role_filtered
+                if not role_filtered:
+                    # No inbound/flex robots available — skip rather than stealing outbound robots
+                    continue
+                idle_robots = role_filtered
             elif task_group == "retrieve":
                 role_filtered = [r for r in idle_robots if r.dispatch_role in {"outbound", "flex"}]
                 if role_filtered:
@@ -2772,6 +2794,8 @@ class WarehouseSimulation:
                 dock_load[dropoff_dock] = dock_load.get(dropoff_dock, 0) + 1
             if task_group in group_counts:
                 group_counts[task_group] += 1
+            if task_group in pending_group_counts and pending_group_counts[task_group] > 0:
+                pending_group_counts[task_group] -= 1
             self._request_replan()
 
     def _has_pending_robot_work(self) -> bool:
@@ -5781,6 +5805,9 @@ class WarehouseSimulation:
                     queued_lines.append((order, line))
 
             free_workers = [worker for worker in workers if worker.id not in active_slot_worker_ids]
+            # Prioritise lines whose item type is currently in stock so that
+            # limited worker slots are not monopolised by stockout lines.
+            queued_lines.sort(key=lambda ol: (0 if self._find_item_slot(ol[1].item_type) else 1))
             for (order, line), worker in zip(queued_lines, free_workers):
                 line.target_dock_id = dock_id
                 line.target_worker_id = worker.id
