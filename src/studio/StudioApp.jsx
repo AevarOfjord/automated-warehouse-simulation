@@ -14,7 +14,7 @@ import { ReviewStep } from './steps/ReviewStep.jsx';
 import { StudioResultsPage } from './results/StudioResultsPage.jsx';
 import { buildCustomerInput, runStudioAnalysis } from './api/studioApi.js';
 
-const DEMO_URL = import.meta.env.VITE_DEMO_URL ?? '/Automated-Warehouse/demo.html';
+const DEMO_URL = import.meta.env?.VITE_DEMO_URL ?? '/Automated-Warehouse/demo.html';
 
 const DEFAULT_FACILITY = {
   grid_width: 36,

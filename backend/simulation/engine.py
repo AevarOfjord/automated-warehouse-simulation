@@ -1189,80 +1189,19 @@ class WarehouseSimulation:
             self._simulation_step()
 
     def frame_snapshot(self) -> dict[str, Any]:
-        self._refresh_dock_modes()
-        self.snapshot_counter += 1
-        return {
-            "snapshotId": self.snapshot_counter,
-            "generatedAtMs": int(time.monotonic_ns() // 1_000_000),
-            "currentTick": self.current_tick,
-            "simulationSeconds": round(self.current_tick / TICK_RATE, 1),
-            "dockModes": self._dock_mode_snapshot(),
-            "robots": [self._robot_snapshot(robot) for robot in self.robots],
-            "workers": [self._worker_snapshot(worker) for worker in self.workers],
-            "inboundQueue": [self._package_queue_item(package_id) for package_id in self.inbound_queue],
-            "inboundFlow": self._inbound_flow_snapshot(),
-            "outboundFlow": self._outbound_flow_snapshot(),
-            "stagedInbound": [self._package_queue_item(package_id) for package_id in self.staged_inbound if package_id in self.packages],
-            "outboundQueue": [self._order_queue_item(order) for order in self.outbound_queue],
-            "activeInboundTrucks": self._active_inbound_truck_snapshot(),
-            "waitingInboundTrucks": self._waiting_inbound_truck_snapshot(),
-            "outboundBacklogSummary": self._outbound_backlog_summary_snapshot(),
-            "activeShippingWaves": self._active_shipping_wave_snapshot(),
-            "dockAssignments": self._dock_assignment_snapshot(),
-            "primaryRacks": [self._compact_rack_snapshot(rack) for rack in self.primary_racks],
-            "bufferRacks": [self._compact_rack_snapshot(rack) for rack in self.buffer_racks],
-            "safetySummary": self._safety_summary_snapshot(),
-        }
+        from backend.simulation.snapshots import build_frame_snapshot
+
+        return build_frame_snapshot(self)
 
     def dashboard_snapshot(self) -> dict[str, Any]:
-        # self.warehouse is static after reset — no deepcopy needed
-        self._refresh_dock_modes()
-        self._sync_station_queues()
-        self._update_metrics()
-        return {
-            "currentTick": self.current_tick,
-            "simulationSeconds": round(self.current_tick / TICK_RATE, 1),
-            "dockModes": self._dock_mode_snapshot(),
-            "warehouse": self.warehouse,
-            "primaryRacks": [self._rack_snapshot(rack) for rack in self.primary_racks],
-            "bufferRacks": [self._rack_snapshot(rack) for rack in self.buffer_racks],
-            "inboundQueue": [self._package_queue_item(package_id) for package_id in self.inbound_queue if package_id in self.packages],
-            "inboundFlow": self._inbound_flow_snapshot(),
-            "outboundFlow": self._outbound_flow_snapshot(),
-            "stagedInbound": [self._package_queue_item(package_id) for package_id in self.staged_inbound if package_id in self.packages],
-            "outboundQueue": [self._order_queue_item(order) for order in self.outbound_queue],
-            "waitingInbound": [self._package_queue_item(package_id) for package_id in self.waiting_inbound if package_id in self.packages],
-            "waitingOutbound": [self._order_queue_item(order) for order in self.waiting_outbound],
-            "activeInboundTrucks": self._active_inbound_truck_snapshot(),
-            "waitingInboundTrucks": self._waiting_inbound_truck_snapshot(),
-            "outboundBacklogSummary": self._outbound_backlog_summary_snapshot(),
-            "activeShippingWaves": self._active_shipping_wave_snapshot(),
-            "dockAssignments": self._dock_assignment_snapshot(),
-            "stations": [self._station_snapshot(station) for station in self.stations],
-            "workers": [self._worker_snapshot(worker) for worker in self.workers],
-            "queueAges": self._queue_age_snapshot(),
-            "ordersSummary": self._orders_summary_snapshot(),
-            "inventoryStateSummary": self._inventory_state_summary_snapshot(),
-            "storagePolicy": self._storage_policy_summary_snapshot(),
-            "controlSummary": self.control_system.control_summary_snapshot(),
-            "analyticsSummary": self._analytics_summary_snapshot(),
-            "trafficSummary": self._traffic_summary_snapshot(),
-            "safetySummary": self._safety_summary_snapshot(),
-            "exceptionSummary": self._exception_summary_snapshot(),
-            "congestionHeatmap": self._congestion_heatmap_snapshot(),
-            "packageLocations": self._package_location_snapshot(),
-            "popularity": POPULARITY,
-            "metrics": dict(self.metrics),
-            "eventLog": list(self.event_log),
-        }
+        from backend.simulation.snapshots import build_dashboard_snapshot
+
+        return build_dashboard_snapshot(self)
 
     def health_snapshot(self) -> dict[str, Any]:
-        return {
-            "status": "ok",
-            "paused": self.paused,
-            "speed": self.speed_multiplier,
-            "currentTick": self.current_tick,
-        }
+        from backend.simulation.snapshots import build_health_snapshot
+
+        return build_health_snapshot(self)
 
     # ── Simulation loop ──────────────────────────────────────────────────────
 
@@ -1565,150 +1504,39 @@ class WarehouseSimulation:
             wave.assigned_dock_id = ""
 
     def _advance_inbound_flow(self) -> None:
-        conveyor_step_due = self._consume_conveyor_cooldown("inbound")
-        if conveyor_step_due:
-            self._advance_loop_conveyor()
-            self._advance_straight_conveyor()
-        self._update_inbound_saturation_state()
-        self._advance_receiving_workers()
-        self._apply_straight_conveyor_gates()
-        self._update_inbound_saturation_state()
+        from backend.simulation.inbound_flow import advance_inbound_flow
+
+        advance_inbound_flow(self)
 
     def _advance_straight_conveyor(self) -> None:
-        if not self.straight_conveyor_slots:
-            return
+        from backend.simulation.inbound_flow import advance_straight_conveyor
 
-        head_package_id = self.straight_conveyor_slots[0]
-        if head_package_id and self._loop_entry_window_clear():
-            self.straight_conveyor_slots[0] = ""
-            self.loop_conveyor_slots[self.loop_entry_index] = head_package_id
-            package = self.packages.get(head_package_id)
-            if package is not None:
-                package.location = "LOOP_CONVEYOR"
-            self._push_event("info", "inbound", f"Package {head_package_id} injected from straight conveyor onto the loop")
-
-        for index in range(1, len(self.straight_conveyor_slots)):
-            package_id = self.straight_conveyor_slots[index]
-            if not package_id or self.straight_conveyor_slots[index - 1]:
-                continue
-            self.straight_conveyor_slots[index - 1] = package_id
-            self.straight_conveyor_slots[index] = ""
+        advance_straight_conveyor(self)
 
     def _advance_loop_conveyor(self) -> None:
-        if not self.loop_conveyor_slots:
-            return
+        from backend.simulation.inbound_flow import advance_loop_conveyor
 
-        dropped_into_bin = False
-        for index, package_id in list(enumerate(self.loop_conveyor_slots)):
-            if not package_id:
-                continue
-            target_bin_id = self._selected_bin_for_loop_position(index)
-            current_bin_id = self._bin_id_for_loop_position(index)
-            if not target_bin_id or current_bin_id != target_bin_id:
-                continue
-            self.loop_conveyor_slots[index] = ""
-            self.bin_queues[current_bin_id].append(package_id)
-            package = self.packages.get(package_id)
-            if package is not None:
-                package.location = "BIN"
-                package.bin_id = current_bin_id
-                package.queue_entered_at = self.current_tick
-                if package.inventory_state == "received":
-                    self._set_package_inventory_state(package, "staged")
-                self._enqueue_package(self.stow_ready_queue, package.id)
-                self.metrics["workflowCounts"]["stowReady"] += 1
-                dropped_into_bin = True
-            self._push_event("info", "inbound", f"Package {package_id} dropped into {current_bin_id}")
-
-        if dropped_into_bin:
-            self._generate_store_tasks()
-
-        if "" not in self.loop_conveyor_slots:
-            return
-
-        gap_index = self.loop_conveyor_slots.index("")
-        index = (gap_index - 1) % len(self.loop_conveyor_slots)
-        for _ in range(len(self.loop_conveyor_slots) - 1):
-            package_id = self.loop_conveyor_slots[index]
-            next_index = (index + 1) % len(self.loop_conveyor_slots)
-            if package_id and not self.loop_conveyor_slots[next_index]:
-                self.loop_conveyor_slots[next_index] = package_id
-                self.loop_conveyor_slots[index] = ""
-                package = self.packages.get(package_id)
-                if package is not None:
-                    package.location = "LOOP_CONVEYOR"
-                    if next_index == 0 and index == len(self.loop_conveyor_slots) - 1:
-                        package.loop_cycles += 1
-            index = (index - 1) % len(self.loop_conveyor_slots)
+        advance_loop_conveyor(self)
 
     def _unload_inbound_package_to_conveyor(self) -> None:
-        if self.inbound_unload_cooldown > 0:
-            self.inbound_unload_cooldown -= 1
-            return
-        if self.controller_hold_inbound or self.persistent_inbound_hold or not self.inbound_queue:
-            return
+        from backend.simulation.inbound_flow import unload_inbound_package_to_conveyor
 
-        package_id = self.inbound_queue[0]
-        entry_index = self._inbound_conveyor_entry_index_for_package(package_id)
-        if entry_index is None or self.straight_conveyor_slots[entry_index]:
-            return
-
-        self.inbound_queue.pop(0)
-        self.straight_conveyor_slots[entry_index] = package_id
-        package = self.packages.get(package_id)
-        if package is not None:
-            package.location = "STRAIGHT_CONVEYOR"
-            package.queue_entered_at = self.current_tick
-        self.inbound_unload_cooldown = max(1, self.controller_inbound_release_interval)
-        self._push_event("info", "inbound", f"Receiving worker placed {package_id} on the straight conveyor")
+        unload_inbound_package_to_conveyor(self)
 
     def _apply_straight_conveyor_gates(self) -> None:
-        for index, package_id in enumerate(self.straight_conveyor_slots):
-            if not package_id:
-                continue
-            package = self.packages.get(package_id)
-            if package is None:
-                continue
-            cell = self.straight_conveyor_cells[index]
-            if cell == self.straight_label_gate and not package.labeled:
-                package.labeled = True
-                self._push_event("info", "inbound", f"Package {package.id} received its inbound label")
-            if cell == self.straight_scan_gate and not package.scanned:
-                package.scanned = True
-                self._push_event("info", "inbound", f"Package {package.id} was scanned into the system")
+        from backend.simulation.inbound_flow import apply_straight_conveyor_gates
+
+        apply_straight_conveyor_gates(self)
 
     def _update_inbound_saturation_state(self) -> None:
-        has_free_bin = any(self._bin_has_capacity(bin_id) for bin_id in self.bin_queues)
-        saturation_active = (not has_free_bin) and any(
-            [
-                *[bool(package_id) for package_id in self.straight_conveyor_slots],
-                *[bool(package_id) for package_id in self.loop_conveyor_slots],
-                bool(self.inbound_queue),
-            ]
-        )
-        if saturation_active:
-            self.inbound_saturation_ticks += 1
-        else:
-            self.inbound_saturation_ticks = 0
+        from backend.simulation.inbound_flow import update_inbound_saturation_state
 
-        hold_active = self.inbound_saturation_ticks >= self.persistent_inbound_hold_threshold
-        if hold_active == self.persistent_inbound_hold:
-            return
-        self.persistent_inbound_hold = hold_active
-        if hold_active:
-            self._push_event("warning", "inbound", "Inbound saturation persisted; workers are holding packages at the dock")
-        else:
-            self._push_event("success", "inbound", "Inbound saturation cleared; dock unloading resumed")
+        update_inbound_saturation_state(self)
 
     def _advance_outbound_flow(self) -> None:
-        conveyor_step_due = self._consume_conveyor_cooldown("outbound")
-        self._refresh_outbound_line_targets()
-        self._apply_outbound_checkout_gate()
-        self._advance_shipping_workers()
-        if conveyor_step_due:
-            self._advance_outbound_conveyor()
-            self._inject_outbound_placement_band()
-        self._apply_outbound_checkout_gate()
+        from backend.simulation.outbound_flow import advance_outbound_flow
+
+        advance_outbound_flow(self)
 
     def _advance_receiving_workers(self) -> None:
         for worker in self._receiving_workers():
@@ -1835,10 +1663,9 @@ class WarehouseSimulation:
         return "", None
 
     def _package_id_at_outbound_pickup_cell(self, pickup_cell: dict) -> str:
-        index = self._outbound_conveyor_index_for_cell(pickup_cell)
-        if index is None:
-            return ""
-        return self.outbound_conveyor_slots[index]
+        from backend.simulation.outbound_flow import package_id_at_outbound_pickup_cell
+
+        return package_id_at_outbound_pickup_cell(self, pickup_cell)
 
     def _preferred_shipping_dropoff_cell(self, worker: WorkerRecord) -> dict:
         if worker.current_package_id:
@@ -2097,83 +1924,24 @@ class WarehouseSimulation:
         return True
 
     def _inject_outbound_placement_band(self) -> None:
-        if not self.outbound_conveyor_slots:
-            return
-        candidates = self._releasable_outbound_placement_candidates()
-        if not candidates:
-            return
+        from backend.simulation.outbound_flow import inject_outbound_placement_band
 
-        _, index, _, entry_index, package_id = candidates[0]
-        self.outbound_placement_slots[index] = ""
-        self.outbound_conveyor_slots[entry_index] = package_id
-        package = self.packages.get(package_id)
-        if package is not None:
-            package.location = "OUTBOUND_CONVEYOR"
-            package.queue_entered_at = self.current_tick
-            package.request_state = "released_to_conveyor"
-        self._push_event("info", "outbound", f"Package {package_id} entered the outbound conveyor")
+        inject_outbound_placement_band(self)
 
     def _advance_outbound_conveyor(self) -> None:
-        if not self.outbound_conveyor_slots:
-            return
-        for index in range(len(self.outbound_conveyor_slots) - 2, -1, -1):
-            package_id = self.outbound_conveyor_slots[index]
-            if (
-                not package_id
-                or self.outbound_conveyor_slots[index + 1]
-                or self._package_claimed_by_shipping_worker(package_id)
-            ):
-                continue
-            self.outbound_conveyor_slots[index + 1] = package_id
-            self.outbound_conveyor_slots[index] = ""
-            package = self.packages.get(package_id)
-            if package is not None:
-                package.location = "OUTBOUND_CONVEYOR"
+        from backend.simulation.outbound_flow import advance_outbound_conveyor
+
+        advance_outbound_conveyor(self)
 
     def _apply_outbound_checkout_gate(self) -> None:
-        if not self.outbound_conveyor_slots:
-            return
-        package_id = self.outbound_conveyor_slots[self.outbound_checkout_index]
-        if not package_id:
-            return
-        package = self.packages.get(package_id)
-        if package is None or package.checkout_scanned:
-            return
-        package.checkout_scanned = True
-        self._set_package_inventory_state(package, "packed")
-        if package.order_id:
-            self._mark_order_status(package.order_id, "ready_to_ship")
-        self._push_event("info", "outbound", f"Package {package.id} passed the outbound checkout gate")
+        from backend.simulation.outbound_flow import apply_outbound_checkout_gate
+
+        apply_outbound_checkout_gate(self)
 
     def _unload_outbound_conveyor_to_dock(self) -> None:
-        if self.outbound_unload_cooldown > 0:
-            self.outbound_unload_cooldown -= 1
-            return
-        if not self.outbound_conveyor_slots:
-            return
-        package_id = self.outbound_conveyor_slots[self.outbound_handoff_index]
-        if not package_id:
-            return
-        package = self.packages.get(package_id)
-        self.outbound_conveyor_slots[self.outbound_handoff_index] = ""
-        self.outbound_unload_cooldown = OUTBOUND_UNLOAD_INTERVAL
-        if package is None:
-            return
-        order_id = package.order_id
-        package.location = "OUTBOUND_DOCK"
-        self._set_package_inventory_state(package, "shipped")
-        self.packages.pop(package.id, None)
-        if order_id:
-            self._record_shipped_line(order_id, package.item_type)
-            if self._order_fully_shipped(order_id):
-                self._mark_order_status(order_id, "shipped")
-                order = next((entry for entry in self.outbound_queue if entry.id == order_id), None)
-                if order is not None:
-                    self.outbound_queue.remove(order)
-        self.metrics["outboundCompleted"] += 1
-        self.metrics["workflowCounts"]["shipped"] += 1
-        self.completed_outbound_ticks.append(self.current_tick)
-        self._push_event("success", "ship", f"Outbound worker placed Item {package.item_type} ({package.id}) onto the outbound dock")
+        from backend.simulation.outbound_flow import unload_outbound_conveyor_to_dock
+
+        unload_outbound_conveyor_to_dock(self)
 
     def _bin_id_for_loop_position(self, loop_index: int) -> str:
         cell = self.loop_conveyor_cells[loop_index]
@@ -2212,19 +1980,14 @@ class WarehouseSimulation:
         )
 
     def _available_outbound_placement_cells(self) -> list[dict]:
-        return [
-            dict(cell)
-            for index, cell in enumerate(self.outbound_placement_cells)
-            if not self.outbound_placement_slots[index]
-        ]
+        from backend.simulation.outbound_flow import available_outbound_placement_cells
+
+        return available_outbound_placement_cells(self)
 
     def _set_outbound_placement_slot(self, cell: dict, package_id: str) -> None:
-        for index, placement_cell in enumerate(self.outbound_placement_cells):
-            if placement_cell != cell:
-                continue
-            self.outbound_placement_slots[index] = package_id
-            return
-        raise AssertionError(f"Unknown outbound placement cell: {cell}")
+        from backend.simulation.outbound_flow import set_outbound_placement_slot
+
+        set_outbound_placement_slot(self, cell, package_id)
 
     def _bin_pickup_face_for_package(self, package_id: str) -> Optional[dict]:
         package = self.packages.get(package_id)
@@ -5670,45 +5433,9 @@ class WarehouseSimulation:
         return 10_000
 
     def _releasable_outbound_placement_candidates(self) -> list[tuple[int, int, int, int, str]]:
-        candidates: list[tuple[int, int, int, int, str]] = []
-        entry_col = self.outbound_conveyor_cells[0]["col"] if self.outbound_conveyor_cells else -1
-        for index, package_id in enumerate(self.outbound_placement_slots):
-            if not package_id:
-                continue
-            package = self.packages.get(package_id)
-            if (
-                package is None
-                or package.request_state != "staged_for_release"
-                or not package.target_worker_id
-                or not package.target_dock_id
-            ):
-                continue
-            if self._worker_has_outstanding_released_package(package.target_worker_id):
-                continue
-            entry_index = next(
-                (
-                    conveyor_index
-                    for conveyor_index, cell in enumerate(self.outbound_conveyor_cells)
-                    if cell["col"] == entry_col and cell["row"] == self.outbound_placement_cells[index]["row"]
-                ),
-                None,
-            )
-            if entry_index is None or self.outbound_conveyor_slots[entry_index]:
-                continue
-            request_rank = self._requested_line_rank(package.order_id, package.item_type, package.target_worker_id)
-            if request_rank >= 10_000:
-                continue
-            candidates.append(
-                (
-                    request_rank,
-                    index,
-                    package.queue_entered_at,
-                    entry_index,
-                    package.id,
-                )
-            )
-        candidates.sort()
-        return candidates
+        from backend.simulation.outbound_flow import releasable_outbound_placement_candidates
+
+        return releasable_outbound_placement_candidates(self)
 
     def _assigned_dock_for_wave(self, wave_id: str) -> str:
         if not wave_id:

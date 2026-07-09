@@ -23,10 +23,10 @@ def test_prerun_captures_frames_with_increasing_ticks(client, sim) -> None:
 
 
 def test_prerun_frames_404_when_not_ready(client, sim, monkeypatch) -> None:
-    import backend.api.app as api_app
+    import backend.api.state as api_state
 
-    monkeypatch.setattr(api_app, "_prerun_ready", False)
-    monkeypatch.setattr(api_app, "_prerun_frames", [])
+    monkeypatch.setattr(api_state.prerun, "ready", False)
+    monkeypatch.setattr(api_state.prerun, "frames", [])
     response = client.get("/prerun/frames")
     assert response.status_code == 404
     assert "pre-run" in response.json()["detail"].lower()
@@ -38,12 +38,12 @@ def test_prerun_rejects_invalid_minutes(client, sim) -> None:
 
 
 def test_prerun_rejects_overlapping_runs(client, sim, monkeypatch) -> None:
-    import backend.api.app as api_app
+    import backend.api.state as api_state
 
-    monkeypatch.setattr(api_app, "_prerun_active", True)
+    monkeypatch.setattr(api_state.prerun, "active", True)
     try:
         response = client.post("/prerun", params={"minutes": 0.5})
         assert response.status_code == 409
         assert "already" in response.json()["detail"].lower()
     finally:
-        monkeypatch.setattr(api_app, "_prerun_active", False)
+        monkeypatch.setattr(api_state.prerun, "active", False)

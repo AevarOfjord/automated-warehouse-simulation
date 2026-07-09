@@ -13,15 +13,21 @@ from fastapi.testclient import TestClient
 from backend.app import app, simulation
 
 
-@pytest.fixture
-def sim():
-    """Fresh simulation instance for tests that request the fixture explicitly."""
+@pytest.fixture(autouse=True)
+def _reset_shared_simulation():
+    """Reset the process-global simulation before every test (pytest function scope)."""
     simulation.reset()
-    yield simulation
+    yield
     simulation.close()
 
 
 @pytest.fixture
-def client(sim):
+def sim():
+    """Alias for tests that request the simulation fixture explicitly."""
+    return simulation
+
+
+@pytest.fixture
+def client():
     """HTTP client bound to the shared app (uses the same global simulation)."""
     return TestClient(app)

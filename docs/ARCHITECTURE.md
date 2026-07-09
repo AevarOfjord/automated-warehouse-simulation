@@ -115,8 +115,20 @@ Strategies are selected from policy bundles (`backend/domain/policies.py` + `con
 `WarehouseSimulation` remains the **façade** for API and tests. Large internals are extracted incrementally (strangler pattern) into modules such as:
 
 - `records.py` — domain dataclasses  
-- `snapshots.py` — frame/dashboard builders  
+- `snapshots.py` — frame/dashboard/health builders  
 - `inbound_flow.py` / `outbound_flow.py` — conveyor and dock flow  
-- `robot_runtime.py` — motion tick helpers  
+- `robot_runtime.py` — motion tick helpers (planned)  
+
+API routes are split under `backend/api/`:
+
+- `state.py` — process-global simulation + prerun state  
+- `routes_sim.py` — health/frame/dashboard/control/compare  
+- `routes_studio.py` — ROI studio  
+- `routes_prerun.py` — headless warm-start  
+- `app.py` — middleware, lifespan, router include  
+
+Frontend bootstrap layout lives in `src/simulation/staticWarehouse.js` (must match `layout.py`).
+
+Backend tests are thematic modules under `backend/tests/` with shared `sim_test_harness.py` and `factories.py`.
 
 See `docs/superpowers/plans/2026-07-09-senior-codebase-quality.md` and `docs/ENGINEERING_STANDARDS.md`.
