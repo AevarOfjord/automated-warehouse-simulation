@@ -1174,9 +1174,11 @@ class WarehouseSimulation:
         self.paused = False
 
     def set_speed(self, speed: float) -> None:
-        self.speed_multiplier = max(0.5, float(speed))
+        # Live UI cap (4×). Headless pre-run uses step_raw and ignores this multiplier path.
+        self.speed_multiplier = min(4.0, max(0.5, float(speed)))
 
     def step(self, ticks: int = 1) -> None:
+        """Advance by ticks × speed (clamped). Prefer the budgeted live runner for serving UI."""
         if self.paused:
             return
         effective_ticks = max(1, int(round(ticks * self.speed_multiplier)))

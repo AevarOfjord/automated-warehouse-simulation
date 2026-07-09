@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import time
 from contextlib import asynccontextmanager, suppress
 
 from fastapi import FastAPI
@@ -20,17 +21,47 @@ from backend.api.routes_prerun import router as prerun_router
 from backend.api.routes_sim import router as sim_router
 from backend.api.routes_studio import router as studio_router
 from backend.api.state import prerun, simulation
+from backend.api.tick_runner import (
+    LIVE_INTERVAL_S,
+    LIVE_TICK_BUDGET_S,
+    accumulate_desired_ticks,
+    run_budgeted_ticks,
+)
 
 # Re-export for tests and uvicorn shim: `from backend.app import app, simulation`
 _runner_task: asyncio.Task | None = None
+_tick_residual: float = 0.0
 
 
 async def _simulation_runner() -> None:
-    base_tick_interval = 1 / 10
+    """Advance the sim on a fixed wall clock without blocking the event loop.
+
+    Each ~100 ms interval requests `speed` ticks (fractional via residual) but
+    only spends LIVE_TICK_BUDGET_S of CPU, then yields so /frame stays responsive.
+    """
+    global _tick_residual
     while True:
-        await asyncio.sleep(base_tick_interval)
-        if not prerun.active:
-            simulation.step(1)
+        interval_start = time.perf_counter()
+        if not prerun.active and not simulation.paused:
+            desired, _tick_residual = accumulate_desired_ticks(
+                simulation.speed_multiplier, _tick_residual
+            )
+            # Run ticks in small chunks with yields so HTTP can interleave.
+            remaining = desired
+            budget_deadline = interval_start + LIVE_TICK_BUDGET_S
+            while remaining > 0 and time.perf_counter() < budget_deadline:
+                chunk = min(2, remaining)
+                ran = run_budgeted_ticks(
+                    simulation,
+                    chunk,
+                    budget_s=max(0.0, budget_deadline - time.perf_counter()),
+                )
+                remaining -= ran
+                if ran == 0:
+                    break
+                await asyncio.sleep(0)
+        elapsed = time.perf_counter() - interval_start
+        await asyncio.sleep(max(0.001, LIVE_INTERVAL_S - elapsed))
 
 
 @asynccontextmanager

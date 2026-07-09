@@ -190,7 +190,7 @@ make experiment    # persistent run artifact
 | `GET /orchestration/snapshot` | WCS control state |
 | `GET /reset?scenario&seed&policy` | Reset with config |
 | `GET /pause` / `/resume` | Simulation control |
-| `GET /speed?value` | Speed multiplier (0.5×–20×) |
+| `GET /speed?value` | Live speed multiplier (0.5×–4×; use pre-run for fast-forward) |
 | `GET /policy?value` | Swap active dispatch/slotting/traffic policy |
 | `GET /scenarios` | Scenario and policy catalog |
 | `GET /compare?...` | Before/after policy benchmark (identical seed) |

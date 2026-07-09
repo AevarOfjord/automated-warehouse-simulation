@@ -76,7 +76,8 @@ def resume() -> dict:
 
 
 @router.get("/speed", response_model=FrameResponse)
-def speed(value: float = Query(default=1.0, ge=0.5, le=20.0)) -> dict:
+def speed(value: float = Query(default=1.0, ge=0.5, le=4.0)) -> dict:
+    """Interactive playback speed (0.5×–4×). Faster jumps use POST /prerun."""
     logger.info("Speed set to %.1fx", value)
     simulation.set_speed(value)
     return simulation.frame_snapshot()

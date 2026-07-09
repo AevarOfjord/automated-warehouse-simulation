@@ -61,7 +61,8 @@ export const REPLENISHMENT = {
 };
 
 export const SIMULATION = {
-  SPEEDS: [0.5, 1, 2, 5, 10, 20],
+  // Live UI only — high-speed time jump uses Pre-run, not the wall-clock runner.
+  SPEEDS: [0.5, 1, 2, 4],
   MAX_EVENT_LOG: 50,
   METRICS_SNAPSHOT_INTERVAL_TICKS: 50,
   THROUGHPUT_WINDOW_TICKS: 600,
