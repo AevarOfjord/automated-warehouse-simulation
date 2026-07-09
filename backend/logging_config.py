@@ -33,3 +33,7 @@ def setup_logging() -> None:
     # Keep uvicorn's own loggers at WARNING unless debug is requested
     if level > logging.DEBUG:
         logging.getLogger("uvicorn.access").setLevel(logging.WARNING)
+
+    # Suppress WinError 10054 noise — Windows reports normal browser HTTP
+    # connection closes as errors rather than clean shutdowns.
+    logging.getLogger("asyncio").setLevel(logging.CRITICAL)

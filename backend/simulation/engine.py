@@ -1356,6 +1356,11 @@ class WarehouseSimulation:
         for _ in range(effective_ticks):
             self._simulation_step()
 
+    def step_raw(self, ticks: int = 1) -> None:
+        """Run N ticks unconditionally — no pause check, no speed multiplier. Used for headless pre-run."""
+        for _ in range(ticks):
+            self._simulation_step()
+
     def frame_snapshot(self) -> dict[str, Any]:
         self._refresh_dock_modes()
         self.snapshot_counter += 1

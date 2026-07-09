@@ -8,6 +8,15 @@ PORT ?= 5173
 BACKEND_HOST ?= 127.0.0.1
 BACKEND_PORT ?= 8000
 
+# Platform-specific paths and commands.
+ifeq ($(OS),Windows_NT)
+    PYTHON_VENV := $(VENV_DIR)/Scripts/python.exe
+    KILL_PORT    = powershell -NoProfile -ExecutionPolicy Bypass -File scripts/kill_port.ps1 -Port
+else
+    PYTHON_VENV := $(VENV_DIR)/bin/python
+    KILL_PORT    = fuser -k -n tcp
+endif
+
 .PHONY: help install venv run run-app front back test build clean bench bench-backend bench-renderer experiment
 
 help:
@@ -16,7 +25,8 @@ help:
 	@echo "  make venv     - create the Python venv and open a subshell with it activated"
 	@echo "  make run      - start the Python backend and frontend together"
 	@echo "  make run-app  - start only the Vite frontend (expects the Python backend to already be running)"
-	@echo "  make front    - alias for make run-app"
+	@echo "  make front    - alias for make run-app (dev build)"
+	@echo "  make preview  - production build + preview server on :4173 (use this for demos)"
 	@echo "  make back     - run the FastAPI backend on http://$(BACKEND_HOST):$(BACKEND_PORT)"
 	@echo "  make test     - run backend, unit, and adapter verification"
 	@echo "  make build    - build the production bundle"
@@ -72,11 +82,16 @@ run:
 		$(NPM) run dev -- --host $(HOST) --port $(PORT)'
 
 run-app:
-	@test -d node_modules || { echo "Error: node_modules is missing. Run 'make install' first."; exit 1; }
+	-$(KILL_PORT) $(PORT)
 	@echo "Starting the Vite dev server on http://localhost:$(PORT)"
-	@$(NPM) run dev -- --host $(HOST) --port $(PORT)
+	$(NPM) run dev -- --host $(HOST) --port $(PORT)
 
 front: run-app
+
+preview:
+	-$(KILL_PORT) 4173
+	@echo "Building production bundle and serving on http://localhost:4173/Automated-Warehouse/"
+	npx vite build && npx vite preview --host $(HOST) --port 4173
 
 test: install
 	@$(NPM) test
@@ -96,9 +111,9 @@ experiment: install
 	@$(NPM) run experiment:backend
 
 back:
-	@test -x "$(VENV_DIR)/bin/python" || { echo "Error: $(VENV_DIR) is missing. Run 'make install' first."; exit 1; }
+	-$(KILL_PORT) $(BACKEND_PORT)
 	@echo "Starting Python FastAPI backend on http://$(BACKEND_HOST):$(BACKEND_PORT)"
-	@$(VENV_DIR)/bin/python -m uvicorn backend.app:app --host $(BACKEND_HOST) --port $(BACKEND_PORT)
+	$(PYTHON_VENV) -m uvicorn backend.app:app --host $(BACKEND_HOST) --port $(BACKEND_PORT)
 
 clean:
 	@rm -rf dist

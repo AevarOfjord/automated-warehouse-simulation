@@ -1,169 +1,198 @@
-# Automated Warehouse
+# Automated Warehouse Simulation
 
-Local-first warehouse simulation with a React/Vite frontend and a Python FastAPI backend. The browser is now a rendering shell only; simulation state, task flow, robot behavior, storage decisions, and planning run in the Python service under `backend/`.
+A production-grade fulfillment center simulator built with a Python FastAPI backend and a React + Canvas operator dashboard. The system models a mixed human + robot warehouse across the full inbound-to-ship workflow — receiving, stow, pick, pack, shipping — with a 12-robot fleet, 8 worker entities, adaptive storage intelligence, and an explicit Warehouse Control System (WCS) orchestration layer.
 
-The repo is now being prepared for an AnyLogic-based future where:
+All eight planned system phases are complete.
 
-- AnyLogic owns the facility simulation
-- this backend owns the orchestration/control brain
-- the current browser warehouse is preserved as a legacy demo surface under `legacy/visual-warehouse/`
+> **Add a screenshot or GIF here before publishing.**  
+> Run `make run`, open the app, and capture the canvas + operations console.
+
+---
+
+## What it models
+
+### End-to-end fulfillment workflow
+
+```
+Truck arrives → receiving conveyor → scan/label gate → pick bins
+  → stow station → storage racks
+  → pick order → pick station → pack station
+  → outbound conveyor → shipping dock → truck pickup
+```
+
+Replenishment, exception handling, charging, and maintenance run continuously alongside the main flow.
+
+### Warehouse layout (36 × 27 grid)
+
+- **18 storage racks** — 3 levels × 6 racks, 5 slots each, `reserve` location class
+- **2 receiving docks + 2 shipping docks** — shared truck-facing bays at the bottom edge
+- **Inbound flow** — straight conveyor → scan gate → label gate → loop conveyor → 18 pick bins
+- **Outbound flow** — placement column → outbound conveyor → checkout gate → shipping workers
+- **Charging** — 12 dedicated home/charge cells in three vertical stacks
+- **Maintenance** — 2-spot isolation bay adjacent to charging
+
+### Fleet — 12 robots
+
+Explicit health and battery state. Fault classes: `ok`, `low_battery`, `charging`, `blocked`, `degraded`, `offline`, `maintenance`, `stuck`. Charger queueing and automatic fault recovery. Payload-dependent movement cost, turn penalty, slow-zone penalty.
+
+### Workers — 8 human entities
+
+Assigned to receiving and shipping stations. Labor availability limits throughput. Worker-priority safety rules, shared-area restrictions, and manual exception routing modeled.
+
+### Storage intelligence
+
+Adaptive slotting policy driven by demand velocity, replenishment pressure, station distance, congestion cost, and co-demand affinity. Stockout-risk prediction. Replenishment forecasting. Storage policy refreshes on a slow cadence and is exposed in the dashboard.
+
+### Traffic management
+
+One-way transfer lanes, choke-point reservations, dock approach control, dynamic congestion cell cost. Rolling-horizon planner with active native C++ extension and Python fallback. Persistent congestion heatmap.
+
+### Warehouse Control System (WCS)
+
+Six swappable orchestration services:
+
+| Service | Responsibility |
+|---|---|
+| Inventory truth | Canonical package state |
+| Task generation | Create and queue work items |
+| Fleet dispatch | Assign tasks to robots |
+| Traffic management | Route reservation and congestion |
+| Station scheduling | Worker/station coordination |
+| Exception handling | Manual exception routing and recovery |
+
+Control state is exposed at `GET /orchestration/snapshot` as a structured contract suitable for bridging to external simulators.
+
+### Analytics and operations console
+
+- **Replay** with timeline scrub and playback
+- **Seeded scenario presets** (normal day, inbound surge, outbound cutoff rush, replenishment starvation, blocked aisle, charger congestion, station slowdown, mixed exception burst)
+- **Before/after policy comparison** — identical seeds, swappable policies
+- **Dock and station performance** dashboards
+- **Throughput by workflow stage**, exception counts, queue ages
+
+### Reproducible experiments
+
+Deterministic scenario catalog (`config/scenarios/catalog.json`) and policy bundles (`config/policies/catalog.json`). Structured run artifacts persisted to `artifacts/runs/` via `GET /experiment`. Benchmark harnesses for backend tick throughput and renderer frame budget.
+
+---
+
+## Studio — Automation ROI Calculator
+
+A separate tool for evaluating whether a warehouse should automate. Given a facility configuration and shift schedule, Studio runs parallel manual-baseline and automated simulations and returns:
+
+- recommended robot count
+- projected ROI and payback period
+- cost-per-order comparison (manual vs. automated)
+- on-time completion rate comparison
+- dock utilization and worker bottleneck deltas
+
+Available as a multi-step web wizard (`demo.html`) or directly via the API (`POST /studio/analyze`).
+
+---
 
 ## Architecture
 
-- `backend/app.py`
-  FastAPI entrypoint exposing `/health`, `/frame`, `/dashboard`, `/reset`, `/pause`, `/resume`, and `/speed`.
-- `backend/benchmarking.py`
-  Headless simulation benchmark harness for fixed-seed snapshot, planning, and tick-throughput measurements.
-- `backend/experiments.py`
-  Structured run-artifact builder for deterministic scenario and policy experiments.
-- `backend/simulation/engine.py`
-  Python simulation engine: current warehouse layout, truck-dock task flow, stock seeding, pickup/delivery generation, replenishment logic, routing, metrics, and snapshot generation.
-- `backend/simulation/pathfinding.py`
-  Time-aware A* and prioritized multi-robot planning helpers.
-- `backend/models.py`
-  Typed FastAPI response models for frame, dashboard, and health contracts.
-- `backend/orchestration/adapter.py`
-  AnyLogic-facing orchestration snapshot adapter over the current simulation state.
-- `src/simulation/createSimulationStore.js`
-  Active frontend runtime store: polling, command proxying, snapshot ordering, and subscription boundaries.
-- `src/renderers/createWarehouseRenderer.js`
-  Imperative two-layer canvas renderer with RAF-driven interpolation and dev-only render stats.
-- `src/app/createDashboardShellStore.js`
-  Coarse dashboard/status subscription adapter so React does not rerender on every simulation frame.
-- `src/components/*`
-  React shell components: controls, canvas mount, metrics, rack status, and event log.
-- `src/adapters/*.js`
-  Thin compatibility shims that now forward to the store-based runtime.
-- `src/utils/colors.js`, `src/utils/geometry.js`
-  Frontend-only rendering helpers.
-- `scripts/benchmark_backend.py`, `scripts/benchmark_renderer.mjs`, `scripts/run_experiment.py`
-  Structured JSON benchmark and experiment entrypoints for backend measurement, renderer measurement, and persistent run-artifact export.
-- `Plan/`
-  Planning documents, with legacy docs archived under `Plan/legacy/`. `Plan/11_AMAZON_STYLE_SYSTEM_ROADMAP.md` is the current master roadmap for evolving the simulator toward an Amazon-style mixed human + robot operations system.
-- `archive/native-cpp/`
-  Archived C++ backend kept as reference only. It is no longer part of the active workflow.
-- `legacy/visual-warehouse/`
-  Manifest and preservation notes for the current browser-based visual warehouse shell.
-
-`archive/native-cpp/build/` is disposable generated output and is ignored by git.
-
-## Local Workflow
-
-`make clean`
-
-- removes generated artifacts only:
-  - `dist/`
-  - `archive/native-cpp/build/`
-  - Python cache and pytest artifacts
-- does not remove `.venv/` or source files
-
-`make install`
-
-- creates `.venv/` if missing
-- installs or updates Python backend dependencies
-- installs or updates Node dependencies
-- does not start the app
-
-`make run`
-
-- requires dependencies to already exist
-- starts the Python backend and frontend together
-
-Install dependencies first:
-
-```bash
-make install
+```
+Python FastAPI backend              Browser React shell
+──────────────────────              ───────────────────
+WarehouseSimulation                 createSimulationStore
+  └─ WarehouseControlSystem           polls /frame      (100 ms)
+       inventory_truth                polls /dashboard  (1.5 s)
+       task_generation                polls /health     (2 s)
+       fleet_dispatch               createWarehouseRenderer
+       traffic_management             imperative RAF canvas loop
+       station_scheduling           React panels
+       exception_handling             OperationsConsole + replay
+  └─ RollingHorizonPlanner            MetricsPanel
+       native C++ extension           RobotDiagnosticsPanel
+       Python fallback                RackStatusGrid + EventLog
 ```
 
-Run the complete app locally:
+The Python backend is the only simulation authority. The browser is a rendering and control shell — simulation state never lives in the frontend.
+
+---
+
+## Getting started
+
+**Requires:** Python 3.11+, Node 20+
 
 ```bash
-make run
+make install   # create .venv, install Python + Node deps
+make run       # start FastAPI on :8000 + Vite on :5173
 ```
 
-That target:
-
-1. starts the FastAPI backend on `http://127.0.0.1:8000`
-2. starts the Vite frontend on `http://localhost:5173/Automated-Warehouse/`
-
-If you already have the backend running and only want the frontend:
+Open `http://localhost:5173/Automated-Warehouse/`
 
 ```bash
-make run-app
+make back          # Python backend only
+make front         # frontend only (needs backend running)
+make test          # backend (pytest) + frontend (node --test) tests
+make bench         # structured JSON benchmark reports
+make experiment    # generate a persistent run artifact
 ```
 
-Short aliases are also available:
-
-```bash
-make back   # Python FastAPI backend only
-make front  # frontend only
-```
-
-## Verification
-
-Run backend/runtime verification:
-
-```bash
-make test
-```
-
-Run structured benchmark reports:
-
-```bash
-make bench
-```
-
-Or run them individually:
-
-```bash
-make bench-backend
-make bench-renderer
-```
-
-Generate a persistent experiment artifact:
-
-```bash
-make experiment
-```
-
-Build the production frontend bundle:
-
-```bash
-make build
-```
-
-The production build is generated with a lightweight `esbuild` pipeline for the current React frontend.
-
-Clean generated artifacts:
-
-```bash
-make clean
-```
+---
 
 ## HTTP API
 
-- `GET /health`
-- `GET /frame`
-- `GET /frame?step=N`
-- `GET /dashboard`
-- `GET /orchestration/snapshot`
-- `GET /reset`
-- `GET /pause`
-- `GET /resume`
-- `GET /speed?value=X`
-- `GET /scenarios`
-- `GET /compare`
-- `GET /policy?value=X`
-- `GET /experiment`
+| Route | Description |
+|---|---|
+| `GET /health` | Paused state, speed, current tick |
+| `GET /frame` | Robot positions, rack stock, queue snapshots |
+| `GET /dashboard` | Full operational dashboard |
+| `GET /orchestration/snapshot` | WCS control state |
+| `GET /reset?scenario&seed&policy` | Reset with config |
+| `GET /pause` / `/resume` | Simulation control |
+| `GET /speed?value` | Speed multiplier (0.5×–20×) |
+| `GET /policy?value` | Swap active dispatch/slotting/traffic policy |
+| `GET /scenarios` | Scenario and policy catalog |
+| `GET /compare?...` | Before/after policy benchmark (identical seed) |
+| `GET /experiment?...` | Structured run artifact |
+| `POST /studio/validate` | Pre-flight check for a facility config |
+| `POST /studio/analyze` | Full ROI analysis (manual vs. automated) |
+| `POST /studio/recommend` | Fast robot-count estimate |
 
-The frontend polls `frame` frequently for canvas motion and `dashboard` more slowly for metrics, rack status, and event history.
+---
 
-`/orchestration/snapshot` is the new control-centric contract intended to become the bridge to external simulators such as AnyLogic.
+## Tech stack
 
-## Notes
+| Layer | Technology |
+|---|---|
+| Simulation engine | Python 3.11, FastAPI, uvicorn |
+| Path planner | Rolling-horizon CBS; native C++ extension (Python fallback) |
+| Frontend framework | React 18, Vite |
+| Rendering | HTML5 Canvas, imperative RAF loop |
+| UI components | Mantine |
+| Tests | pytest (backend), Node built-in test runner (frontend) |
+| CI | GitHub Actions |
 
-- GitHub Pages deployment is no longer the primary target. The intended deployment model is local frontend + local Python backend.
-- `src/simulation/` is the active browser runtime boundary. React should subscribe only to coarse shell state; frame-by-frame motion belongs in the imperative renderer.
-- The active warehouse layout is the current demo facility configuration. Treat it as a legacy simulation surface rather than the long-term production architecture.
-- The next architecture decision gate is benchmark-driven: stay on 2D canvas while average renderer draw time remains comfortably below the frame budget and dropped-frame ratio stays low; move to WebGL only if the synthetic renderer benchmark shows the renderer is the real bottleneck.
-- The archived C++ backend is kept under `archive/native-cpp/` as reference only and is not part of `make run`, `make back`, or the active frontend adapter.
+---
+
+## Project structure
+
+```
+backend/
+  api/app.py                FastAPI routes
+  simulation/
+    engine.py               WarehouseSimulation — main tick loop
+    layout.py               Grid, racks, conveyors, docks, zones
+    pathfinding.py          Time-aware A* and prioritized multi-robot planning
+    planner.py              Rolling-horizon planner interface
+  orchestration/            WCS services (dispatch, traffic, charging, recovery, …)
+  domain/                   Pydantic response models, policy bundles, scenario catalog
+  analytics/                Benchmark harnesses and experiment artifacts
+  integration/              Studio: ROI calculator, robot recommender, facility config
+config/
+  scenarios/catalog.json    Seeded scenario definitions
+  policies/catalog.json     Policy bundle definitions (dispatch, slotting, traffic, …)
+src/
+  simulation/createSimulationStore.js     Polling store, replay history, control actions
+  renderers/createWarehouseRenderer.js    Imperative two-layer canvas renderer
+  app/createDashboardShellStore.js        Coarse React subscription adapter
+  components/                             Operator dashboard panels
+  studio/                                 ROI calculator wizard
+scripts/
+  benchmark_backend.py      Headless tick-throughput benchmark
+  benchmark_renderer.mjs    Renderer frame-budget benchmark
+  run_experiment.py         Persistent run artifact export
+```

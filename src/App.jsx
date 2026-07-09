@@ -101,6 +101,9 @@ export default function App() {
         onToggleReplayPlayback={() => {
           store.toggleReplayPlayback();
         }}
+        onStartPrerun={(params) => {
+          void store.startPrerun(params);
+        }}
       />
 
       <main className="dashboard">

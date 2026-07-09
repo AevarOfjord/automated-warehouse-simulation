@@ -5,116 +5,91 @@ const HEALTH_REFRESH_MS = 2000;
 const MAX_REPLAY_HISTORY = 240;
 const REPLAY_STEP_MS = 500;
 
+// 18 racks — 3 levels × 6 racks, at cols [13,16,19,22,25,28], row starts [0,7,14].
+// Item types are assigned dynamically by the backend; racks carry no static item type.
 const PRIMARY_LAYOUT = [
-  ['A1', 'A-1', 'A', 4, 0],
-  ['B1', 'B-1', 'B', 8, 0],
-  ['C1', 'C-1', 'C', 12, 0],
-  ['D1', 'D-1', 'D', 16, 0],
-  ['E1', 'E-1', 'E', 20, 0],
-  ['F1', 'F-1', 'F', 24, 0],
-  ['G1', 'G-1', 'G', 28, 0],
-  ['H1', 'H-1', 'H', 32, 0],
-  ['A2', 'A-2', 'I', 4, 7],
-  ['B2', 'B-2', 'J', 8, 7],
-  ['C2', 'C-2', 'A', 12, 7],
-  ['D2', 'D-2', 'B', 16, 7],
-  ['E2', 'E-2', 'D', 20, 7],
-  ['F2', 'F-2', 'E', 24, 7],
-  ['G2', 'G-2', 'F', 28, 7],
-  ['H2', 'H-2', 'G', 32, 7],
+  ['L1R1', 'L1-R1', '', 13, 0],
+  ['L1R2', 'L1-R2', '', 16, 0],
+  ['L1R3', 'L1-R3', '', 19, 0],
+  ['L1R4', 'L1-R4', '', 22, 0],
+  ['L1R5', 'L1-R5', '', 25, 0],
+  ['L1R6', 'L1-R6', '', 28, 0],
+  ['L2R1', 'L2-R1', '', 13, 7],
+  ['L2R2', 'L2-R2', '', 16, 7],
+  ['L2R3', 'L2-R3', '', 19, 7],
+  ['L2R4', 'L2-R4', '', 22, 7],
+  ['L2R5', 'L2-R5', '', 25, 7],
+  ['L2R6', 'L2-R6', '', 28, 7],
+  ['L3R1', 'L3-R1', '', 13, 14],
+  ['L3R2', 'L3-R2', '', 16, 14],
+  ['L3R3', 'L3-R3', '', 19, 14],
+  ['L3R4', 'L3-R4', '', 22, 14],
+  ['L3R5', 'L3-R5', '', 25, 14],
+  ['L3R6', 'L3-R6', '', 28, 14],
 ];
 
-const BUFFER_LAYOUT = [
-  ['BUF1', 'BUF-1', 36, 0],
-  ['BUF2', 'BUF-2', 40, 0],
-  ['BUF3', 'BUF-3', 36, 7],
-  ['BUF4', 'BUF-4', 40, 7],
-];
+// No buffer racks in the current layout; the backend's BUFFER_LAYOUT is empty.
+const BUFFER_LAYOUT = [];
 
-function rackLocationClass(id) {
-  if (['A2', 'B2', 'C2', 'D2', 'E2', 'F2', 'G2', 'H2'].includes(id)) {
-    return 'fast_pick';
-  }
-  if (id === 'BUF1' || id === 'BUF3') {
-    return 'overflow';
-  }
-  if (id === 'BUF2') {
-    return 'quarantine';
-  }
-  if (id === 'BUF4') {
-    return 'exception_inventory';
-  }
+function rackLocationClass(_id) {
   return 'reserve';
 }
 
 function createStaticWarehouse() {
+  // 12 dedicated charging/home spots — 3 vertical stacks at cols 12, 15, 18.
+  const chargeHomeCells = [
+    { col: 12, row: 26 }, { col: 12, row: 25 }, { col: 12, row: 24 }, { col: 12, row: 23 },
+    { col: 15, row: 26 }, { col: 15, row: 25 }, { col: 15, row: 24 }, { col: 15, row: 23 },
+    { col: 18, row: 26 }, { col: 18, row: 25 }, { col: 18, row: 24 }, { col: 18, row: 23 },
+  ];
+
+  // 2 receiving docks (left) + 2 shipping docks (right), all at row 24.
   const truckDocks = [
-    { id: 'DOCK-1', label: 'D1', colStart: 5, rowStart: 16, width: 4, height: 3 },
-    { id: 'DOCK-2', label: 'D2', colStart: 13, rowStart: 16, width: 4, height: 3 },
-    { id: 'DOCK-3', label: 'D3', colStart: 21, rowStart: 16, width: 4, height: 3 },
-    { id: 'DOCK-4', label: 'D4', colStart: 29, rowStart: 16, width: 4, height: 3 },
-    { id: 'DOCK-5', label: 'D5', colStart: 37, rowStart: 16, width: 4, height: 3 },
+    { id: 'RECV-1', label: 'R1', dockType: 'receiving', colStart: 1,  rowStart: 24, width: 4, height: 3 },
+    { id: 'RECV-2', label: 'R2', dockType: 'receiving', colStart: 6,  rowStart: 24, width: 4, height: 3 },
+    { id: 'SHIP-1', label: 'S1', dockType: 'shipping',  colStart: 26, rowStart: 24, width: 4, height: 3 },
+    { id: 'SHIP-2', label: 'S2', dockType: 'shipping',  colStart: 31, rowStart: 24, width: 4, height: 3 },
   ].map((dock) => ({
     ...dock,
-    handoffCells: Array.from({ length: 4 }, (_, offset) => ({ col: dock.colStart + offset, row: 15 })),
-    serviceCells: Array.from({ length: 4 }, (_, offset) => ({ col: dock.colStart + offset, row: 14 })),
+    handoffCells: Array.from({ length: 4 }, (_, offset) => ({ col: dock.colStart + offset, row: 23 })),
+    serviceCells: Array.from({ length: 4 }, (_, offset) => ({ col: dock.colStart + offset, row: 22 })),
   }));
-  const receivingStaging = {
-    label: 'Receiving staging',
-    cells: truckDocks.flatMap((dock) => Array.from({ length: 4 }, (_, offset) => ({ col: dock.colStart + offset, row: 13 }))),
-    serviceCells: truckDocks.flatMap((dock) => Array.from({ length: 4 }, (_, offset) => ({ col: dock.colStart + offset, row: 12 }))),
-  };
-  const chargingArea = {
-    label: 'Charging',
-    cells: Array.from({ length: 10 }, (_, index) => ({ col: 45, row: index + 4 })),
-    serviceCells: Array.from({ length: 5 }, (_, index) => ({ col: 45, row: index + 4 })),
-    queueCells: Array.from({ length: 5 }, (_, index) => ({ col: 45, row: index + 9 })),
-  };
-  const maintenanceArea = {
-    label: 'Maintenance',
-    cells: Array.from({ length: 5 }, (_, index) => ({ col: 0, row: index + 7 })),
-    serviceCells: Array.from({ length: 3 }, (_, index) => ({ col: 0, row: index + 7 })),
-    queueCells: Array.from({ length: 2 }, (_, index) => ({ col: 0, row: index + 10 })),
-  };
 
   return {
-    width: 46,
-    height: 19,
+    width: 36,
+    height: 27,
     cellSize: 24,
-    canvasWidth: 1104,
-    canvasHeight: 456,
+    canvasWidth: 904,
+    canvasHeight: 688,
     truckDocks,
-    receivingStaging,
-    chargingArea,
-    maintenanceArea,
+    receivingStaging: { label: 'Receiving staging', cells: [], serviceCells: [] },
+    chargingArea: {
+      label: 'Charging',
+      cells: chargeHomeCells,
+      serviceCells: chargeHomeCells,
+      queueCells: [],
+    },
+    maintenanceArea: {
+      label: 'Maintenance',
+      cells: [{ col: 22, row: 26 }, { col: 23, row: 26 }],
+      serviceCells: [{ col: 22, row: 26 }, { col: 23, row: 26 }],
+      queueCells: [],
+    },
+    // Two transfer-lane pairs: row 5/6 and row 12/13.
     oneWayAisles: [
-      { row: 5, colStart: 4, colEnd: 41, direction: 'east' },
-      { row: 6, colStart: 4, colEnd: 41, direction: 'west' },
+      { row: 5,  colStart: 12, colEnd: 29, direction: 'west' },
+      { row: 6,  colStart: 12, colEnd: 29, direction: 'east' },
+      { row: 12, colStart: 12, colEnd: 29, direction: 'west' },
+      { row: 13, colStart: 12, colEnd: 29, direction: 'east' },
     ],
+    // Transfer-lane entry/exit choke points (full list comes from backend).
     chokePoints: [
-      { col: 18, row: 5 },
-      { col: 18, row: 6 },
-      { col: 26, row: 5 },
-      { col: 26, row: 6 },
-      { col: 34, row: 5 },
-      { col: 34, row: 6 },
+      { col: 12, row: 5  }, { col: 12, row: 6  }, { col: 29, row: 5  }, { col: 29, row: 6  },
+      { col: 12, row: 12 }, { col: 12, row: 13 }, { col: 29, row: 12 }, { col: 29, row: 13 },
     ],
-    parkingSpots: [
-      ...Array.from({ length: 5 }, (_, index) => ({ col: 1, row: index })),
-      ...Array.from({ length: 5 }, (_, index) => ({ col: 44, row: index + 1 })),
-    ],
-    storageLocationClasses: [
-      { id: 'fast_pick', label: 'Fast pick' },
-      { id: 'reserve', label: 'Reserve' },
-      { id: 'overflow', label: 'Overflow' },
-      { id: 'quarantine', label: 'Quarantine' },
-      { id: 'exception_inventory', label: 'Exception inventory' },
-    ],
-    slowZones: [{
-      id: 'ZONE-STATION',
-      label: 'Station apron',
-      cells: [11, 12, 13, 14].flatMap((row) => Array.from({ length: 37 }, (_, i) => ({ col: i + 4, row }))),
-    }],
+    parkingSpots: chargeHomeCells,
+    storageLocationClasses: [{ id: 'reserve', label: 'Reserve' }],
+    slowZones: [],
   };
 }
 
@@ -291,7 +266,7 @@ function createPlaceholderDashboard() {
       longestPath: 0,
       throughputHistory: [],
       bufferUtilizationHistory: [],
-      robotUtilization: Array.from({ length: 10 }, (_, id) => ({ id, utilization: 0 })),
+      robotUtilization: Array.from({ length: 12 }, (_, id) => ({ id, utilization: 0 })),
       workerUtilization: [],
       queueDepth: {
         inbound: 0,
@@ -318,7 +293,7 @@ function createPlaceholderDashboard() {
       workerBottleneckTicks: 0,
       manualExceptionsHandled: 0,
       fleetHealthSummary: {
-        ok: 10,
+        ok: 12,
         low_battery: 0,
         charging: 0,
         blocked: 0,
@@ -488,6 +463,8 @@ export function createSimulationStore() {
     replayPlaying: false,
     replayIndex: -1,
     replayLength: 0,
+    prerunLoading: false,
+    prerunMode: false,
     scenarioCatalog: {
       defaultScenarioId: 'normal_day',
       defaultPolicyId: 'balanced',
@@ -641,6 +618,7 @@ export function createSimulationStore() {
 
   function scheduleReplayStep() {
     clearReplayTimer();
+    const stepMs = runtimeStatus.prerunMode ? 100 : REPLAY_STEP_MS;
     replayTimer = setTimeout(() => {
       const nextIndex = Math.min(runtimeStatus.replayIndex + 1, replayHistory.length - 1);
       if (nextIndex >= replayHistory.length - 1) {
@@ -650,7 +628,7 @@ export function createSimulationStore() {
       }
       setStatus({ replayIndex: nextIndex });
       scheduleReplayStep();
-    }, REPLAY_STEP_MS);
+    }, stepMs);
   }
 
   async function requestFrame(token = pollingToken) {
@@ -848,6 +826,51 @@ export function createSimulationStore() {
     return comparisonInFlight;
   }
 
+  async function startPrerun({ minutes = 5, scenario, seed, policy } = {}) {
+    if (runtimeStatus.prerunLoading) return;
+    setStatus({ prerunLoading: true });
+    try {
+      const params = new URLSearchParams({ minutes: String(minutes) });
+      if (scenario) params.set('scenario', scenario);
+      if (seed) params.set('seed', String(seed));
+      if (policy) params.set('policy', policy);
+
+      await fetchJson(baseUrl, `/prerun?${params}`);
+      const result = await fetchJson(baseUrl, '/prerun/frames');
+
+      const loadedFrames = (result.frames ?? []).map((f, i) => {
+        const t = i * 100;
+        const entry = { ...f, generatedAtMs: t };
+        return {
+          frame: {
+            previousSnapshot: entry,
+            currentSnapshot: entry,
+            previousReceivedAtMs: t,
+            currentReceivedAtMs: t,
+            lastAppliedSnapshotId: f.snapshotId ?? i,
+          },
+          dashboard,
+          health,
+          status: runtimeStatus,
+          tick: f.currentTick ?? 0,
+        };
+      });
+
+      replayHistory = loadedFrames;
+      setStatus({
+        prerunLoading: false,
+        prerunMode: true,
+        replayActive: true,
+        replayPlaying: false,
+        replayIndex: 0,
+        replayLength: loadedFrames.length,
+      });
+    } catch (error) {
+      console.error('Pre-run failed:', error);
+      setStatus({ prerunLoading: false });
+    }
+  }
+
   function enterReplay() {
     if (replayHistory.length === 0) {
       return;
@@ -867,6 +890,7 @@ export function createSimulationStore() {
       replayPlaying: false,
       replayIndex: replayHistory.length - 1,
       replayLength: replayHistory.length,
+      prerunMode: false,
     });
   }
 
@@ -939,6 +963,8 @@ export function createSimulationStore() {
     setPolicy,
 
     runComparison,
+
+    startPrerun,
 
     enterReplay,
 

@@ -21,11 +21,13 @@ export const OperationsConsole = memo(function OperationsConsole({
   onExitReplay,
   onSetReplayIndex,
   onToggleReplayPlayback,
+  onStartPrerun,
 }) {
   const scenarioCatalog = status.scenarioCatalog ?? { scenarios: [], policies: [], defaultScenarioId: 'normal_day', defaultPolicyId: 'balanced' };
   const [selectedScenarioId, setSelectedScenarioId] = useState(status.scenarioId ?? scenarioCatalog.defaultScenarioId);
   const [selectedPolicyId, setSelectedPolicyId] = useState(status.policyId ?? scenarioCatalog.defaultPolicyId);
   const [seed, setSeed] = useState(String(status.seed ?? 1337));
+  const [prerunMinutes, setPrerunMinutes] = useState('5');
   const [comparisonBaselinePolicyId, setComparisonBaselinePolicyId] = useState(status.policyId ?? scenarioCatalog.defaultPolicyId);
   const [comparisonCandidatePolicyId, setComparisonCandidatePolicyId] = useState(
     (scenarioCatalog.policies.find((policy) => policy.id !== (status.policyId ?? scenarioCatalog.defaultPolicyId))?.id)
@@ -122,14 +124,37 @@ export const OperationsConsole = memo(function OperationsConsole({
         <section className="ops-card">
           <div className="section-title-row">
             <h3>Replay</h3>
-            <span>{status.replayActive ? 'Historical view' : 'Live view'}</span>
+            <span>{status.prerunMode ? 'Pre-run playback' : status.replayActive ? 'Historical view' : 'Live view'}</span>
+          </div>
+          <div className="ops-field" style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+            <span style={{ flexShrink: 0 }}>Pre-run</span>
+            <input
+              type="number"
+              min="1"
+              max="30"
+              step="1"
+              value={prerunMinutes}
+              onChange={(e) => setPrerunMinutes(e.target.value)}
+              disabled={status.prerunLoading}
+              style={{ width: '52px' }}
+            />
+            <span style={{ flexShrink: 0, fontSize: '0.8em', color: 'var(--color-muted, #888)' }}>min</span>
+            <button
+              className="secondary-button"
+              type="button"
+              disabled={status.prerunLoading || status.connection !== 'online'}
+              onClick={() => onStartPrerun({ minutes: Math.max(1, Math.min(30, Number(prerunMinutes) || 5)) })}
+              style={{ marginLeft: 'auto' }}
+            >
+              {status.prerunLoading ? 'Simulating…' : 'Run'}
+            </button>
           </div>
           <div className="ops-actions">
-            <button className="secondary-button" type="button" onClick={() => (status.replayActive ? onExitReplay() : onEnterReplay())}>
+            <button className="secondary-button" type="button" onClick={() => (status.replayActive ? onExitReplay() : onEnterReplay())} disabled={status.prerunLoading}>
               {status.replayActive ? 'Return Live' : 'Open Replay'}
             </button>
             <button className="secondary-button" type="button" onClick={onToggleReplayPlayback} disabled={!status.replayActive || replayMax <= 0}>
-              {status.replayPlaying ? 'Pause Replay' : 'Play Replay'}
+              {status.replayPlaying ? 'Pause' : 'Play'}
             </button>
           </div>
           <label className="ops-field">
@@ -144,7 +169,10 @@ export const OperationsConsole = memo(function OperationsConsole({
             />
           </label>
           <p className="small-note">
-            Frames captured: {status.replayLength ?? 0} | Index: {Math.max(0, status.replayIndex ?? 0)}
+            {status.prerunMode
+              ? `Pre-run: ${status.replayLength ?? 0} frames | Index: ${Math.max(0, status.replayIndex ?? 0)}`
+              : `Frames captured: ${status.replayLength ?? 0} | Index: ${Math.max(0, status.replayIndex ?? 0)}`
+            }
           </p>
         </section>
 
