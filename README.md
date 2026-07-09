@@ -32,24 +32,31 @@ Truck → receive/scan → bins → stow → racks → pick/pack → outbound �
 
 ## Quick start (Windows)
 
+`make` on Windows often fails because older Makefiles assumed Linux paths (`.venv/bin/python`, bash, `lsof`). This repo supports Windows, but the **reliable** path is PowerShell:
+
 ```powershell
-# once
+# once (if deps missing)
 python -m venv .venv
 .\.venv\Scripts\pip install -r requirements.txt
 npm install
 
-# every time
+# every time — backend :8000 + frontend :5173
 .\run.ps1
 ```
 
 Open **http://localhost:5173/Automated-Warehouse/**
 
-macOS / Linux: `make install` then `make run` (backend `:8000`, frontend `:5173`).
+Optional with Make (requires GNU Make; now Windows-aware):
 
 ```powershell
-make test          # pytest + frontend unit tests
-make preview       # production build on :4173 (good for demos)
+make install
+make run          # delegates to run.ps1 on Windows
+make back         # backend only
+make front        # frontend only
+make test
 ```
+
+macOS / Linux: `make install` then `make run`.
 
 ---
 
