@@ -34,7 +34,7 @@ The current system already provides:
 
 - Python FastAPI simulation authority
 - browser-based React shell with imperative canvas renderer
-- 10-robot fleet simulation
+- 12-robot fleet simulation on a 36×27 layout (2 receiving + 2 shipping docks)
 - rolling-horizon planner subsystem with an in-process native C++ adapter and Python fallback
 - collision-free multi-robot routing
 - dynamic dock mode exclusivity

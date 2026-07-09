@@ -1,0 +1,27 @@
+"""Pytest fixtures shared across backend tests."""
+
+from __future__ import annotations
+
+import os
+
+# Native planner is optional; tests must be deterministic without the .so/.pyd.
+os.environ.setdefault("WAREHOUSE_USE_NATIVE_PLANNER", "0")
+
+import pytest
+from fastapi.testclient import TestClient
+
+from backend.app import app, simulation
+
+
+@pytest.fixture
+def sim():
+    """Fresh simulation instance for tests that request the fixture explicitly."""
+    simulation.reset()
+    yield simulation
+    simulation.close()
+
+
+@pytest.fixture
+def client(sim):
+    """HTTP client bound to the shared app (uses the same global simulation)."""
+    return TestClient(app)

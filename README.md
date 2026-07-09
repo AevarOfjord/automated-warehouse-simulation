@@ -110,6 +110,9 @@ WarehouseSimulation                 createSimulationStore
 
 The Python backend is the only simulation authority. The browser is a rendering and control shell — simulation state never lives in the frontend.
 
+**Deeper map:** [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) (tick loop, package boundaries, layout contract).  
+**How we change code:** [docs/ENGINEERING_STANDARDS.md](docs/ENGINEERING_STANDARDS.md).
+
 ---
 
 ## Getting started

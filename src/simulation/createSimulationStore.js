@@ -1,6 +1,7 @@
 import { SIMULATION } from '../constants.js';
 
-const DEFAULT_BASE_URL = import.meta.env.VITE_API_URL ?? 'http://127.0.0.1:8000';
+// Optional chaining: Node unit tests load this module without Vite's import.meta.env.
+const DEFAULT_BASE_URL = import.meta.env?.VITE_API_URL ?? 'http://127.0.0.1:8000';
 const HEALTH_REFRESH_MS = 2000;
 const MAX_REPLAY_HISTORY = 240;
 const REPLAY_STEP_MS = 500;

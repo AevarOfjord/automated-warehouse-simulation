@@ -34,6 +34,8 @@ from backend.simulation.engine import (
 )
 from backend.simulation.pathfinding import Constraint, a_star, prioritized_plan
 from backend.simulation.planner import PlanPathsRequest, PlannerConfig, PlannerEnvironment, PlannerTrafficState, RollingHorizonPlanner
+from backend.tests.factories import assign_retrieve_dropoff as _factory_assign_retrieve_dropoff
+from backend.tests.factories import clear_workload as _factory_clear_workload
 
 
 client = TestClient(app)
@@ -48,38 +50,13 @@ def teardown_function() -> None:
 
 
 def _clear_background_workload() -> None:
-    simulation.tasks.clear()
-    simulation.outbound_queue.clear()
-    simulation.waiting_outbound.clear()
-    simulation.orders.clear()
-    simulation.inbound_queue.clear()
-    simulation.staged_inbound.clear()
-    simulation.stow_queue.clear()
-    simulation.stow_ready_queue.clear()
-    simulation.waiting_inbound.clear()
+    _factory_clear_workload(simulation)
 
 
 def _assign_retrieve_dropoff(robot, pickup_cell: dict, deposit_cell: dict, *, task_suffix: str) -> None:
-    package = simulation._new_package("A", "ROBOT", inventory_state="picked")
-    task = TaskRecord(
-        id=f"task_{task_suffix}_{robot.id}",
-        type="RETRIEVE",
-        item_type="A",
-        package_id=package.id,
-        pickup_cell=dict(pickup_cell),
-        deposit_cell=dict(deposit_cell),
-        assigned_robot_id=robot.id,
-        status="ASSIGNED",
-        created_at=simulation.current_tick,
+    _factory_assign_retrieve_dropoff(
+        simulation, robot, pickup_cell, deposit_cell, task_suffix=task_suffix
     )
-    simulation._register_task(task)
-    robot.cell = dict(pickup_cell)
-    robot.task_id = task.id
-    robot.state = "TO_DROPOFF"
-    robot.carrying_package_id = package.id
-    robot.path = [dict(pickup_cell), dict(deposit_cell)]
-    robot.planned_path = list(robot.path)
-    robot.move_timer = simulation._ticks_per_cell_for_robot(robot) - 1
 
 
 def test_health_endpoint() -> None:
@@ -1795,10 +1772,11 @@ def test_dashboard_snapshot_exposes_bin_slot_occupancy_cells() -> None:
         {"id": mid.id, "itemType": "B"},
         {"id": rear.id, "itemType": "C"},
     ]
+    # BIN-1 is the top bin on the left loop edge: row 0, cells cols 4–6 (front nearest aisle).
     assert runtime_bin["occupiedSlots"] == [
-        {"id": front.id, "itemType": "A", "cell": {"col": 6, "row": 6}},
-        {"id": mid.id, "itemType": "B", "cell": {"col": 5, "row": 6}},
-        {"id": rear.id, "itemType": "C", "cell": {"col": 4, "row": 6}},
+        {"id": front.id, "itemType": "A", "cell": {"col": 6, "row": 0}},
+        {"id": mid.id, "itemType": "B", "cell": {"col": 5, "row": 0}},
+        {"id": rear.id, "itemType": "C", "cell": {"col": 4, "row": 0}},
     ]
 
 
@@ -1879,8 +1857,9 @@ def test_retrieve_tasks_use_outbound_conveyor_placement_band() -> None:
     simulation._generate_retrieve_tasks()
 
     task = next(task for task in simulation.tasks if task.order_id == order.id)
-    assert task.deposit_options[0] == {"col": 34, "row": 6}
-    assert task.deposit_options[-1] == {"col": 34, "row": 22}
+    # Outbound placement band: col 34, rows 0–16 (north → south).
+    assert task.deposit_options[0] == {"col": 34, "row": 0}
+    assert task.deposit_options[-1] == {"col": 34, "row": 16}
     package = simulation.packages[task.package_id]
     assert package.target_dock_id == "SHIP-1"
     assert package.target_worker_id == "worker-ship-1a"
@@ -2048,7 +2027,7 @@ def test_dashboard_snapshot_exposes_phase4_outbound_flow_state() -> None:
 
     assert "outboundFlow" in payload
     assert payload["outboundFlow"]["placementBand"][0]["id"] == package.id
-    assert payload["outboundFlow"]["placementBand"][0]["cell"] == {"col": 34, "row": 6}
+    assert payload["outboundFlow"]["placementBand"][0]["cell"] == {"col": 34, "row": 0}
 
 
 def test_dashboard_snapshot_exposes_phase5_predictive_flow_control_state() -> None:
@@ -2090,7 +2069,7 @@ def test_order_status_and_inventory_state_progress_from_queue_to_shipped_via_out
     assert order.line_items[0].allocated_quantity == 1
 
     task.pickup_cell = dict(robot.cell)
-    task.deposit_cell = {"col": 34, "row": 6}
+    task.deposit_cell = {"col": 34, "row": 0}
     task.assigned_robot_id = robot.id
     task.status = "ASSIGNED"
     robot.task_id = task.id
@@ -3090,13 +3069,16 @@ def test_battery_move_drain_targets_one_thousand_cells_per_full_charge() -> None
 
 
 def test_dock_interiors_are_not_navigable() -> None:
+    # 36×27 grid; docks occupy rows 24–26 (interiors) and handoff row 23.
+    # RECV-1: cols 1–4; SHIP-1: cols 26–29.
     grid = build_navigability_grid()
-    assert grid[30][1] is False
-    assert grid[31][2] is False
-    assert grid[30][26] is False
-    assert grid[29][1] is False
-    assert grid[27][1] is False
-    assert grid[0][0] is True
+    assert grid[24][1] is False  # RECV-1 interior
+    assert grid[25][2] is False  # RECV-1 interior
+    assert grid[24][26] is False  # SHIP-1 interior
+    assert grid[23][1] is False  # RECV-1 handoff
+    assert grid[23][26] is False  # SHIP-1 handoff
+    # Open floor between rack field and left bins (not a conveyor/rack cell).
+    assert grid[10][10] is True
 
 
 def test_illegal_inventory_transition_raises() -> None:
