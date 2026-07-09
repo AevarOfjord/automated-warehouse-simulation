@@ -1,11 +1,55 @@
 # Automated Warehouse Simulation
 
-A production-grade fulfillment center simulator built with a Python FastAPI backend and a React + Canvas operator dashboard. The system models a mixed human + robot warehouse across the full inbound-to-ship workflow — receiving, stow, pick, pack, shipping — with a 12-robot fleet, 8 worker entities, adaptive storage intelligence, and an explicit Warehouse Control System (WCS) orchestration layer.
+**Server-authoritative warehouse control system + operator console** — a mixed human/robot fulfillment simulator with multi-robot traffic, swappable policies, deterministic experiments, and an automation ROI studio.
 
-All eight planned system phases are complete.
+| | |
+|---|---|
+| **Stack** | Python 3.11 · FastAPI · React 18 · Vite · Canvas · pytest · GitHub Actions |
+| **Scale** | 36×27 grid · 12 AMRs · 8 workers · 18 racks · full receive→ship flow |
+| **Repo** | [github.com/AevarOfjord/automated-warehouse-simulation](https://github.com/AevarOfjord/automated-warehouse-simulation) |
 
-> **Add a screenshot or GIF here before publishing.**  
-> Run `make run`, open the app, and capture the canvas + operations console.
+> **Demo video:** *[add unlisted YouTube / Loom link after recording]*  
+> Follow the 90-second script in [docs/SHOWCASE.md](docs/SHOWCASE.md).
+
+<!-- After you record: ![Operator console](docs/assets/console.gif) -->
+
+```
+Truck → receive/scan → bins → stow → racks → pick/pack → outbound → ship
+         (+ charge, maintenance, exceptions, replenishment)
+```
+
+### What I built (portfolio highlights)
+
+- **Python simulation authority** with a thin React shell — browser never owns sim truth; frame/dashboard polling + RAF canvas rendering  
+- **WCS-style orchestration** — inventory truth, task generation, fleet dispatch, traffic, station scheduling, exception handling  
+- **Multi-robot operations** — roles (inbound/flex/outbound), battery/charging, blockage recovery, choke points, rolling-horizon planner  
+- **Ops tooling** — scenario presets, seeded policy A/B compare, replay/pre-run, robot diagnostics, experiment artifacts  
+- **Studio ROI product** — facility + schedule in → robot count, payback, cost-per-order (manual vs automated)  
+- **Engineering hygiene** — 149 backend + 12 frontend tests, CI, modular extract of flows/API/docs ([architecture](docs/ARCHITECTURE.md))
+
+
+---
+
+## Quick start (Windows)
+
+```powershell
+# once
+python -m venv .venv
+.\.venv\Scripts\pip install -r requirements.txt
+npm install
+
+# every time
+.\run.ps1
+```
+
+Open **http://localhost:5173/Automated-Warehouse/**
+
+macOS / Linux: `make install` then `make run` (backend `:8000`, frontend `:5173`).
+
+```powershell
+make test          # pytest + frontend unit tests
+make preview       # production build on :4173 (good for demos)
+```
 
 ---
 
@@ -115,23 +159,16 @@ The Python backend is the only simulation authority. The browser is a rendering 
 
 ---
 
-## Getting started
-
-**Requires:** Python 3.11+, Node 20+
+## More commands
 
 ```bash
-make install   # create .venv, install Python + Node deps
-make run       # start FastAPI on :8000 + Vite on :5173
-```
-
-Open `http://localhost:5173/Automated-Warehouse/`
-
-```bash
-make back          # Python backend only
-make front         # frontend only (needs backend running)
-make test          # backend (pytest) + frontend (node --test) tests
+make install       # create .venv, install Python + Node deps
+make run           # FastAPI :8000 + Vite :5173
+make back          # backend only
+make front         # frontend only (backend must be running)
+make test          # pytest + frontend unit tests
 make bench         # structured JSON benchmark reports
-make experiment    # generate a persistent run artifact
+make experiment    # persistent run artifact
 ```
 
 ---
@@ -175,27 +212,22 @@ make experiment    # generate a persistent run artifact
 
 ```
 backend/
-  api/app.py                FastAPI routes
+  api/                      FastAPI app + routers (sim, studio, prerun)
   simulation/
-    engine.py               WarehouseSimulation — main tick loop
-    layout.py               Grid, racks, conveyors, docks, zones
-    pathfinding.py          Time-aware A* and prioritized multi-robot planning
-    planner.py              Rolling-horizon planner interface
-  orchestration/            WCS services (dispatch, traffic, charging, recovery, …)
-  domain/                   Pydantic response models, policy bundles, scenario catalog
-  analytics/                Benchmark harnesses and experiment artifacts
-  integration/              Studio: ROI calculator, robot recommender, facility config
-config/
-  scenarios/catalog.json    Seeded scenario definitions
-  policies/catalog.json     Policy bundle definitions (dispatch, slotting, traffic, …)
+    engine.py               WarehouseSimulation façade + tick loop
+    layout.py               Canonical geometry
+    records.py              Domain dataclasses
+    inbound_flow.py / outbound_flow.py
+    snapshots.py            Frame/dashboard builders
+    pathfinding.py / planner.py
+  orchestration/            WCS services
+  domain/                   API models, scenarios, policies
+  analytics/ / integration/ Benchmarks + Studio ROI
 src/
-  simulation/createSimulationStore.js     Polling store, replay history, control actions
-  renderers/createWarehouseRenderer.js    Imperative two-layer canvas renderer
-  app/createDashboardShellStore.js        Coarse React subscription adapter
-  components/                             Operator dashboard panels
-  studio/                                 ROI calculator wizard
-scripts/
-  benchmark_backend.py      Headless tick-throughput benchmark
-  benchmark_renderer.mjs    Renderer frame-budget benchmark
-  run_experiment.py         Persistent run artifact export
+  simulation/               Polling store + staticWarehouse bootstrap
+  renderers/                Canvas renderer
+  components/               Operator panels
+  studio/                   ROI wizard
+docs/
+  ARCHITECTURE.md  ENGINEERING_STANDARDS.md  SHOWCASE.md
 ```
