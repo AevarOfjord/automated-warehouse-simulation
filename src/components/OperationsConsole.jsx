@@ -48,6 +48,7 @@ export const OperationsConsole = memo(function OperationsConsole({
   const workflowRates = Object.entries(analyticsSummary?.workflowThroughputPerHour ?? {})
     .sort(([, left], [, right]) => Number(right) - Number(left))
     .slice(0, 5);
+  const decisionLog = (controlSummary?.decisionLog ?? []).slice(0, 12);
   const replayMax = Math.max(0, (status.replayLength ?? 0) - 1);
   const comparison = status.comparison;
   const comparisonDeltas = comparison?.deltas ?? [];
@@ -266,6 +267,25 @@ export const OperationsConsole = memo(function OperationsConsole({
             ))}
             <p>Open exceptions: {analyticsSummary?.activeExceptionEvents ?? 0}</p>
             <p>Resolved exceptions: {analyticsSummary?.resolvedExceptionEvents ?? 0}</p>
+          </div>
+        </section>
+
+        <section className="ops-card ops-card-wide">
+          <div className="section-title-row">
+            <h3>Control decisions</h3>
+            <span>Why the WCS just did that</span>
+          </div>
+          <div className="ops-metric-stack decision-log">
+            {decisionLog.length === 0 ? (
+              <p className="small-note">No controller decisions yet — run the sim a few ticks.</p>
+            ) : (
+              decisionLog.map((entry) => (
+                <p key={entry.id} title={JSON.stringify(entry.details ?? {})}>
+                  <span className="decision-kind">[{entry.kind}]</span>
+                  {' '}t{entry.tick}: {entry.summary}
+                </p>
+              ))
+            )}
           </div>
         </section>
       </div>

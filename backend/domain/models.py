@@ -507,6 +507,17 @@ class PredictiveFlowControlModel(BaseModel):
     actions: PredictiveFlowActionsModel = Field(default_factory=PredictiveFlowActionsModel)
 
 
+class DecisionEventModel(BaseModel):
+    """Explainable controller action for ops console / interviews."""
+
+    id: str
+    tick: int
+    timeSeconds: float
+    kind: str
+    summary: str
+    details: dict[str, Any] = Field(default_factory=dict)
+
+
 class ControlSummaryModel(BaseModel):
     inventoryTruthService: str
     taskGenerationService: str
@@ -539,6 +550,7 @@ class ControlSummaryModel(BaseModel):
         default_factory=lambda: PredictiveFlowControlModel(serviceId="predictive_flow_control_v1")
     )
     outboundSequencing: dict[str, Any] = Field(default_factory=dict)
+    decisionLog: list[DecisionEventModel] = Field(default_factory=list)
     openExceptions: int = 0
     resolvedExceptions: int = 0
 
@@ -747,6 +759,7 @@ class DashboardResponse(BaseModel):
     popularity: dict[str, int]
     metrics: MetricsModel
     eventLog: list[EventModel] = Field(default_factory=list)
+    decisionLog: list[DecisionEventModel] = Field(default_factory=list)
 
 
 class HealthResponse(BaseModel):

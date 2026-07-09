@@ -359,6 +359,15 @@ class PredictiveFlowControlService:
             pressures=pressures,
             actions=actions,
         )
+        previous = {
+            "hold": simulation.controller_hold_inbound,
+            "release": simulation.controller_inbound_release_interval,
+            "gap": simulation.controller_loop_metering_gap,
+            "delay_retrieve": simulation.controller_delay_outbound_retrieval,
+            "prefer_store": simulation.controller_prefer_store_tasks,
+            "prefer_retrieve": simulation.controller_prefer_retrieve_tasks,
+            "chain": simulation.predictive_flow_control.get("currentCriticalChain", ""),
+        }
         simulation.controller_hold_inbound = hold_inbound
         simulation.controller_inbound_release_interval = inbound_release_interval
         simulation.controller_loop_metering_gap = loop_metering_gap
@@ -366,3 +375,40 @@ class PredictiveFlowControlService:
         simulation.controller_prefer_store_tasks = prefer_store_tasks
         simulation.controller_prefer_retrieve_tasks = prefer_retrieve_tasks
         simulation.predictive_flow_control = state.as_dict()
+
+        changed = (
+            previous["hold"] != hold_inbound
+            or previous["release"] != inbound_release_interval
+            or previous["gap"] != loop_metering_gap
+            or previous["delay_retrieve"] != delay_outbound_retrieval
+            or previous["prefer_store"] != prefer_store_tasks
+            or previous["prefer_retrieve"] != prefer_retrieve_tasks
+            or previous["chain"] != current_critical_chain
+        )
+        if changed:
+            parts = [f"critical_chain={current_critical_chain} ({critical_chain_score:.2f})"]
+            if hold_inbound:
+                parts.append("hold_inbound")
+            if prefer_store_tasks:
+                parts.append("prefer_store")
+            if prefer_retrieve_tasks:
+                parts.append("prefer_retrieve")
+            if delay_outbound_retrieval:
+                parts.append("delay_retrieve")
+            parts.append(f"release_every={inbound_release_interval}t")
+            simulation._push_decision(
+                "predictive",
+                "Predictive flow: " + ", ".join(parts),
+                criticalChain=current_critical_chain,
+                criticalChainScore=round(critical_chain_score, 2),
+                holdInbound=hold_inbound,
+                preferStore=prefer_store_tasks,
+                preferRetrieve=prefer_retrieve_tasks,
+                delayOutboundRetrieval=delay_outbound_retrieval,
+                inboundReleaseInterval=inbound_release_interval,
+                loopMeteringGap=loop_metering_gap,
+                inboundPressure=round(inbound_pressure, 2),
+                loopPressure=round(loop_pressure, 2),
+                storagePressure=round(storage_pressure, 2),
+                outboundPressure=round(outbound_pressure, 2),
+            )

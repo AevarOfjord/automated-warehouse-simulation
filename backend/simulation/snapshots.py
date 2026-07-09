@@ -101,6 +101,7 @@ def build_dashboard_snapshot(sim: "WarehouseSimulation") -> dict[str, Any]:
         "popularity": POPULARITY,
         "metrics": dict(sim.metrics),
         "eventLog": list(sim.event_log),
+        "decisionLog": list(sim.decision_log),
     }
 
 

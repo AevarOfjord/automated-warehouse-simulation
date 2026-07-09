@@ -672,6 +672,24 @@ canvas {
   border: 1px solid rgba(211, 200, 181, 0.72);
 }
 
+.ops-card-wide {
+  grid-column: 1 / -1;
+}
+
+.decision-log {
+  max-height: 180px;
+  overflow-y: auto;
+  font-size: 0.82rem;
+}
+
+.decision-kind {
+  font-weight: 600;
+  color: var(--color-accent, #0f6f8f);
+  text-transform: uppercase;
+  font-size: 0.72rem;
+  letter-spacing: 0.03em;
+}
+
 .ops-field {
   display: flex;
   flex-direction: column;

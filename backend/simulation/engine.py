@@ -107,6 +107,7 @@ MANUAL_RETRIEVE_TICKS = 60  # simulated ticks for a worker to retrieve and ship 
 MAX_SIMULTANEOUS_REPLENISH = 4
 MAX_TASKS_IN_FLIGHT = 18
 MAX_EVENT_LOG = 50
+MAX_DECISION_LOG = 50
 METRICS_SNAPSHOT_INTERVAL = 50
 THROUGHPUT_WINDOW = 600
 VISIBLE_PATH_CELLS = 12
@@ -332,6 +333,7 @@ class WarehouseSimulation:
         self.stations = self._build_stations()
         self.workers = self._build_workers()
         self.event_log: list[dict[str, Any]] = []
+        self.decision_log: list[dict[str, Any]] = []
         self.metrics = {
             "inboundReceived": 0,
             "outboundCompleted": 0,
@@ -2304,7 +2306,14 @@ class WarehouseSimulation:
             priorities["RETRIEVE"] = 2
             priorities["STORE"] = 4
         pending = [task for task in self.tasks if task.status == "PENDING"]
-        pending.sort(key=lambda task: (priorities.get(task.type, 9), task.created_at, task.id))
+        pending.sort(
+            key=lambda task: (
+                priorities.get(task.type, 9),
+                *self._retrieve_urgency_key(task),
+                task.created_at,
+                task.id,
+            )
+        )
         claimed_cells = self._claimed_task_cells()
         dock_load = self._dock_approach_load()
         effective_capacity = self._effective_task_assignment_capacity()
@@ -2315,8 +2324,11 @@ class WarehouseSimulation:
             g = self._dispatch_group_for_task(t)
             if g in pending_group_counts:
                 pending_group_counts[g] += 1
+        delayed_retrieve_count = 0
+        assigned_count = 0
         for task in pending:
             if self.controller_delay_outbound_retrieval and task.type == "RETRIEVE":
+                delayed_retrieve_count += 1
                 continue
             if self._inflight_task_count() >= effective_capacity:
                 break
@@ -2393,7 +2405,41 @@ class WarehouseSimulation:
                 group_counts[task_group] += 1
             if task_group in pending_group_counts and pending_group_counts[task_group] > 0:
                 pending_group_counts[task_group] -= 1
+            assigned_count += 1
+            order = self.orders.get(task.order_id) if task.order_id else None
+            urgency = self._retrieve_urgency_key(task)
+            self._push_decision(
+                "dispatch",
+                f"Assigned R{robot.id} ({robot.dispatch_role}) → {task.type} {task.id}",
+                robotId=robot.id,
+                robotRole=robot.dispatch_role,
+                taskId=task.id,
+                taskType=task.type,
+                orderId=task.order_id or None,
+                orderPriority=order.priority if order else None,
+                packageId=task.package_id or None,
+                reason=(
+                    "rush_order" if urgency[0] == 0
+                    else "near_sla" if urgency[0] == 1
+                    else "active_wave" if urgency[1] == 0
+                    else "fifo"
+                ),
+            )
             self._request_replan()
+        if delayed_retrieve_count > 0:
+            self._push_decision(
+                "dispatch",
+                f"Delayed {delayed_retrieve_count} RETRIEVE task(s) — outbound pipe congested",
+                delayedRetrieveCount=delayed_retrieve_count,
+                reason="controller_delay_outbound_retrieval",
+            )
+        elif assigned_count == 0 and pending and self.controller_prefer_store_tasks:
+            self._push_decision(
+                "dispatch",
+                "Preferring STORE work under storage/loop pressure",
+                reason="controller_prefer_store_tasks",
+                pendingTasks=len(pending),
+            )
 
     def _has_pending_robot_work(self) -> bool:
         if self.stow_ready_queue or self.waiting_inbound:
@@ -3283,6 +3329,14 @@ class WarehouseSimulation:
             robot.charging_queue_assignment = dict(queue_cell) if queue_cell is not None else None
 
             if charge_cell is not None and robot.cell == charge_cell:
+                if robot.state != "CHARGING":
+                    self._push_decision(
+                        "charge",
+                        f"R{robot.id} charging at home cell (battery {robot.battery_level:.0f}%)",
+                        robotId=robot.id,
+                        batteryLevel=round(robot.battery_level, 1),
+                        reason="on_charger",
+                    )
                 robot.health_status = "charging"
                 robot.health_fault = "charging"
                 robot.state = "CHARGING"
@@ -3295,6 +3349,14 @@ class WarehouseSimulation:
                 next_path = self._route_avoiding_stationary_robots(robot, target)
                 if next_path:
                     path_changed = robot.path != next_path or robot.planned_path != next_path or robot.state != "TO_CHARGE"
+                    if robot.state != "TO_CHARGE":
+                        self._push_decision(
+                            "charge",
+                            f"R{robot.id} diverting to charge (battery {robot.battery_level:.0f}%)",
+                            robotId=robot.id,
+                            batteryLevel=round(robot.battery_level, 1),
+                            reason="low_battery" if robot.health_status == "low_battery" else "charge_policy",
+                        )
                     robot.state = "TO_CHARGE"
                     if path_changed:
                         robot.path = next_path
@@ -4658,6 +4720,40 @@ class WarehouseSimulation:
         }
         self.event_log.insert(0, event)
         self.event_log = self.event_log[:MAX_EVENT_LOG]
+
+    def _push_decision(self, kind: str, summary: str, **details: Any) -> None:
+        """Record an explainable WCS/controller action (dashboard decisionLog)."""
+        entry = {
+            "id": f"dec_{self.current_tick}_{len(self.decision_log)}_{kind}",
+            "tick": self.current_tick,
+            "timeSeconds": round(self.current_tick / TICK_RATE, 1),
+            "kind": kind,
+            "summary": summary,
+            "details": {key: value for key, value in details.items() if value is not None},
+        }
+        self.decision_log.insert(0, entry)
+        self.decision_log = self.decision_log[:MAX_DECISION_LOG]
+
+    def _retrieve_urgency_key(self, task: TaskRecord) -> tuple[int, int, int, int]:
+        """Lower tuple sorts first: rush → near-SLA → active wave → docked target → FIFO."""
+        if task.type != "RETRIEVE" or not task.order_id:
+            return (9, 9, 9, 9)
+        order = self.orders.get(task.order_id)
+        if order is None:
+            return (9, 9, 9, 9)
+        if order.priority == "rush":
+            urgency = 0
+        elif order.sla_tick > 0 and (order.sla_tick - self.current_tick) <= TICK_RATE * 15:
+            urgency = 1  # within ~15 simulated seconds of SLA
+        else:
+            urgency = 2
+        active_wave = 0 if (
+            order.wave_id
+            and any(wave.id == order.wave_id and wave.state == "active" for wave in self.shipping_waves)
+        ) else 1
+        dock_rank = 0 if order.target_dock_id else 1
+        sla_slack = max(0, order.sla_tick - self.current_tick) if order.sla_tick > 0 else 10_000
+        return (urgency, active_wave, dock_rank, sla_slack)
 
     def _package_queue_item(self, package_id: str) -> dict:
         package = self.packages[package_id]
