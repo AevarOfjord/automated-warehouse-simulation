@@ -4,6 +4,7 @@ import test from 'node:test';
 import {
   createRendererStats,
   createWarehouseRenderer,
+  drawDynamicScene,
   interpolateRobots,
   readRendererStats,
   renderRendererFrame,
@@ -486,4 +487,39 @@ test('renderRendererFrame smooths conveyor package motion and animates workers',
   assert.ok(renderState.inboundFlow.straightConveyor[0].pixelPos.x <= 36);
   assert.notDeepEqual(renderState.workers[0].pixelPos, { x: 36, y: 684 });
   assert.equal(renderState.workers[0].carryingPackage.itemType, 'A');
+});
+
+
+test('drawDynamicScene skips corridor fill and package lerp when quality is reduced', () => {
+  const counts = { fillRect: 0 };
+  const ctx = createCanvas().getContext();
+  const originalFillRect = ctx.fillRect;
+  ctx.fillRect = (...args) => {
+    counts.fillRect += 1;
+    originalFillRect(...args);
+  };
+  const dashboardState = createDashboardState();
+  const state = {
+    warehouse: dashboardState.warehouse,
+    inboundQueue: [],
+    stagedInbound: [],
+    inboundFlow: dashboardState.inboundFlow,
+    outboundFlow: dashboardState.outboundFlow,
+    outboundQueue: [],
+    robots: [createRobot(0, 12, 12)],
+    workers: [],
+    corridors: [{
+      id: 'one-way-r5-west',
+      kind: 'one_way',
+      ownerRobotId: 0,
+      cells: [{ col: 12, row: 5 }, { col: 13, row: 5 }, { col: 14, row: 5 }],
+    }],
+    dockModes: {},
+  };
+
+  drawDynamicScene(ctx, state, { reducedQuality: false });
+  const full = counts.fillRect;
+  counts.fillRect = 0;
+  drawDynamicScene(ctx, state, { reducedQuality: true });
+  assert.ok(full > counts.fillRect);
 });

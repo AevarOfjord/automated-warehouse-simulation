@@ -66,3 +66,52 @@ def test_run_budgeted_ticks_advances_when_budget_allows() -> None:
     ran = run_budgeted_ticks(simulation, 3, budget_s=1.0)
     assert ran == 3
     assert simulation.current_tick == tick_before + 3
+
+
+def test_simulation_runner_offloads_ticks_via_to_thread() -> None:
+    import inspect
+    from backend.api.app import _simulation_runner
+
+    source = inspect.getsource(_simulation_runner)
+    assert "asyncio.to_thread" in source
+    assert "live_runtime.run_budgeted" in source
+
+
+def test_frame_returns_while_budgeted_tick_holds_the_lock(monkeypatch, client) -> None:
+    import threading
+    import time as time_mod
+
+    from backend.api.live_runtime import live_runtime
+
+    simulation.reset(seed=1)
+    simulation.resume()
+    live_runtime.invalidate()
+    seeded = client.get("/frame")
+    assert seeded.status_code == 200
+    seeded_tick = seeded.json()["currentTick"]
+
+    started = threading.Event()
+    release = threading.Event()
+    original = simulation.step_raw
+
+    def slow_step(ticks: int = 1) -> None:
+        started.set()
+        assert release.wait(timeout=2.0)
+        original(ticks)
+
+    monkeypatch.setattr(simulation, "step_raw", slow_step)
+
+    worker = threading.Thread(target=lambda: live_runtime.run_budgeted(1, budget_s=5.0), daemon=True)
+    worker.start()
+    assert started.wait(timeout=1.0)
+
+    t0 = time_mod.perf_counter()
+    response = client.get("/frame")
+    elapsed = time_mod.perf_counter() - t0
+    assert response.status_code == 200
+    assert elapsed < 0.05
+    assert response.json()["currentTick"] == seeded_tick
+
+    release.set()
+    worker.join(timeout=2.0)
+    assert not worker.is_alive()

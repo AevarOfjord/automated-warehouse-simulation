@@ -20,13 +20,9 @@ logger = logging.getLogger(__name__)
 from backend.api.routes_prerun import router as prerun_router
 from backend.api.routes_sim import router as sim_router
 from backend.api.routes_studio import router as studio_router
+from backend.api.live_runtime import live_runtime
 from backend.api.state import prerun, simulation
-from backend.api.tick_runner import (
-    LIVE_INTERVAL_S,
-    LIVE_TICK_BUDGET_S,
-    accumulate_desired_ticks,
-    run_budgeted_ticks,
-)
+from backend.api.tick_runner import LIVE_INTERVAL_S, LIVE_TICK_BUDGET_S, accumulate_desired_ticks
 
 # Re-export for tests and uvicorn shim: `from backend.app import app, simulation`
 _runner_task: asyncio.Task | None = None
@@ -36,30 +32,24 @@ _tick_residual: float = 0.0
 async def _simulation_runner() -> None:
     """Advance the sim on a fixed wall clock without blocking the event loop.
 
-    Each ~100 ms interval requests `speed` ticks (fractional via residual) but
-    only spends LIVE_TICK_BUDGET_S of CPU, then yields so /frame stays responsive.
+    Budgeted `step_raw` runs in a worker thread (`asyncio.to_thread`) under the
+    live-runtime lock. GET /frame reads a published snapshot and does not wait
+    for the 80ms tick budget.
     """
     global _tick_residual
+    live_runtime.publish_frame()
     while True:
         interval_start = time.perf_counter()
         if not prerun.active and not simulation.paused:
             desired, _tick_residual = accumulate_desired_ticks(
                 simulation.speed_multiplier, _tick_residual
             )
-            # Run ticks in small chunks with yields so HTTP can interleave.
-            remaining = desired
-            budget_deadline = interval_start + LIVE_TICK_BUDGET_S
-            while remaining > 0 and time.perf_counter() < budget_deadline:
-                chunk = min(2, remaining)
-                ran = run_budgeted_ticks(
-                    simulation,
-                    chunk,
-                    budget_s=max(0.0, budget_deadline - time.perf_counter()),
+            if desired > 0:
+                await asyncio.to_thread(
+                    live_runtime.run_budgeted,
+                    desired,
+                    LIVE_TICK_BUDGET_S,
                 )
-                remaining -= ran
-                if ran == 0:
-                    break
-                await asyncio.sleep(0)
         elapsed = time.perf_counter() - interval_start
         await asyncio.sleep(max(0.001, LIVE_INTERVAL_S - elapsed))
 

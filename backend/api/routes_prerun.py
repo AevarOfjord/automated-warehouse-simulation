@@ -7,6 +7,7 @@ from typing import Optional
 
 from fastapi import APIRouter, HTTPException, Query
 
+from backend.api.live_runtime import live_runtime
 from backend.api.state import prerun, simulation
 
 logger = logging.getLogger(__name__)
@@ -45,14 +46,15 @@ def prerun_start(
         total_ticks,
     )
     try:
-        simulation.reset(seed=resolved_seed, scenario_id=resolved_scenario, policy_id=resolved_policy)
-        simulation.paused = True
-        frames: list[dict] = []
-        for _ in range(total_ticks):
-            simulation.step_raw()
-            frames.append(simulation.frame_snapshot())
-        prerun.frames = frames
-        prerun.ready = True
+        with live_runtime.exclusive():
+            simulation.reset(seed=resolved_seed, scenario_id=resolved_scenario, policy_id=resolved_policy)
+            simulation.paused = True
+            frames: list[dict] = []
+            for _ in range(total_ticks):
+                simulation.step_raw()
+                frames.append(simulation.frame_snapshot())
+            prerun.frames = frames
+            prerun.ready = True
         logger.info("Pre-run complete – %d frames captured", len(frames))
         return {
             "frameCount": len(frames),

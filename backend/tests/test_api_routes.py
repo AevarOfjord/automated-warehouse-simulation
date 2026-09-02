@@ -412,3 +412,25 @@ def test_successful_robot_move_clears_blockage_reason_and_blocked_health() -> No
     assert robot.health_status == "ok"
     assert robot.health_fault == ""
 
+
+
+def test_live_frame_is_lean_and_dashboard_keeps_full_racks_and_corridors() -> None:
+    simulation.robots[0].planned_path = [{"col": index, "row": 8} for index in range(24)]
+    simulation.robots[0].path = list(simulation.robots[0].planned_path)
+
+    frame = client.get("/frame").json()
+    dashboard = client.get("/dashboard").json()
+
+    assert frame["primaryRacks"][0]["id"] == "L1R1"
+    assert frame["primaryRacks"][0].get("slots", []) == []
+    assert isinstance(frame["primaryRacks"][0].get("occupancy", ""), str)
+    assert dashboard["primaryRacks"][0]["slots"]
+    assert dashboard["primaryRacks"][0]["slots"][0]["index"] == 0
+
+    live_corridor = frame["corridors"][0]
+    assert "id" in live_corridor
+    assert live_corridor.get("cells") in (None, [])
+    assert dashboard["trafficSummary"]["corridors"][0]["cells"]
+
+    observed = next(entry for entry in frame["robots"] if entry["id"] == simulation.robots[0].id)
+    assert len(observed["plannedPath"]) <= 6

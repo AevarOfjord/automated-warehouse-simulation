@@ -61,3 +61,10 @@ Release returns the robot to WCS dispatch, charging, and replanning.
 4. **Esc** or click the same robot (or **Release to WCS**) to hand it back.
 
 The HUD under the canvas shows which robot is held. FastAPI still ticks the rest of the warehouse.
+
+
+## Live viewer smoothness
+
+Sim ticks (`run_budgeted_ticks` / `step_raw`) run off the FastAPI event loop on a worker thread, behind a short lock. `GET /frame` returns the last consistent snapshot and does not wait for the 80ms tick budget, so the operator console stays responsive at 2×–4×.
+
+Live frames are lean: robot paths are capped to the next few cells, rack slot trees and corridor cell dumps stay on `GET /dashboard`, and the canvas HUD/diagnostics subscribe slower than the 10Hz frame poll. The RAF renderer still paints robots every frame and drops package lerp / corridor fill if a draw exceeds 12ms.

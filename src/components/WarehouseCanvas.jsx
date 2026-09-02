@@ -40,10 +40,8 @@ export function WarehouseCanvas({ store }) {
     width: GRID.CANVAS_WIDTH,
     height: GRID.CANVAS_HEIGHT,
   });
-  const frameState = useSyncExternalStore(store.subscribeFrame, store.getFrame, store.getFrame);
-  const snapshot = frameState.currentSnapshot ?? {};
-  const heldId = snapshot.arcadeHeldRobotId;
-  const heldRobot = (snapshot.robots ?? []).find((robot) => robot.id === heldId);
+  const hud = useSyncExternalStore(store.subscribeHud, store.getHud, store.getHud);
+  const heldId = hud.arcadeHeldRobotId;
 
   useEffect(() => {
     if (!store || !backgroundCanvasRef.current || !foregroundCanvasRef.current) {
@@ -140,6 +138,7 @@ export function WarehouseCanvas({ store }) {
     if (!cell) {
       return;
     }
+    const snapshot = store.getFrame().currentSnapshot ?? {};
     const robots = snapshot.robots ?? [];
     const clickedRobot = robots.find((robot) => cellsEqual(robot.cell, cell));
     if (clickedRobot) {
@@ -150,7 +149,7 @@ export function WarehouseCanvas({ store }) {
       void store.takeRobot(clickedRobot.id);
       return;
     }
-    if (heldId == null || !heldRobot) {
+    if (heldId == null) {
       return;
     }
     void store.commandRobot(heldId, { cell }).catch((error) => {
@@ -171,8 +170,8 @@ export function WarehouseCanvas({ store }) {
           onClick={onCanvasClick}
         />
         <div className="arcade-hud">
-          {heldRobot
-            ? `Arcade R${heldRobot.id} — WASD / arrows / click adjacent cell · Esc or click robot to release`
+          {heldId != null
+            ? `Arcade R${heldId} — WASD / arrows / click adjacent cell · Esc or click robot to release`
             : 'Click a robot to take arcade control (WASD). FastAPI stays in charge.'}
         </div>
       </div>

@@ -13,6 +13,7 @@ from fastapi.testclient import TestClient
 os.environ["WAREHOUSE_USE_NATIVE_PLANNER"] = "0"
 
 from backend.app import app, simulation
+from backend.api.live_runtime import live_runtime
 from backend.analytics.benchmarking import benchmark_simulation
 from backend.analytics.experiments import generate_run_artifact
 from backend.orchestration.core import WarehouseControlSystem
@@ -46,6 +47,7 @@ client = TestClient(app)
 
 def setup_function() -> None:
     simulation.reset()
+    live_runtime.invalidate()
 
 
 def teardown_function() -> None:
@@ -73,6 +75,7 @@ __all__ = [
     "TestClient",
     "app",
     "simulation",
+    "live_runtime",
     "client",
     "benchmark_simulation",
     "generate_run_artifact",

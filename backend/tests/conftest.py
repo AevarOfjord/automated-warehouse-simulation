@@ -11,12 +11,14 @@ import pytest
 from fastapi.testclient import TestClient
 
 from backend.app import app, simulation
+from backend.api.live_runtime import live_runtime
 
 
 @pytest.fixture(autouse=True)
 def _reset_shared_simulation():
     """Reset the process-global simulation before every test (pytest function scope)."""
     simulation.reset()
+    live_runtime.invalidate()
     yield
     simulation.close()
 

@@ -202,7 +202,7 @@ class CorridorReservationManager:
 
         return min(occupants, key=rank).id
 
-    def snapshot(self, simulation: WarehouseSimulation) -> list[dict[str, Any]]:
+    def snapshot(self, simulation: WarehouseSimulation, *, include_geometry: bool = True) -> list[dict[str, Any]]:
         frames: list[dict[str, Any]] = []
         for corridor in self.corridors:
             occupants = self.occupants(simulation, corridor)
@@ -215,9 +215,19 @@ class CorridorReservationManager:
                 reason = robot.last_blockage_reason or ""
                 if "corridor" in reason and corridor.id in reason:
                     waiters.append(robot.id)
+            if include_geometry:
+                payload = corridor.as_dict()
+            else:
+                payload = {
+                    "id": corridor.id,
+                    "label": corridor.label,
+                    "kind": corridor.kind,
+                    "capacity": corridor.capacity,
+                    "direction": corridor.direction or None,
+                }
             frames.append(
                 {
-                    **corridor.as_dict(),
+                    **payload,
                     "ownerRobotId": owner,
                     "occupantRobotIds": occupant_ids,
                     "waiterRobotIds": waiters,

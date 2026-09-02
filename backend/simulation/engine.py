@@ -5021,6 +5021,20 @@ class WarehouseSimulation:
             ],
         }
 
+    def _rack_occupancy_fingerprint(self, rack: dict) -> dict:
+        occupied = "".join(
+            (slot.get("itemType") or "_") if slot.get("packageId") else "_"
+            for slot in rack["slots"]
+        )
+        return {
+            "id": rack["id"],
+            "itemType": rack["itemType"],
+            "homeItemType": rack.get("homeItemType", ""),
+            "locationClass": rack.get("locationClass", ""),
+            "stockLevel": rack["stockLevel"],
+            "occupancy": occupied,
+        }
+
     def _battery_snapshot(self, robot: RobotRecord) -> dict[str, Any]:
         return {
             "levelPercent": round(robot.battery_level, 1),
@@ -5038,7 +5052,7 @@ class WarehouseSimulation:
             "degraded": robot.health_status == "degraded",
         }
 
-    def _robot_snapshot(self, robot: RobotRecord) -> dict:
+    def _robot_snapshot(self, robot: RobotRecord, *, path_cells: int = VISIBLE_PATH_CELLS) -> dict:
         path = robot.planned_path or [dict(robot.cell)]
         current = robot.cell
         target = path[1] if len(path) > 1 else current
@@ -5062,7 +5076,7 @@ class WarehouseSimulation:
             "color": robot.color,
             "cell": dict(robot.cell),
             "state": robot.state,
-            "plannedPath": self._visible_path(path),
+            "plannedPath": self._visible_path(path, limit=path_cells),
             "pixelPos": position,
             "targetPixelPos": target_pixel,
             "assignedTaskId": robot.task_id or None,
@@ -5224,13 +5238,9 @@ class WarehouseSimulation:
     def _step_travel_cost(self, start: dict, goal: dict) -> int:
         return abs(start["col"] - goal["col"]) + abs(start["row"] - goal["row"])
 
-    def _visible_path(self, path: list[dict]) -> list[dict]:
-        if len(path) <= VISIBLE_PATH_CELLS:
-            return [dict(cell) for cell in path]
-        preview = [dict(cell) for cell in path[:VISIBLE_PATH_CELLS]]
-        if preview[-1] != path[-1]:
-            preview.append(dict(path[-1]))
-        return preview
+    def _visible_path(self, path: list[dict], limit: int = VISIBLE_PATH_CELLS) -> list[dict]:
+        cap = max(1, int(limit))
+        return [dict(cell) for cell in path[:cap]]
 
     def _distance(self, a: dict, b: dict) -> float:
         return abs(a["col"] - b["col"]) + abs(a["row"] - b["row"])

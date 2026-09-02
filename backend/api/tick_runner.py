@@ -1,8 +1,9 @@
 """Budgeted live simulation runner helpers.
 
 Live UI advances at ~10 intervals/s. Each interval may request multiple sim ticks
-(based on speed). We only spend a fixed compute budget so FastAPI can still
-serve /frame without hitching. Pre-run uses step_raw and is unaffected.
+(based on speed). Ticks run off the FastAPI event loop (asyncio.to_thread + lock)
+with a fixed compute budget so GET /frame never waits on an 80ms step. Pre-run
+uses step_raw and is unaffected.
 """
 
 from __future__ import annotations

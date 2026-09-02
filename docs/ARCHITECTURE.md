@@ -10,8 +10,8 @@ The **Python backend is the only simulation authority**. The browser is a render
 Browser (React + Canvas)                    Python (FastAPI)
 ─────────────────────────                   ────────────────
 createSimulationStore                       backend.api.app
-  polls GET /frame  (~100 ms)                 lifespan → asyncio tick runner
-  polls GET /dashboard (~1.5 s)               WarehouseSimulation.step(1)
+  polls GET /frame  (~100 ms)                 lifespan → to_thread tick runner
+  polls GET /dashboard (~1.5 s)               WarehouseSimulation.step_raw (budgeted)
   polls GET /health (~2 s)                  WarehouseSimulation
 createWarehouseRenderer                       ├─ layout geometry (layout.py)
   RAF interpolation + draw                    ├─ domain records (records.py)

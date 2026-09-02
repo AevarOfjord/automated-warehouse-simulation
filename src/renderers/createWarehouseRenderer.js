@@ -1224,17 +1224,21 @@ export function drawStaticScene(ctx, state) {
   drawAxisLabels(ctx);
 }
 
-export function drawDynamicScene(ctx, state) {
+export const DYNAMIC_QUALITY_DRAW_MS = 12;
+
+export function drawDynamicScene(ctx, state, { reducedQuality = false } = {}) {
   ctx.clearRect(0, 0, GRID.CANVAS_WIDTH, GRID.CANVAS_HEIGHT);
   ctx.save();
   ctx.translate(AXIS_MARGIN, AXIS_MARGIN);
   drawDockQueue(ctx, state.inboundQueue, state.warehouse.truckDocks, state.dockModes ?? {});
   drawStagedInbound(ctx, state.stagedInbound ?? [], state.warehouse.receivingStaging);
-  drawInboundFlow(ctx, state.inboundFlow, state.warehouse);
-  drawOutboundFlow(ctx, state.outboundFlow);
-  drawTransientPackages(ctx, state.transientPackages ?? []);
+  if (!reducedQuality) {
+    drawInboundFlow(ctx, state.inboundFlow, state.warehouse);
+    drawOutboundFlow(ctx, state.outboundFlow);
+    drawTransientPackages(ctx, state.transientPackages ?? []);
+    drawCorridors(ctx, state.corridors ?? []);
+  }
   drawOutboundOrders(ctx, state.outboundQueue, state.warehouse.truckDocks, state.dockModes ?? {});
-  drawCorridors(ctx, state.corridors ?? []);
   drawPaths(ctx, state.robots);
   drawGoalMarkers(ctx, state.robots);
   drawRobots(ctx, state.robots);
@@ -1263,7 +1267,27 @@ export function interpolateRobots(previousSnapshot, currentSnapshot, alpha) {
   });
 }
 
+function mergeLiveCorridors(liveCorridors, layoutCorridors) {
+  if (!Array.isArray(liveCorridors) || liveCorridors.length === 0) {
+    return layoutCorridors ?? [];
+  }
+  const geoById = new Map((layoutCorridors ?? []).map((corridor) => [corridor.id, corridor]));
+  return liveCorridors.map((corridor) => {
+    const geo = geoById.get(corridor.id);
+    if (!geo) {
+      return corridor;
+    }
+    return {
+      ...geo,
+      ...corridor,
+      cells: corridor.cells?.length ? corridor.cells : geo.cells,
+      layByCells: corridor.layByCells?.length ? corridor.layByCells : geo.layByCells,
+    };
+  });
+}
+
 export function selectInterpolatedRenderState(frameState, dashboardState, timestamp) {
+
   const currentSnapshot = frameState.currentSnapshot;
   const previousSnapshot = frameState.previousSnapshot;
   const currentReceivedAtMs = frameState.currentReceivedAtMs;
@@ -1290,7 +1314,10 @@ export function selectInterpolatedRenderState(frameState, dashboardState, timest
     outboundQueue: currentSnapshot.outboundQueue,
     robots: interpolateRobots(previousSnapshot, currentSnapshot, alpha),
     workers: currentSnapshot.workers ?? dashboardState.workers ?? [],
-    corridors: currentSnapshot.corridors ?? dashboardState.trafficSummary?.corridors ?? [],
+    corridors: mergeLiveCorridors(
+      currentSnapshot.corridors,
+      dashboardState.trafficSummary?.corridors,
+    ),
     arcadeHeldRobotId: currentSnapshot.arcadeHeldRobotId ?? null,
   };
 }
@@ -1340,8 +1367,11 @@ export function renderRendererFrame({
 }) {
   const bgCtx = setupCanvas(backgroundCanvas, dpr);
   const fgCtx = setupCanvas(foregroundCanvas, dpr);
+  const reducedQuality = stats.lastDrawMs > DYNAMIC_QUALITY_DRAW_MS;
   const rawRenderState = selectInterpolatedRenderState(frameState, dashboardState, timestamp);
-  const renderState = buildAnimatedRenderState(rawRenderState, renderStateRef, timestamp);
+  const renderState = reducedQuality
+    ? rawRenderState
+    : buildAnimatedRenderState(rawRenderState, renderStateRef, timestamp);
   const nextRackSig = rackSignature(renderState.primaryRacks, renderState.bufferRacks);
   const nextDockModeSig = JSON.stringify(renderState.dockModes ?? {});
 
@@ -1358,7 +1388,7 @@ export function renderRendererFrame({
   }
 
   const drawStart = globalThis.performance?.now?.() ?? Date.now();
-  drawDynamicScene(fgCtx, renderState);
+  drawDynamicScene(fgCtx, renderState, { reducedQuality });
   const drawEnd = globalThis.performance?.now?.() ?? Date.now();
   const drawMs = Math.max(0, drawEnd - drawStart);
 

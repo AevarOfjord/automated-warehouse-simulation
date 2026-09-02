@@ -39,23 +39,49 @@ function createPlaceholderHealth() {
 }
 
 function mergeRackState(staticRacks, dynamicRacks) {
+  if (!Array.isArray(dynamicRacks) || dynamicRacks.length === 0) {
+    return staticRacks;
+  }
   const dynamicById = new Map(dynamicRacks.map((rack) => [rack.id, rack]));
   return staticRacks.map((rack) => {
     const dynamicRack = dynamicById.get(rack.id);
     if (!dynamicRack) {
       return rack;
     }
-    const dynamicSlots = new Map(dynamicRack.slots.map((slot) => [slot.index, slot]));
+    const incomingSlots = Array.isArray(dynamicRack.slots) ? dynamicRack.slots : [];
+    const dynamicSlots = new Map(incomingSlots.map((slot) => [slot.index, slot]));
     return {
       ...rack,
       itemType: dynamicRack.itemType ?? rack.itemType,
       homeItemType: dynamicRack.homeItemType ?? rack.homeItemType,
       locationClass: dynamicRack.locationClass ?? rack.locationClass,
-      stockLevel: dynamicRack.stockLevel,
-      slots: rack.slots.map((slot) => ({
-        ...slot,
-        ...(dynamicSlots.get(slot.index) ?? {}),
-      })),
+      stockLevel: dynamicRack.stockLevel ?? rack.stockLevel,
+      occupancy: dynamicRack.occupancy ?? rack.occupancy,
+      slots: incomingSlots.length
+        ? rack.slots.map((slot) => ({
+          ...slot,
+          ...(dynamicSlots.get(slot.index) ?? {}),
+        }))
+        : rack.slots,
+    };
+  });
+}
+
+function mergeCorridorOccupancy(layoutCorridors, liveCorridors) {
+  if (!Array.isArray(liveCorridors) || liveCorridors.length === 0) {
+    return layoutCorridors ?? [];
+  }
+  const geoById = new Map((layoutCorridors ?? []).map((corridor) => [corridor.id, corridor]));
+  return liveCorridors.map((corridor) => {
+    const geo = geoById.get(corridor.id);
+    if (!geo) {
+      return corridor;
+    }
+    return {
+      ...geo,
+      ...corridor,
+      cells: corridor.cells?.length ? corridor.cells : geo.cells,
+      layByCells: corridor.layByCells?.length ? corridor.layByCells : geo.layByCells,
     };
   });
 }
@@ -77,7 +103,7 @@ function mergeFrameSnapshot(staticDashboard, dynamicSnapshot) {
     primaryRacks: mergeRackState(staticDashboard.primaryRacks, dynamicSnapshot.primaryRacks),
     bufferRacks: mergeRackState(staticDashboard.bufferRacks, dynamicSnapshot.bufferRacks),
     safetySummary: dynamicSnapshot.safetySummary ?? staticDashboard.safetySummary,
-    corridors: dynamicSnapshot.corridors ?? [],
+    corridors: mergeCorridorOccupancy(staticDashboard.trafficSummary?.corridors, dynamicSnapshot.corridors),
     arcadeHeldRobotId: dynamicSnapshot.arcadeHeldRobotId ?? null,
   };
 }
@@ -209,6 +235,14 @@ export function createSimulationStore() {
   const dashboardListeners = createSubscriptionSet();
   const healthListeners = createSubscriptionSet();
   const statusListeners = createSubscriptionSet();
+  const hudListeners = createSubscriptionSet();
+  const diagnosticsListeners = createSubscriptionSet();
+  const HUD_REFRESH_MS = 200;
+
+  let hud = { arcadeHeldRobotId: null };
+  let diagnostics = { robots: [] };
+  let diagnosticsTimer = null;
+  let lastDiagnosticsNotifyMs = 0;
 
   function setStatus(patch) {
     const nextStatus = { ...runtimeStatus, ...patch };
@@ -216,12 +250,48 @@ export function createSimulationStore() {
     if (!changed) {
       return;
     }
+    const replayChanged = nextStatus.replayIndex !== runtimeStatus.replayIndex
+      || nextStatus.replayActive !== runtimeStatus.replayActive;
     runtimeStatus = nextStatus;
     statusListeners.notify();
+    if (replayChanged) {
+      syncHud();
+      publishDiagnostics(true);
+    }
   }
 
   function setConnection(connection) {
     setStatus({ connection });
+  }
+
+  function currentFrameSnapshot() {
+    return (currentReplayEntry()?.frame ?? frameState).currentSnapshot ?? {};
+  }
+
+  function syncHud() {
+    const nextId = currentFrameSnapshot().arcadeHeldRobotId ?? null;
+    if (nextId === hud.arcadeHeldRobotId) {
+      return;
+    }
+    hud = { arcadeHeldRobotId: nextId };
+    hudListeners.notify();
+  }
+
+  function publishDiagnostics(force = false) {
+    const robots = currentFrameSnapshot().robots ?? [];
+    const now = nowMs();
+    if (!force && now - lastDiagnosticsNotifyMs < HUD_REFRESH_MS) {
+      if (diagnosticsTimer == null) {
+        diagnosticsTimer = setTimeout(() => {
+          diagnosticsTimer = null;
+          publishDiagnostics(true);
+        }, HUD_REFRESH_MS - (now - lastDiagnosticsNotifyMs));
+      }
+      return;
+    }
+    lastDiagnosticsNotifyMs = now;
+    diagnostics = { robots };
+    diagnosticsListeners.notify();
   }
 
   function currentReplayEntry() {
@@ -273,6 +343,8 @@ export function createSimulationStore() {
     };
     replayHistory = [...replayHistory.slice(-(MAX_REPLAY_HISTORY - 1)), createReplayEntry(merged, dashboard, health, runtimeStatus)];
     frameListeners.notify();
+    syncHud();
+    publishDiagnostics();
     return true;
   }
 
@@ -634,6 +706,7 @@ export function createSimulationStore() {
       frameTimer = clearTimer(frameTimer);
       dashboardTimer = clearTimer(dashboardTimer);
       healthTimer = clearTimer(healthTimer);
+      diagnosticsTimer = clearTimer(diagnosticsTimer);
       clearReplayTimer();
       setStatus({ started: false });
     },
@@ -722,6 +795,22 @@ export function createSimulationStore() {
 
     subscribeStatus(listener) {
       return statusListeners.subscribe(listener);
+    },
+
+    subscribeHud(listener) {
+      return hudListeners.subscribe(listener);
+    },
+
+    getHud() {
+      return hud;
+    },
+
+    subscribeDiagnostics(listener) {
+      return diagnosticsListeners.subscribe(listener);
+    },
+
+    getDiagnostics() {
+      return diagnostics;
     },
   };
 }

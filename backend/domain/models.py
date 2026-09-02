@@ -43,7 +43,8 @@ class CompactRackModel(BaseModel):
     homeItemType: str = ""
     locationClass: str = ""
     stockLevel: int = 0
-    slots: list[SlotModel]
+    slots: list[SlotModel] = Field(default_factory=list)
+    occupancy: str = ""
 
 
 class TruckDockModel(BaseModel):

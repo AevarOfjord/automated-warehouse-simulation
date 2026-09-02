@@ -25,7 +25,7 @@ Truck → receive/scan → bins → stow → racks → pick/pack → outbound �
 - **Multi-robot operations** — roles (inbound/flex/outbound), battery/charging, blockage recovery, choke points, rolling-horizon planner  
 - **Ops tooling** — scenario presets, seeded policy A/B compare, replay/pre-run, robot diagnostics, experiment artifacts  
 - **Studio ROI product** — facility + schedule in → robot count, payback, cost-per-order (manual vs automated)  
-- **Engineering hygiene** — 169 backend + 12 frontend tests, CI, modular extract of flows/API/docs ([architecture](docs/ARCHITECTURE.md))
+- **Engineering hygiene** — 172 backend + 15 frontend tests, CI, modular extract of flows/API/docs ([architecture](docs/ARCHITECTURE.md))
 
 
 ---
@@ -46,7 +46,7 @@ npm install
 
 Open **http://localhost:5173/Automated-Warehouse/**
 
-**Arcade:** click a robot on the canvas, then WASD or click an adjacent cell. Esc releases it back to WCS. Corridor ownership is tinted on the floor and listed on `GET /frame` as `corridors`. Details: [docs/ARCADE_AND_CORRIDORS.md](docs/ARCADE_AND_CORRIDORS.md).
+**Arcade:** click a robot on the canvas, then WASD or click an adjacent cell. Esc releases it back to WCS. Corridor ownership is tinted on the floor and listed on `GET /frame` as `corridors`. The live viewer stays smooth because sim ticks run off the API event loop. Details: [docs/ARCADE_AND_CORRIDORS.md](docs/ARCADE_AND_CORRIDORS.md).
 
 Optional with Make (requires GNU Make; now Windows-aware):
 

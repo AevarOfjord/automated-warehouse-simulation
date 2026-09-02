@@ -613,3 +613,58 @@ test('createSimulationStore preserves robot observability fields across refresh 
     assert.deepEqual(replayRobot.chargingTargetCell, { col: 12, row: 26 });
   });
 });
+
+
+test('createSimulationStore keeps static rack slots when live frame sends occupancy only', async () => {
+  const frame = createFrame(1);
+  frame.primaryRacks = [{ id: 'L1R1', itemType: 'A', stockLevel: 4, occupancy: 'AA___' }];
+  frame.bufferRacks = [];
+  const fetch = createRouteFetch({
+    frameQueue: [frame],
+    dashboard: createDashboard(),
+    healthQueue: [createHealth()],
+  });
+
+  await withFetch(fetch, async () => {
+    const store = createSimulationStore();
+    await store.refresh();
+    const rack = store.getFrame().currentSnapshot.primaryRacks.find((entry) => entry.id === 'L1R1');
+    assert.equal(rack.stockLevel, 4);
+    assert.equal(rack.occupancy, 'AA___');
+    assert.ok(Array.isArray(rack.slots));
+    assert.ok(rack.slots.length > 0);
+    assert.equal(typeof rack.slots[0].index, 'number');
+  });
+});
+
+test('createSimulationStore hud subscription ignores full frame churn until arcade hold changes', async () => {
+  const heldFrame = createFrame(2);
+  heldFrame.arcadeHeldRobotId = 0;
+  const fetch = createRouteFetch({
+    frameQueue: [createFrame(1), heldFrame],
+    dashboard: createDashboard(),
+    healthQueue: [createHealth(), createHealth()],
+  });
+
+  await withFetch(fetch, async () => {
+    const store = createSimulationStore();
+    let hudNotifies = 0;
+    let frameNotifies = 0;
+    store.subscribeHud(() => {
+      hudNotifies += 1;
+    });
+    store.subscribeFrame(() => {
+      frameNotifies += 1;
+    });
+
+    await store.refresh();
+    assert.equal(store.getHud().arcadeHeldRobotId, null);
+    const hudAfterFirst = hudNotifies;
+    assert.equal(frameNotifies, 1);
+
+    await store.refresh();
+    assert.equal(store.getHud().arcadeHeldRobotId, 0);
+    assert.equal(frameNotifies, 2);
+    assert.equal(hudNotifies, hudAfterFirst + 1);
+  });
+});

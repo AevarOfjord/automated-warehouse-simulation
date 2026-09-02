@@ -13,6 +13,9 @@ from typing import TYPE_CHECKING, Any
 if TYPE_CHECKING:
     from backend.simulation.engine import WarehouseSimulation
 
+# Next-N cells for live robot paths (goalCell still carries the destination).
+LIVE_PATH_CELLS = 6
+
 
 def build_frame_snapshot(sim: "WarehouseSimulation") -> dict[str, Any]:
     from backend.simulation.engine import TICK_RATE
@@ -25,7 +28,7 @@ def build_frame_snapshot(sim: "WarehouseSimulation") -> dict[str, Any]:
         "currentTick": sim.current_tick,
         "simulationSeconds": round(sim.current_tick / TICK_RATE, 1),
         "dockModes": sim._dock_mode_snapshot(),
-        "robots": [sim._robot_snapshot(robot) for robot in sim.robots],
+        "robots": [sim._robot_snapshot(robot, path_cells=LIVE_PATH_CELLS) for robot in sim.robots],
         "workers": [sim._worker_snapshot(worker) for worker in sim.workers],
         "inboundQueue": [sim._package_queue_item(package_id) for package_id in sim.inbound_queue],
         "inboundFlow": sim._inbound_flow_snapshot(),
@@ -41,10 +44,10 @@ def build_frame_snapshot(sim: "WarehouseSimulation") -> dict[str, Any]:
         "outboundBacklogSummary": sim._outbound_backlog_summary_snapshot(),
         "activeShippingWaves": sim._active_shipping_wave_snapshot(),
         "dockAssignments": sim._dock_assignment_snapshot(),
-        "primaryRacks": [sim._compact_rack_snapshot(rack) for rack in sim.primary_racks],
-        "bufferRacks": [sim._compact_rack_snapshot(rack) for rack in sim.buffer_racks],
+        "primaryRacks": [sim._rack_occupancy_fingerprint(rack) for rack in sim.primary_racks],
+        "bufferRacks": [sim._rack_occupancy_fingerprint(rack) for rack in sim.buffer_racks],
         "safetySummary": sim._safety_summary_snapshot(),
-        "corridors": sim._corridor_manager().snapshot(sim),
+        "corridors": sim._corridor_manager().snapshot(sim, include_geometry=False),
         "arcadeHeldRobotId": next((robot.id for robot in sim.robots if getattr(robot, "control_mode", "wcs") == "arcade"), None),
     }
 

@@ -9,6 +9,7 @@ from fastapi import APIRouter, HTTPException, Query
 
 from backend.analytics.benchmarking import benchmark_simulation
 from backend.analytics.experiments import generate_run_artifact
+from backend.api.live_runtime import live_runtime
 from backend.api.state import simulation
 from backend.domain.models import (
     DashboardResponse,
@@ -35,12 +36,12 @@ def health() -> dict:
 
 @router.get("/frame", response_model=FrameResponse)
 def frame(step: int = Query(default=0, ge=0, le=100)) -> dict:
-    return simulation.frame_snapshot()
+    return live_runtime.read_frame()
 
 
 @router.get("/dashboard", response_model=DashboardResponse)
 def dashboard() -> dict:
-    return simulation.dashboard_snapshot()
+    return live_runtime.read_dashboard()
 
 
 @router.get("/orchestration/snapshot", response_model=OrchestrationSnapshotResponse)
@@ -58,37 +59,34 @@ def reset(
     resolved_scenario = scenario or simulation.scenario_id
     resolved_policy = policy or simulation.policy_id
     logger.info("Reset requested – seed=%s scenario=%s policy=%s", resolved_seed, resolved_scenario, resolved_policy)
-    simulation.reset(seed=resolved_seed, scenario_id=resolved_scenario, policy_id=resolved_policy)
-    return simulation.frame_snapshot()
+    return live_runtime.mutate_frame(
+        lambda: simulation.reset(seed=resolved_seed, scenario_id=resolved_scenario, policy_id=resolved_policy)
+    )
 
 
 @router.get("/pause", response_model=FrameResponse)
 def pause() -> dict:
     logger.info("Simulation paused")
-    simulation.pause()
-    return simulation.frame_snapshot()
+    return live_runtime.mutate_frame(simulation.pause)
 
 
 @router.get("/resume", response_model=FrameResponse)
 def resume() -> dict:
     logger.info("Simulation resumed")
-    simulation.resume()
-    return simulation.frame_snapshot()
+    return live_runtime.mutate_frame(simulation.resume)
 
 
 @router.get("/speed", response_model=FrameResponse)
 def speed(value: float = Query(default=1.0, ge=0.5, le=4.0)) -> dict:
     """Interactive playback speed (0.5×–4×). Faster jumps use POST /prerun."""
     logger.info("Speed set to %.1fx", value)
-    simulation.set_speed(value)
-    return simulation.frame_snapshot()
+    return live_runtime.mutate_frame(lambda: simulation.set_speed(value))
 
 
 @router.get("/policy", response_model=FrameResponse)
 def policy(value: str = Query(default="balanced")) -> dict:
     logger.info("Policy changed to '%s'", value)
-    simulation.set_policy(value)
-    return simulation.frame_snapshot()
+    return live_runtime.mutate_frame(lambda: simulation.set_policy(value))
 
 
 @router.get("/scenarios", response_model=ScenarioCatalogResponse)
@@ -183,11 +181,9 @@ def take_robot(robot_id: int) -> dict:
     from backend.simulation.arcade import ArcadeError
 
     try:
-        simulation.take_robot(robot_id)
+        return live_runtime.mutate_frame(lambda: simulation.take_robot(robot_id))
     except ArcadeError as exc:
         raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
-    logger.info("Arcade take R%s", robot_id)
-    return simulation.frame_snapshot()
 
 
 @router.post("/robots/{robot_id}/release", response_model=FrameResponse)
@@ -195,11 +191,11 @@ def release_robot(robot_id: int) -> dict:
     from backend.simulation.arcade import ArcadeError
 
     try:
-        simulation.release_robot(robot_id)
+        snap = live_runtime.mutate_frame(lambda: simulation.release_robot(robot_id))
     except ArcadeError as exc:
         raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
     logger.info("Arcade release R%s", robot_id)
-    return simulation.frame_snapshot()
+    return snap
 
 
 @router.post("/robots/{robot_id}/command", response_model=FrameResponse)
@@ -209,7 +205,8 @@ def command_robot(robot_id: int, body: RobotCommandRequest | None = None) -> dic
     payload = body or RobotCommandRequest()
     cell = payload.cell.model_dump() if payload.cell is not None else None
     try:
-        simulation.command_robot(robot_id, direction=payload.direction, cell=cell)
+        return live_runtime.mutate_frame(
+            lambda: simulation.command_robot(robot_id, direction=payload.direction, cell=cell)
+        )
     except ArcadeError as exc:
         raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
-    return simulation.frame_snapshot()

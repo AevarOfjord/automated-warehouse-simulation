@@ -73,8 +73,8 @@ function RobotDiagnosticRow({ robot, store }) {
 }
 
 export const RobotDiagnosticsPanel = memo(function RobotDiagnosticsPanel({ store }) {
-  const frameState = useSyncExternalStore(store.subscribeFrame, store.getFrame, store.getFrame);
-  const robots = frameState.currentSnapshot?.robots ?? [];
+  const diagnostics = useSyncExternalStore(store.subscribeDiagnostics, store.getDiagnostics, store.getDiagnostics);
+  const robots = diagnostics.robots ?? [];
   const { counts, spotlight } = summarizeRobotDiagnostics(robots);
 
   return (
