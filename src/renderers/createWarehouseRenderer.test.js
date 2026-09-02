@@ -8,7 +8,9 @@ import {
   interpolateRobots,
   readRendererStats,
   renderRendererFrame,
+  robotNeedsWhyStoppedBadge,
   selectInterpolatedRenderState,
+  shouldDrawWhyStoppedBadges,
 } from './createWarehouseRenderer.js';
 
 function createCanvas() {
@@ -522,4 +524,44 @@ test('drawDynamicScene skips corridor fill and package lerp when quality is redu
   counts.fillRect = 0;
   drawDynamicScene(ctx, state, { reducedQuality: true });
   assert.ok(full > counts.fillRect);
+});
+
+
+test('why-stopped badges skip when lastDrawMs is high unless paused', () => {
+  assert.equal(shouldDrawWhyStoppedBadges({ paused: false, reducedQuality: true }), false);
+  assert.equal(shouldDrawWhyStoppedBadges({ paused: true, reducedQuality: true }), true);
+  assert.equal(shouldDrawWhyStoppedBadges({ paused: false, reducedQuality: false }), true);
+
+  const blocked = createRobot(0, 12, 12);
+  blocked.blockageReason = 'waiting for corridor one-way-r5-west-c18-20';
+  blocked.health.blockedTicks = 4;
+  assert.equal(robotNeedsWhyStoppedBadge(blocked), true);
+  assert.equal(robotNeedsWhyStoppedBadge(createRobot(1, 24, 12)), false);
+
+  const texts = [];
+  const ctx = createCanvas().getContext();
+  ctx.fillText = (label) => {
+    texts.push(label);
+  };
+  const dashboardState = createDashboardState();
+  const state = {
+    warehouse: dashboardState.warehouse,
+    inboundQueue: [],
+    stagedInbound: [],
+    inboundFlow: dashboardState.inboundFlow,
+    outboundFlow: dashboardState.outboundFlow,
+    outboundQueue: [],
+    robots: [blocked],
+    workers: [],
+    corridors: [],
+    dockModes: {},
+  };
+
+  texts.length = 0;
+  drawDynamicScene(ctx, state, { reducedQuality: true, paused: false });
+  assert.equal(texts.includes('waiting corridor'), false);
+
+  texts.length = 0;
+  drawDynamicScene(ctx, state, { reducedQuality: true, paused: true });
+  assert.ok(texts.includes('waiting corridor'));
 });

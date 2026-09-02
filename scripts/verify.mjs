@@ -17,7 +17,7 @@ function runPytest() {
 }
 
 function runVitest() {
-  const result = spawnSync('node', ['--test', '--test-concurrency=1', 'src/app/createDashboardShellStore.test.js', 'src/simulation/createSimulationStore.test.js', 'src/renderers/createWarehouseRenderer.test.js'], {
+  const result = spawnSync('node', ['--test', '--test-concurrency=1', 'src/app/createDashboardShellStore.test.js', 'src/simulation/createSimulationStore.test.js', 'src/renderers/createWarehouseRenderer.test.js', 'src/components/robotDiagnostics.test.js', 'src/components/influenceTree.test.js'], {
     cwd: repoRoot,
     encoding: 'utf8',
   });

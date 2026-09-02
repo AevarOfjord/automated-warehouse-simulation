@@ -25,7 +25,10 @@ function RobotDiagnosticRow({ robot, store }) {
   const targetCell = robot.chargingTargetCell ?? robot.goalCell;
 
   return (
-    <div className={`robot-diagnostic-row ${robot.liveStatus}`}>
+    <div
+      className={`robot-diagnostic-row ${robot.liveStatus}${robot.selected ? ' selected' : ''}`}
+      onClick={() => store?.selectRobot(robot.id)}
+    >
       <div className="robot-diagnostic-header">
         <div>
           <strong>R{robot.id}</strong>
@@ -48,7 +51,8 @@ function RobotDiagnosticRow({ robot, store }) {
         <button
           type="button"
           className="arcade-take-btn"
-          onClick={() => {
+          onClick={(event) => {
+            event.stopPropagation();
             if (robot.arcadeHeld) {
               void store.releaseRobot(robot.id);
             } else {
@@ -74,8 +78,10 @@ function RobotDiagnosticRow({ robot, store }) {
 
 export const RobotDiagnosticsPanel = memo(function RobotDiagnosticsPanel({ store }) {
   const diagnostics = useSyncExternalStore(store.subscribeDiagnostics, store.getDiagnostics, store.getDiagnostics);
+  const hud = useSyncExternalStore(store.subscribeHud, store.getHud, store.getHud);
   const robots = diagnostics.robots ?? [];
   const { counts, spotlight } = summarizeRobotDiagnostics(robots);
+  const selectedId = hud.selectedRobotId ?? hud.arcadeHeldRobotId ?? null;
 
   return (
     <section className="panel robot-diagnostics-panel">
@@ -109,7 +115,7 @@ export const RobotDiagnosticsPanel = memo(function RobotDiagnosticsPanel({ store
 
       <div className="robot-diagnostics-list">
         {spotlight.length ? spotlight.slice(0, 8).map((robot) => (
-          <RobotDiagnosticRow key={robot.id} robot={robot} store={store} />
+          <RobotDiagnosticRow key={robot.id} robot={{ ...robot, selected: robot.id === selectedId }} store={store} />
         )) : <p className="small-note robot-diagnostics-empty">No active robot exceptions or in-flight work.</p>}
       </div>
     </section>

@@ -793,3 +793,119 @@ canvas {
   padding: 3px 8px;
   font-size: 0.75rem;
 }
+
+
+.robot-diagnostic-row.selected {
+  outline: 2px solid rgba(12, 68, 124, 0.45);
+}
+
+.influence-tree-panel {
+  padding: 14px;
+}
+
+.influence-tree {
+  list-style: none;
+  margin: 10px 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.influence-tree-node {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.72);
+  border: 1px solid rgba(211, 200, 181, 0.74);
+  cursor: default;
+}
+
+.influence-tree-node strong {
+  font-size: 0.78rem;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  color: var(--color-primary);
+}
+
+.influence-tree-node span {
+  font-size: 0.86rem;
+  color: var(--color-muted);
+}
+
+.influence-tree-node.depth-1 {
+  margin-left: 8px;
+}
+
+.influence-tree-node.depth-2 {
+  margin-left: 18px;
+  background: rgba(12, 68, 124, 0.06);
+}
+
+.influence-tree-node:hover {
+  border-color: rgba(216, 90, 48, 0.7);
+}
+
+.policy-ab-split {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.policy-ab-column,
+.policy-ab-deltas {
+  border-radius: 12px;
+  padding: 8px 10px;
+  background: rgba(255, 255, 255, 0.7);
+  font-size: 0.82rem;
+  color: var(--color-muted);
+}
+
+.policy-ab-column h4 {
+  margin: 0 0 6px;
+  color: var(--color-text);
+}
+
+.policy-ab-column p,
+.policy-ab-deltas p {
+  margin: 0 0 4px;
+}
+
+.policy-ab-deltas,
+.policy-ab-canvases {
+  grid-column: 1 / -1;
+}
+
+.policy-ab-canvases {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.policy-ab-canvas-stack {
+  position: relative;
+  display: grid;
+  border-radius: 10px;
+  overflow: hidden;
+  border: 1px solid rgba(211, 200, 181, 0.8);
+  aspect-ratio: 904 / 688;
+}
+
+.policy-ab-canvas-stack canvas {
+  grid-area: 1 / 1;
+  width: 100% !important;
+  height: auto !important;
+}
+
+.policy-ab-canvas-label {
+  font-size: 0.75rem;
+  font-weight: 600;
+  margin-bottom: 4px;
+}
+
+.policy-ab-canvas-empty {
+  min-height: 72px;
+}

@@ -1,4 +1,5 @@
 import { memo, useEffect, useMemo, useState } from 'react';
+import { PolicyCompareCanvases } from './PolicyCompareCanvases.jsx';
 
 function formatPercent(value) {
   return `${Number(value ?? 0).toFixed(1)}%`;
@@ -10,10 +11,17 @@ function formatDelta(metric, delta) {
   return `${sign}${delta.toFixed(2)}${suffix}`;
 }
 
+function metricValue(report, path, fallback = 0) {
+  return path.reduce((value, key) => (value == null ? value : value[key]), report) ?? fallback;
+}
+
 export const OperationsConsole = memo(function OperationsConsole({
   status,
   controlSummary,
   analyticsSummary,
+  warehouse,
+  primaryRacks,
+  bufferRacks,
   onApplyScenario,
   onSetPolicy,
   onRunComparison,
@@ -215,16 +223,37 @@ export const OperationsConsole = memo(function OperationsConsole({
               Compare Policies
             </button>
           </div>
-          {comparisonSummary ? (
-            <div className="ops-metric-stack">
-              <p>Ticks/s: {comparisonSummary.baselineTicksPerSecond.toFixed(1)} {'->'} {comparisonSummary.candidateTicksPerSecond.toFixed(1)}</p>
-              <p>Plan avg: {comparisonSummary.baselinePlanningMs.toFixed(2)} ms {'->'} {comparisonSummary.candidatePlanningMs.toFixed(2)} ms</p>
-              {comparisonDeltas.slice(0, 4).map((delta) => (
-                <p key={delta.metric}>{delta.metric}: {formatDelta(delta.metric, delta.delta)}</p>
-              ))}
+          {comparison ? (
+            <div className="policy-ab-split">
+              <div className="policy-ab-column">
+                <h4>{comparison.baselinePolicyId}</h4>
+                <p>Ticks/s: {comparisonSummary.baselineTicksPerSecond.toFixed(1)}</p>
+                <p>Plan avg: {comparisonSummary.baselinePlanningMs.toFixed(2)} ms</p>
+                <p>Outbound: {metricValue(comparison.baselineReport, ['summary', 'outboundCompleted'])}</p>
+                <p>On-time: {formatPercent(metricValue(comparison.baselineReport, ['summary', 'onTimeCompletionRate']))}</p>
+              </div>
+              <div className="policy-ab-column">
+                <h4>{comparison.candidatePolicyId}</h4>
+                <p>Ticks/s: {comparisonSummary.candidateTicksPerSecond.toFixed(1)}</p>
+                <p>Plan avg: {comparisonSummary.candidatePlanningMs.toFixed(2)} ms</p>
+                <p>Outbound: {metricValue(comparison.candidateReport, ['summary', 'outboundCompleted'])}</p>
+                <p>On-time: {formatPercent(metricValue(comparison.candidateReport, ['summary', 'onTimeCompletionRate']))}</p>
+              </div>
+              <div className="policy-ab-deltas">
+                {comparisonDeltas.slice(0, 4).map((delta) => (
+                  <p key={delta.metric}>{delta.metric}: {formatDelta(delta.metric, delta.delta)}</p>
+                ))}
+              </div>
+              <PolicyCompareCanvases
+                comparison={comparison}
+                warehouse={warehouse}
+                primaryRacks={primaryRacks}
+                bufferRacks={bufferRacks}
+              />
+              <p className="small-note">Static last-frames from GET /compare (not dual live). Pre-run still uses Replay.</p>
             </div>
           ) : (
-            <p className="small-note">Run a seeded comparison to benchmark policies on the same scenario.</p>
+            <p className="small-note">Run a seeded comparison to benchmark policies on the same scenario. Two-column metrics plus static canvases — no second live sim.</p>
           )}
         </section>
       </div>

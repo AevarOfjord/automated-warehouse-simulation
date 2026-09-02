@@ -5,6 +5,7 @@ import { SpeedControl } from './components/SpeedControl';
 import { WarehouseCanvas } from './components/WarehouseCanvas';
 import { MetricsPanel } from './components/MetricsPanel';
 import { RobotDiagnosticsPanel } from './components/RobotDiagnosticsPanel';
+import { InfluenceTreePanel } from './components/InfluenceTreePanel';
 import { RackStatusGrid } from './components/RackStatusGrid';
 import { EventLog } from './components/EventLog';
 import { OperationsConsole } from './components/OperationsConsole';
@@ -104,6 +105,9 @@ export default function App() {
         onStartPrerun={(params) => {
           void store.startPrerun(params);
         }}
+        warehouse={dashboardState.warehouse}
+        primaryRacks={dashboardState.primaryRacks}
+        bufferRacks={dashboardState.bufferRacks}
       />
 
       <main className="dashboard">
@@ -148,6 +152,7 @@ export default function App() {
                 exceptionSummary={dashboardState.exceptionSummary}
               />
               <RobotDiagnosticsPanel store={store} />
+              <InfluenceTreePanel store={store} />
             </div>
             <EventLog events={dashboardState.eventLog} />
           </aside>

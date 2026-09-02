@@ -760,6 +760,83 @@ function drawCorridors(ctx, corridors = []) {
   ctx.restore();
 }
 
+export function shouldDrawWhyStoppedBadges({ paused = false, reducedQuality = false } = {}) {
+  return Boolean(paused) || !reducedQuality;
+}
+
+export function robotNeedsWhyStoppedBadge(robot) {
+  return Boolean(robot?.blockageReason) || (robot?.health?.blockedTicks ?? 0) > 0;
+}
+
+function shortStopReason(robot, paused) {
+  const reason = robot.blockageReason || '';
+  if (reason) {
+    if (reason.includes('corridor')) {
+      return 'waiting corridor';
+    }
+    if (reason.includes('yielding')) {
+      return 'yielding';
+    }
+    return reason.length > 22 ? `${reason.slice(0, 20)}…` : reason;
+  }
+  if ((robot.health?.blockedTicks ?? 0) > 0) {
+    return 'blocked';
+  }
+  return paused ? 'paused' : 'waiting';
+}
+
+function drawWhyStoppedBadges(ctx, robots, { paused = false, reducedQuality = false } = {}) {
+  if (!shouldDrawWhyStoppedBadges({ paused, reducedQuality })) {
+    return;
+  }
+  ctx.save();
+  ctx.font = '700 9px "Avenir Next", "Trebuchet MS", sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'bottom';
+  for (const robot of robots) {
+    if (!robotNeedsWhyStoppedBadge(robot) && !paused) {
+      continue;
+    }
+    if (!robotNeedsWhyStoppedBadge(robot)) {
+      continue;
+    }
+    const { x, y } = robot.pixelPos ?? { x: 0, y: 0 };
+    const label = shortStopReason(robot, paused);
+    ctx.fillStyle = withAlpha('#1a1a1a', 0.78);
+    ctx.fillRect(x - 34, y - 28, 68, 12);
+    ctx.fillStyle = '#fff8e8';
+    ctx.fillText(label, x, y - 18);
+  }
+  ctx.restore();
+}
+
+function drawRobotHighlights(ctx, robots, { selectedRobotId = null, hoverRobotIds = [] } = {}) {
+  const highlighted = new Set(
+    [selectedRobotId, ...(hoverRobotIds ?? [])].filter((id) => id != null),
+  );
+  if (highlighted.size === 0) {
+    return;
+  }
+  ctx.save();
+  for (const robot of robots) {
+    if (!highlighted.has(robot.id) || !robot.pixelPos) {
+      continue;
+    }
+    const hover = (hoverRobotIds ?? []).includes(robot.id);
+    const { x, y } = robot.pixelPos;
+    ctx.beginPath();
+    ctx.arc(x, y, GRID.CELL_SIZE * 0.58, 0, Math.PI * 2);
+    ctx.strokeStyle = hover ? withAlpha('#d85a30', 0.95) : withAlpha('#0c447c', 0.85);
+    ctx.lineWidth = hover ? 4 : 2.5;
+    ctx.setLineDash(hover ? [] : [4, 3]);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.fillStyle = withAlpha(hover ? '#d85a30' : '#0c447c', hover ? 0.16 : 0.08);
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
 function drawCongestionHeatmap(ctx, heatmap = []) {
   ctx.save();
   heatmap.forEach((cell) => {
@@ -1226,7 +1303,7 @@ export function drawStaticScene(ctx, state) {
 
 export const DYNAMIC_QUALITY_DRAW_MS = 12;
 
-export function drawDynamicScene(ctx, state, { reducedQuality = false } = {}) {
+export function drawDynamicScene(ctx, state, { reducedQuality = false, paused = false } = {}) {
   ctx.clearRect(0, 0, GRID.CANVAS_WIDTH, GRID.CANVAS_HEIGHT);
   ctx.save();
   ctx.translate(AXIS_MARGIN, AXIS_MARGIN);
@@ -1241,7 +1318,12 @@ export function drawDynamicScene(ctx, state, { reducedQuality = false } = {}) {
   drawOutboundOrders(ctx, state.outboundQueue, state.warehouse.truckDocks, state.dockModes ?? {});
   drawPaths(ctx, state.robots);
   drawGoalMarkers(ctx, state.robots);
+  drawRobotHighlights(ctx, state.robots ?? [], {
+    selectedRobotId: state.selectedRobotId,
+    hoverRobotIds: state.hoverRobotIds,
+  });
   drawRobots(ctx, state.robots);
+  drawWhyStoppedBadges(ctx, state.robots ?? [], { paused, reducedQuality });
   drawWorkers(ctx, state.workers);
   ctx.restore();
 }
@@ -1363,15 +1445,22 @@ export function renderRendererFrame({
   timestamp,
   stats,
   renderStateRef,
+  overlay = {},
   dpr = Math.max(1, globalThis.window?.devicePixelRatio || 1),
 }) {
   const bgCtx = setupCanvas(backgroundCanvas, dpr);
   const fgCtx = setupCanvas(foregroundCanvas, dpr);
   const reducedQuality = stats.lastDrawMs > DYNAMIC_QUALITY_DRAW_MS;
   const rawRenderState = selectInterpolatedRenderState(frameState, dashboardState, timestamp);
+  rawRenderState.selectedRobotId = overlay.selectedRobotId ?? null;
+  rawRenderState.hoverRobotIds = overlay.hoverRobotIds ?? [];
+  rawRenderState.paused = Boolean(overlay.paused);
   const renderState = reducedQuality
     ? rawRenderState
     : buildAnimatedRenderState(rawRenderState, renderStateRef, timestamp);
+  renderState.selectedRobotId = rawRenderState.selectedRobotId;
+  renderState.hoverRobotIds = rawRenderState.hoverRobotIds;
+  renderState.paused = rawRenderState.paused;
   const nextRackSig = rackSignature(renderState.primaryRacks, renderState.bufferRacks);
   const nextDockModeSig = JSON.stringify(renderState.dockModes ?? {});
 
@@ -1388,7 +1477,7 @@ export function renderRendererFrame({
   }
 
   const drawStart = globalThis.performance?.now?.() ?? Date.now();
-  drawDynamicScene(fgCtx, renderState, { reducedQuality });
+  drawDynamicScene(fgCtx, renderState, { reducedQuality, paused: renderState.paused });
   const drawEnd = globalThis.performance?.now?.() ?? Date.now();
   const drawMs = Math.max(0, drawEnd - drawStart);
 
@@ -1407,6 +1496,8 @@ export function createWarehouseRenderer({ backgroundCanvas, foregroundCanvas, st
   let disposed = false;
   let frameState = store.getFrame();
   let dashboardState = store.getDashboard();
+  let hud = store.getHud?.() ?? { arcadeHeldRobotId: null, selectedRobotId: null, hoverRobotIds: [] };
+  let paused = Boolean(store.getHealth?.()?.paused);
   const stats = createRendererStats();
   const renderStateRef = {
     lastRackSig: '',
@@ -1422,6 +1513,16 @@ export function createWarehouseRenderer({ backgroundCanvas, foregroundCanvas, st
   const unsubscribeDashboard = store.subscribeDashboard(() => {
     dashboardState = store.getDashboard();
   });
+  const unsubscribeHud = typeof store.subscribeHud === 'function'
+    ? store.subscribeHud(() => {
+      hud = store.getHud();
+    })
+    : () => {};
+  const unsubscribeHealth = typeof store.subscribeHealth === 'function'
+    ? store.subscribeHealth(() => {
+      paused = Boolean(store.getHealth()?.paused);
+    })
+    : () => {};
 
   function render(timestamp) {
     if (disposed) {
@@ -1436,6 +1537,11 @@ export function createWarehouseRenderer({ backgroundCanvas, foregroundCanvas, st
       timestamp,
       stats,
       renderStateRef,
+      overlay: {
+        selectedRobotId: hud.selectedRobotId ?? null,
+        hoverRobotIds: hud.hoverRobotIds ?? [],
+        paused,
+      },
     });
     animationFrameId = window.requestAnimationFrame(render);
   }
@@ -1448,6 +1554,8 @@ export function createWarehouseRenderer({ backgroundCanvas, foregroundCanvas, st
       window.cancelAnimationFrame(animationFrameId);
       unsubscribeFrame();
       unsubscribeDashboard();
+      unsubscribeHud();
+      unsubscribeHealth();
     },
 
     readStats() {

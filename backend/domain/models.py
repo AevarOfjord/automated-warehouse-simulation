@@ -720,6 +720,25 @@ class EventModel(BaseModel):
     message: str
 
 
+class InfluenceRecordModel(BaseModel):
+    """Why a robot currently waits, yields, follows, or was assigned."""
+
+    robotId: int
+    kind: Literal[
+        "blocked_by",
+        "yields_to",
+        "follows",
+        "holds_corridor",
+        "assigned_because",
+        "charging_ahead",
+        "sla",
+    ]
+    otherRobotId: Optional[int] = None
+    corridorId: Optional[str] = None
+    summary: str
+    factors: list[str] = Field(default_factory=list)
+
+
 class FrameResponse(BaseModel):
     snapshotId: int
     generatedAtMs: int
@@ -781,6 +800,7 @@ class DashboardResponse(BaseModel):
     metrics: MetricsModel
     eventLog: list[EventModel] = Field(default_factory=list)
     decisionLog: list[DecisionEventModel] = Field(default_factory=list)
+    influences: list[InfluenceRecordModel] = Field(default_factory=list)
 
 
 class HealthResponse(BaseModel):

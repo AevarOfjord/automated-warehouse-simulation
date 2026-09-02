@@ -222,6 +222,7 @@ export function createPlaceholderDashboard() {
       decisionLog: [],
     },
     decisionLog: [],
+    influences: [],
     analyticsSummary: {
       dockUtilization: Object.fromEntries(warehouse.truckDocks.map((dock) => [dock.id, 0])),
       workflowThroughputPerHour: {},

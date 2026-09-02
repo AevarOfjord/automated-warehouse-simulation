@@ -8,10 +8,7 @@
 | **Scale** | 36×27 grid · 12 AMRs · 8 workers · 18 racks · full receive→ship flow |
 | **Repo** | [github.com/AevarOfjord/automated-warehouse-simulation](https://github.com/AevarOfjord/automated-warehouse-simulation) |
 
-> **Demo video:** *[add unlisted YouTube / Loom link after recording]*  
-> Follow the 90-second script in [docs/SHOWCASE.md](docs/SHOWCASE.md).
-
-<!-- After you record: ![Operator console](docs/assets/console.gif) -->
+**90-second click path:** corridor tint → arcade steal → influence tree → pause badge → policy A/B. Script and still of the tree: [docs/SHOWCASE.md](docs/SHOWCASE.md) · [docs/assets/influence-tree.svg](docs/assets/influence-tree.svg).
 
 ```
 Truck → receive/scan → bins → stow → racks → pick/pack → outbound → ship
@@ -23,9 +20,9 @@ Truck → receive/scan → bins → stow → racks → pick/pack → outbound �
 - **Python simulation authority** with a thin React shell — browser never owns sim truth; frame/dashboard polling + RAF canvas rendering  
 - **WCS-style orchestration** — inventory truth, task generation, fleet dispatch, traffic, station scheduling, exception handling  
 - **Multi-robot operations** — roles (inbound/flex/outbound), battery/charging, blockage recovery, choke points, rolling-horizon planner  
-- **Ops tooling** — scenario presets, seeded policy A/B compare, replay/pre-run, robot diagnostics, experiment artifacts  
+- **Ops tooling** — scenario presets, seeded policy A/B compare (metrics + static frames), replay/pre-run, influence tree, robot diagnostics  
 - **Studio ROI product** — facility + schedule in → robot count, payback, cost-per-order (manual vs automated)  
-- **Engineering hygiene** — 172 backend + 15 frontend tests, CI, modular extract of flows/API/docs ([architecture](docs/ARCHITECTURE.md))
+- **Engineering hygiene** — 176 backend + 19 frontend tests, CI, modular extract of flows/API/docs ([architecture](docs/ARCHITECTURE.md))
 
 
 ---
@@ -192,7 +189,7 @@ make experiment    # persistent run artifact
 |---|---|
 | `GET /health` | Paused state, speed, current tick |
 | `GET /frame` | Robot positions, rack stock, queue snapshots |
-| `GET /dashboard` | Full operational dashboard |
+| `GET /dashboard` | Full operational dashboard, including typed `influences[]` |
 | `GET /orchestration/snapshot` | WCS control state |
 | `GET /reset?scenario&seed&policy` | Reset with config |
 | `GET /pause` / `/resume` | Simulation control |

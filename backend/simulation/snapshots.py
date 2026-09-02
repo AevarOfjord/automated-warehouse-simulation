@@ -54,6 +54,7 @@ def build_frame_snapshot(sim: "WarehouseSimulation") -> dict[str, Any]:
 
 def build_dashboard_snapshot(sim: "WarehouseSimulation") -> dict[str, Any]:
     from backend.simulation.engine import POPULARITY, TICK_RATE
+    from backend.simulation.influences import build_influences as _build_influences
 
     # sim.warehouse is static after reset — no deepcopy needed
     sim._refresh_dock_modes()
@@ -107,6 +108,7 @@ def build_dashboard_snapshot(sim: "WarehouseSimulation") -> dict[str, Any]:
         "metrics": dict(sim.metrics),
         "eventLog": list(sim.event_log),
         "decisionLog": list(sim.decision_log),
+        "influences": _build_influences(sim),
     }
 
 

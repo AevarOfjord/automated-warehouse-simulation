@@ -1,0 +1,86 @@
+import { memo, useEffect, useRef } from 'react';
+import { drawDynamicScene, drawStaticScene, setupCanvas } from '../renderers/createWarehouseRenderer.js';
+
+function paint(background, foreground, warehouse, lastFrame, racks) {
+  if (!background || !foreground || !warehouse || !lastFrame) {
+    return;
+  }
+  const bgCtx = setupCanvas(background, 1);
+  const fgCtx = setupCanvas(foreground, 1);
+  const robots = (lastFrame.robots ?? []).map((robot) => ({
+    plannedPath: robot.plannedPath ?? [robot.cell],
+    pixelPos: robot.pixelPos ?? { x: 0, y: 0 },
+    targetPixelPos: robot.targetPixelPos ?? robot.pixelPos ?? { x: 0, y: 0 },
+    batteryState: robot.batteryState ?? { levelPercent: 100 },
+    health: robot.health ?? { status: 'ok', blockedTicks: 0 },
+    ...robot,
+  }));
+  const state = {
+    warehouse,
+    primaryRacks: racks.primaryRacks ?? [],
+    bufferRacks: racks.bufferRacks ?? [],
+    dockModes: lastFrame.dockModes ?? {},
+    inboundQueue: [],
+    stagedInbound: [],
+    inboundFlow: null,
+    outboundFlow: null,
+    outboundQueue: [],
+    robots,
+    workers: [],
+    corridors: lastFrame.corridors ?? [],
+  };
+  drawStaticScene(bgCtx, state);
+  drawDynamicScene(fgCtx, state, { reducedQuality: true, paused: false });
+}
+
+const SnapshotCanvas = memo(function SnapshotCanvas({ title, lastFrame, warehouse, racks }) {
+  const backgroundRef = useRef(null);
+  const foregroundRef = useRef(null);
+
+  useEffect(() => {
+    paint(backgroundRef.current, foregroundRef.current, warehouse, lastFrame, racks ?? {});
+  }, [warehouse, lastFrame, racks]);
+
+  if (!lastFrame) {
+    return (
+      <div className="policy-ab-canvas-empty">
+        <p className="small-note">No snapshot yet. Run Compare Policies.</p>
+      </div>
+    );
+  }
+
+  return (
+    <div className="policy-ab-canvas">
+      <div className="policy-ab-canvas-label">{title} · t{lastFrame.currentTick ?? 0}</div>
+      <div className="policy-ab-canvas-stack">
+        <canvas ref={backgroundRef} />
+        <canvas ref={foregroundRef} />
+      </div>
+    </div>
+  );
+});
+
+export const PolicyCompareCanvases = memo(function PolicyCompareCanvases({
+  comparison,
+  warehouse,
+  primaryRacks,
+  bufferRacks,
+}) {
+  const racks = { primaryRacks, bufferRacks };
+  return (
+    <div className="policy-ab-canvases">
+      <SnapshotCanvas
+        title="Baseline"
+        lastFrame={comparison?.baselineReport?.lastFrame}
+        warehouse={warehouse}
+        racks={racks}
+      />
+      <SnapshotCanvas
+        title="Candidate"
+        lastFrame={comparison?.candidateReport?.lastFrame}
+        warehouse={warehouse}
+        racks={racks}
+      />
+    </div>
+  );
+});

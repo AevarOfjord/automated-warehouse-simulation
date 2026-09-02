@@ -239,7 +239,7 @@ export function createSimulationStore() {
   const diagnosticsListeners = createSubscriptionSet();
   const HUD_REFRESH_MS = 200;
 
-  let hud = { arcadeHeldRobotId: null };
+  let hud = { arcadeHeldRobotId: null, selectedRobotId: null, hoverRobotIds: [] };
   let diagnostics = { robots: [] };
   let diagnosticsTimer = null;
   let lastDiagnosticsNotifyMs = 0;
@@ -270,10 +270,31 @@ export function createSimulationStore() {
 
   function syncHud() {
     const nextId = currentFrameSnapshot().arcadeHeldRobotId ?? null;
-    if (nextId === hud.arcadeHeldRobotId) {
+    const selectedRobotId = hud.selectedRobotId ?? nextId;
+    if (nextId === hud.arcadeHeldRobotId && selectedRobotId === hud.selectedRobotId) {
       return;
     }
-    hud = { arcadeHeldRobotId: nextId };
+    hud = { ...hud, arcadeHeldRobotId: nextId, selectedRobotId };
+    hudListeners.notify();
+  }
+
+  function selectRobot(robotId) {
+    const nextId = robotId == null ? null : Number(robotId);
+    if (nextId === hud.selectedRobotId) {
+      return;
+    }
+    hud = { ...hud, selectedRobotId: nextId };
+    hudListeners.notify();
+  }
+
+  function setHoverRobots(robotIds) {
+    const next = Array.isArray(robotIds) ? robotIds.filter((id) => id != null) : [];
+    const same = next.length === (hud.hoverRobotIds ?? []).length
+      && next.every((id, index) => id === hud.hoverRobotIds[index]);
+    if (same) {
+      return;
+    }
+    hud = { ...hud, hoverRobotIds: next };
     hudListeners.notify();
   }
 
@@ -725,7 +746,12 @@ export function createSimulationStore() {
 
     setSpeed,
 
+    selectRobot,
+
+    setHoverRobots,
+
     takeRobot(robotId) {
+      selectRobot(robotId);
       return postJson(baseUrl, `/robots/${robotId}/take`).then((snapshot) => {
         applyFrameSnapshot(snapshot);
         return snapshot;

@@ -4,9 +4,9 @@ A short walk through the operator console and what each part shows.
 
 ## One-line pitch
 
-> I built a server-authoritative warehouse control brain and operator console: multi-robot fulfillment simulation, swappable policies, explainable ops tools, and an ROI studio that compares manual vs automated operations.
+> I built a server-authoritative warehouse control brain and operator console: multi-robot fulfillment simulation, exclusive corridor tokens, arcade take-over, explainable influence trees, swappable policies, and an ROI studio.
 
-## 90-second demo script (record this)
+## 90-second click path (record this)
 
 **Prep (2 minutes, before recording):**
 
@@ -15,35 +15,30 @@ A short walk through the operator console and what each part shows.
 # or: make run
 ```
 
-Open `http://localhost:5173/Automated-Warehouse/`. Set speed to **2×–4×** so motion is visible. Use scenario **normal_day** (or **inbound_surge** if you want more chaos).
+Open `http://localhost:5173/Automated-Warehouse/`. Set speed to **2×–4×**. Scenario **normal_day** (or **inbound_surge** for more contention).
 
-| Time | Show | Say (approx.) |
-|------|------|----------------|
-| 0–10s | Full canvas: docks, racks, robots, conveyors | “This is a mixed human–robot fulfillment sim. Python owns the warehouse; React only renders and controls.” |
-| 10–30s | Zoom/pan attention on inbound → bins → robots stowing | “Packages flow receive → scan → bins → stow into 18 racks. Twelve AMRs with battery and health.” |
-| 30–50s | Operations console / robot diagnostics on one robot | “Every robot is inspectable: task, path, battery, blocked reason. Control is a WCS layer, not a toy pathfinder.” |
-| 50–70s | Reset / scenario, or **Pre-run** then replay | “Scenarios are seeded. Pre-run warms the system headlessly, then we replay frames — good for demos and analysis.” |
-| 70–90s | Studio (or policy compare) | “Studio estimates robot count and ROI from a facility profile. Same codebase, business outcome.” |
+There is no demo video URL in the README until you actually record one.
 
-**Recording tips (Windows):**
+| Time | Click | Show / say |
+|------|--------|------------|
+| 0–15s | Full canvas | “Python FastAPI owns the warehouse; React only renders. Sim ticks run off the API loop so `/frame` stays lean.” |
+| 15–30s | Watch one-way aisles | **Corridor tint:** owned 3-cell segments light up with `R{id}`. Exclusive N=1 tokens, waiters go to a lay-by. |
+| 30–45s | Click a robot | **Arcade steal:** WASD / click adjacent cell. FastAPI is still the only motion authority. Esc or click again to release. |
+| 45–65s | Same robot, **Why this robot** panel | **Influence tree:** Goal / Constraints / Decision / Influences (~6 nodes). Hover a yields/holds node — both robots tint on the canvas. Dashboard-rate updates, not a fat `/frame`. |
+| 65–75s | Pause | **Why-stopped badge** on waiting/blocked robots (`waiting corridor`, `yielding`). Badges skip when draw time is high unless paused. |
+| 75–90s | Operations Console → Compare Policies (balanced vs throughput) | **A/B:** two metric columns plus static last-frames from `GET /compare`. No second live sim. Pre-run + Replay is the heavy playback path. |
 
-- Win+G (Xbox Game Bar) or OBS → 1080p, 30fps, crop to browser  
-- Upload **unlisted** YouTube or Loom  
-- Paste the link into the README “Demo video” line  
+**Still of the tree:** [docs/assets/influence-tree.svg](assets/influence-tree.svg)
 
-**Still capture (for README GIF):**
-
-1. Win+Shift+S or ShareX/ScreenToGif  
-2. Save under `docs/assets/console.gif` (create folder if needed)  
-3. Uncomment the image line in `README.md`
+**Recording tips (Windows):** Win+G or OBS → 1080p, 30fps, crop to browser. Upload unlisted YouTube or Loom only after you have a real file, then paste that URL into the README.
 
 ## Live click path (practice once out loud)
 
-1. Open app → confirm robots moving  
-2. Open **Robot diagnostics** / ops panel → pick a busy robot  
-3. **Pause** → scrub or explain queues → **Resume**  
-4. **Reset** with a different scenario seed if UI allows  
-5. **Pre-run** (if UI control present) or hit API then replay  
-6. Open **Studio** / `demo.html` path → run analyze → show payback  
+1. Open app → robots moving, corridor tints on transfer aisles  
+2. Click a robot → arcade HUD + influence tree for that id  
+3. Hover an influence node → both robots highlighted  
+4. Pause → why-stopped badges on blocked/waiting AMRs  
+5. Resume → **Compare Policies** → two columns + static canvases  
+6. Optional: Pre-run a few minutes and scrub Replay  
 
-If anything fails, use the fallback API story: `GET /health`, `/frame`, `/dashboard`, `/compare`, `POST /studio/analyze`.
+Fallback API story: `GET /health`, `/frame` (lean, no influences), `/dashboard` (`influences[]`), `/compare`, `POST /robots/{id}/take`.

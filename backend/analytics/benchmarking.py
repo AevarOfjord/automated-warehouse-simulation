@@ -24,6 +24,11 @@ def _stable_snapshot_size(payload: dict[str, Any]) -> int:
     return _json_size(normalized)
 
 
+def _compact_last_frame(simulation: WarehouseSimulation) -> dict[str, Any]:
+    from backend.simulation.influences import compact_compare_frame
+    return compact_compare_frame(simulation)
+
+
 def benchmark_simulation(
     *,
     seed: int = 1337,
@@ -143,6 +148,7 @@ def benchmark_simulation(
                 "dockUtilization": simulation._analytics_summary_snapshot()["dockUtilization"],
                 "workflowThroughputPerHour": simulation._analytics_summary_snapshot()["workflowThroughputPerHour"],
             },
+            "lastFrame": _compact_last_frame(simulation),
         }
     finally:
         simulation.close()
