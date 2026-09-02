@@ -33,6 +33,12 @@ def build_orchestration_snapshot(simulation: WarehouseSimulation) -> dict[str, A
                 "blockageReason": robot.last_blockage_reason,
                 "carryingPackageId": robot.carrying_package_id or None,
                 "dispatchRole": robot.dispatch_role,
+                "controlMode": getattr(robot, "control_mode", "wcs"),
+                "corridorId": (
+                    simulation._corridor_manager().corridor_at(robot.cell).id
+                    if simulation._corridor_manager().corridor_at(robot.cell)
+                    else None
+                ),
             }
         )
 
@@ -108,6 +114,7 @@ def build_orchestration_snapshot(simulation: WarehouseSimulation) -> dict[str, A
             "routeChurn": traffic_summary["routeChurn"],
             "activeChokeReservations": traffic_summary["activeChokeReservations"],
             "congestionHotspots": list(traffic_summary["congestionHotspots"]),
+            "corridors": list(traffic_summary.get("corridors", [])),
         },
         "policies": {
             "scenarioId": control_summary["currentScenarioId"],

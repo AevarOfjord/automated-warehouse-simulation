@@ -96,6 +96,19 @@ class HeatmapCellModel(BaseModel):
     hits: float
 
 
+class CorridorOccupancyModel(BaseModel):
+    id: str
+    label: str
+    kind: str
+    capacity: int
+    direction: Optional[str] = None
+    cells: list[CellModel] = Field(default_factory=list)
+    layByCells: list[CellModel] = Field(default_factory=list)
+    ownerRobotId: Optional[int] = None
+    occupantRobotIds: list[int] = Field(default_factory=list)
+    waiterRobotIds: list[int] = Field(default_factory=list)
+
+
 class TrafficSummaryModel(BaseModel):
     blockedMoves: int
     waitTicks: int
@@ -103,6 +116,7 @@ class TrafficSummaryModel(BaseModel):
     activeChokeReservations: int
     dockApproachLoad: dict[str, int] = Field(default_factory=dict)
     congestionHotspots: list[HeatmapCellModel] = Field(default_factory=list)
+    corridors: list[CorridorOccupancyModel] = Field(default_factory=list)
 
 
 class ConveyorLaneModel(BaseModel):
@@ -354,6 +368,9 @@ class RobotModel(BaseModel):
     carryingPackage: Optional[CarryingPackageModel] = None
     batteryState: BatteryStateModel
     health: RobotHealthModel
+    controlMode: str = "wcs"
+    arcadeHeld: bool = False
+    corridorId: Optional[str] = None
 
 
 class HistoryPointModel(BaseModel):
@@ -523,6 +540,7 @@ class ControlSummaryModel(BaseModel):
     taskGenerationService: str
     fleetDispatchService: str
     trafficManagementService: str
+    corridorManagerService: str = ""
     stationSchedulingService: str
     exceptionHandlingService: str
     predictiveFlowControlService: str = ""
@@ -722,6 +740,8 @@ class FrameResponse(BaseModel):
     primaryRacks: list[CompactRackModel]
     bufferRacks: list[CompactRackModel]
     safetySummary: SafetySummaryModel
+    corridors: list[CorridorOccupancyModel] = Field(default_factory=list)
+    arcadeHeldRobotId: Optional[int] = None
 
 
 class DashboardResponse(BaseModel):
@@ -832,6 +852,7 @@ class OrchestrationTrafficModel(BaseModel):
     routeChurn: int = 0
     activeChokeReservations: int = 0
     congestionHotspots: list[HeatmapCellModel] = Field(default_factory=list)
+    corridors: list[CorridorOccupancyModel] = Field(default_factory=list)
 
 
 class OrchestrationPolicyModel(BaseModel):
@@ -929,3 +950,8 @@ class ExperimentArtifactResponse(BaseModel):
     exceptionSummary: dict[str, Any]
     eventLog: list[dict[str, Any]] = Field(default_factory=list)
     benchmarkReport: dict[str, Any]
+
+
+class RobotCommandRequest(BaseModel):
+    direction: Optional[str] = None
+    cell: Optional[CellModel] = None

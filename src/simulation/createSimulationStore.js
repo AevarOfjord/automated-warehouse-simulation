@@ -24,6 +24,8 @@ function createPlaceholderFrame(staticDashboard) {
     primaryRacks: staticDashboard.primaryRacks,
     bufferRacks: staticDashboard.bufferRacks,
     safetySummary: staticDashboard.safetySummary,
+    corridors: [],
+    arcadeHeldRobotId: null,
   };
 }
 
@@ -75,6 +77,8 @@ function mergeFrameSnapshot(staticDashboard, dynamicSnapshot) {
     primaryRacks: mergeRackState(staticDashboard.primaryRacks, dynamicSnapshot.primaryRacks),
     bufferRacks: mergeRackState(staticDashboard.bufferRacks, dynamicSnapshot.bufferRacks),
     safetySummary: dynamicSnapshot.safetySummary ?? staticDashboard.safetySummary,
+    corridors: dynamicSnapshot.corridors ?? [],
+    arcadeHeldRobotId: dynamicSnapshot.arcadeHeldRobotId ?? null,
   };
 }
 
@@ -94,12 +98,20 @@ function createReplayEntry(frameSnapshot, dashboardSnapshot, healthSnapshot, sta
   };
 }
 
-async function fetchJson(baseUrl, path) {
-  const response = await fetch(`${baseUrl}${path}`);
+async function fetchJson(baseUrl, path, options = {}) {
+  const response = await fetch(`${baseUrl}${path}`, options);
   if (!response.ok) {
     throw new Error(`Python runtime request failed: ${response.status} ${response.statusText}`);
   }
   return response.json();
+}
+
+async function postJson(baseUrl, path, body) {
+  return fetchJson(baseUrl, path, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body ?? {}),
+  });
 }
 
 function nowMs() {
@@ -639,6 +651,28 @@ export function createSimulationStore() {
     },
 
     setSpeed,
+
+    takeRobot(robotId) {
+      return postJson(baseUrl, `/robots/${robotId}/take`).then((snapshot) => {
+        applyFrameSnapshot(snapshot);
+        return snapshot;
+      });
+    },
+
+    releaseRobot(robotId) {
+      return postJson(baseUrl, `/robots/${robotId}/release`).then((snapshot) => {
+        applyFrameSnapshot(snapshot);
+        return snapshot;
+      });
+    },
+
+    commandRobot(robotId, payload) {
+      return postJson(baseUrl, `/robots/${robotId}/command`, payload).then((snapshot) => {
+        applyFrameSnapshot(snapshot);
+        return snapshot;
+      });
+    },
+
 
     setPolicy,
 

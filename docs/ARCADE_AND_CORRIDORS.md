@@ -1,0 +1,63 @@
+# Arcade driving and corridor traffic
+
+FastAPI remains the simulation authority. The browser only sends take / release / command; it never moves a robot locally.
+
+## Corridor reservation (A)
+
+Narrow corridors are built from the existing layout:
+
+| Kind | Source | Capacity N |
+| --- | --- | --- |
+| One-way transfer aisles | `oneWayAisles` rows 5, 6, 12, 13 split into 3-cell rack-bay segments | **1 per segment** |
+| Outbound right wall | choke cells on cols 33–34 | 8 (hotspot ownership still applies) |
+| Support / charge approach | choke cells row ≥ 23 | 4 |
+
+`CorridorReservationManager` (`corridor_reservation_v1`) is a collaborator of `TrafficManagementService`. It does not replace the WCS.
+
+Rules:
+
+- At most **N=1** robot may occupy a narrow one-way **segment** (3 cells). The loser is routed to a **lay-by** (adjacent navigable cell or home), not left sitting in the spine. The full transfer lane is not a single token so following traffic can still move.
+- Idle robots in live lanes (one-way aisles or choke points) evacuate to a lay-by while work is pending; otherwise they park home.
+- Charging is staggered: at most **N=1** robot may approach each charge column (12 / 15 / 18) at a time. Assignments still use dedicated home pads.
+- Human-held (arcade) robots occupy the corridor they stand in and cannot be evicted by WCS.
+
+### How corridors show up
+
+`GET /frame` and `GET /dashboard` (`trafficSummary.corridors`) include:
+
+```json
+{
+  "id": "one-way-r5-west-c18-20",
+  "capacity": 1,
+  "ownerRobotId": 3,
+  "occupantRobotIds": [3],
+  "waiterRobotIds": [7],
+  "cells": [{"col": 12, "row": 5}],
+  "layByCells": [{"col": 11, "row": 5}]
+}
+```
+
+Each robot on the frame also has `corridorId`, `controlMode`, and `arcadeHeld`. The canvas tints owned corridors and labels `R{id}` on the aisle.
+
+## Arcade take-over (B)
+
+One robot at a time.
+
+| Action | API |
+| --- | --- |
+| Take | `POST /robots/{id}/take` |
+| Drive | `POST /robots/{id}/command` with `{"direction":"north"}` or `{"cell":{"col":20,"row":8}}` |
+| Release | `POST /robots/{id}/release` |
+
+Directions: `north/south/east/west` or WASD (`w/a/s/d`). The target must be an **adjacent** navigable cell. Racks cannot be ghosted. One-way aisles still apply. Occupied cells are rejected.
+
+Release returns the robot to WCS dispatch, charging, and replanning.
+
+### How to take over a robot in the console
+
+1. Start with `.\run.ps1` (Windows) or `make run`.
+2. Open the operator console and **click a robot** on the canvas (or use **Take (arcade)** in Robot Diagnostics).
+3. Drive with **WASD / arrow keys**, or **click an adjacent cell**.
+4. **Esc** or click the same robot (or **Release to WCS**) to hand it back.
+
+The HUD under the canvas shows which robot is held. FastAPI still ticks the rest of the warehouse.

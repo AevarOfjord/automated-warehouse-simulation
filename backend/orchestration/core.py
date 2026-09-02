@@ -94,6 +94,7 @@ class WarehouseControlSystem:
             "chokeCellReservationHorizon": traffic_strategy.choke_cell_reservation_horizon,
         }
         simulation.zone_policies = self.traffic_management_service.build_zone_policies(simulation)
+        self.traffic_management_service.corridor_manager.rebuild(simulation)
         simulation.exception_events = []
         simulation.predictive_flow_control = PredictiveFlowControlState(service_id=self.predictive_flow_control_service.service_id).as_dict()
 
@@ -134,6 +135,7 @@ class WarehouseControlSystem:
             "taskGenerationService": self.task_generation_service.service_id,
             "fleetDispatchService": self.fleet_dispatch_service.service_id,
             "trafficManagementService": self.traffic_management_service.service_id,
+            "corridorManagerService": self.traffic_management_service.corridor_manager.service_id,
             "stationSchedulingService": self.station_scheduling_service.service_id,
             "exceptionHandlingService": self.exception_handling_service.service_id,
             "predictiveFlowControlService": self.predictive_flow_control_service.service_id,

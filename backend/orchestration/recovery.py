@@ -23,6 +23,7 @@ class RecoveryManager:
     def reconcile(self, simulation: WarehouseSimulation, workload: WorkloadSnapshot) -> RecoveryDecision:
         blocked_before = sum(1 for robot in simulation.robots if robot.blocked_ticks > 0)
         had_pending_work = simulation._has_pending_robot_work()
+        simulation.control_system.traffic_management_service.corridor_manager.enforce(simulation)
         simulation._evacuate_idle_hotspot_robots()
         simulation._park_idle_robots()
         return RecoveryDecision(

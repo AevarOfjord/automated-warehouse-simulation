@@ -25,7 +25,7 @@ Truck → receive/scan → bins → stow → racks → pick/pack → outbound �
 - **Multi-robot operations** — roles (inbound/flex/outbound), battery/charging, blockage recovery, choke points, rolling-horizon planner  
 - **Ops tooling** — scenario presets, seeded policy A/B compare, replay/pre-run, robot diagnostics, experiment artifacts  
 - **Studio ROI product** — facility + schedule in → robot count, payback, cost-per-order (manual vs automated)  
-- **Engineering hygiene** — 149 backend + 12 frontend tests, CI, modular extract of flows/API/docs ([architecture](docs/ARCHITECTURE.md))
+- **Engineering hygiene** — 169 backend + 12 frontend tests, CI, modular extract of flows/API/docs ([architecture](docs/ARCHITECTURE.md))
 
 
 ---
@@ -45,6 +45,8 @@ npm install
 ```
 
 Open **http://localhost:5173/Automated-Warehouse/**
+
+**Arcade:** click a robot on the canvas, then WASD or click an adjacent cell. Esc releases it back to WCS. Corridor ownership is tinted on the floor and listed on `GET /frame` as `corridors`. Details: [docs/ARCADE_AND_CORRIDORS.md](docs/ARCADE_AND_CORRIDORS.md).
 
 Optional with Make (requires GNU Make; now Windows-aware):
 
@@ -96,7 +98,11 @@ Adaptive slotting policy driven by demand velocity, replenishment pressure, stat
 
 ### Traffic management
 
-One-way transfer lanes, choke-point reservations, dock approach control, dynamic congestion cell cost. Rolling-horizon planner with active native C++ extension and Python fallback. Persistent congestion heatmap.
+One-way transfer lanes, choke-point reservations, **exclusive corridor tokens (N=1 on transfer aisles)**, dock approach control, dynamic congestion cell cost. Rolling-horizon planner with active native C++ extension and Python fallback. Persistent congestion heatmap. See [docs/ARCADE_AND_CORRIDORS.md](docs/ARCADE_AND_CORRIDORS.md).
+
+### Arcade take-over
+
+Click a robot (or `POST /robots/{id}/take`) and drive it with WASD / click-to-adjacent cell. Release returns it to the WCS. FastAPI is the only motion authority.
 
 ### Warehouse Control System (WCS)
 
@@ -198,6 +204,9 @@ make experiment    # persistent run artifact
 | `POST /studio/validate` | Pre-flight check for a facility config |
 | `POST /studio/analyze` | Full ROI analysis (manual vs. automated) |
 | `POST /studio/recommend` | Fast robot-count estimate |
+| `POST /robots/{id}/take` | Arcade take-over (one robot) |
+| `POST /robots/{id}/command` | WASD / adjacent-cell drive command |
+| `POST /robots/{id}/release` | Return the robot to WCS |
 
 ---
 

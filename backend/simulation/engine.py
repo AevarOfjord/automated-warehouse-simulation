@@ -6,6 +6,7 @@ import time
 from typing import Any, Optional
 
 from backend.orchestration.core import WarehouseControlSystem
+from backend.simulation.arcade import ArcadeController, ArcadeError
 
 logger = logging.getLogger(__name__)
 from backend.integration.schedule_input import CustomerInput
@@ -423,6 +424,7 @@ class WarehouseSimulation:
         self._active_tasks_by_order_id: dict[str, set[str]] = {}
         self.snapshot_counter = snapshot_counter
         self.control_system.attach(self)
+        self.arcade = getattr(self, "arcade", None) or ArcadeController()
         self._build_slot_index()
         self._build_traffic_index()
         self.control_system.reset_state()
@@ -731,6 +733,21 @@ class WarehouseSimulation:
         self.needs_replan = True
         self.urgent_replan = self.urgent_replan or urgent
 
+    def _arcade_held(self, robot: RobotRecord) -> bool:
+        return getattr(robot, "control_mode", "wcs") == "arcade"
+
+    def _corridor_manager(self):
+        return self.control_system.traffic_management_service.corridor_manager
+
+    def take_robot(self, robot_id: int):
+        return self.arcade.take(self, robot_id)
+
+    def release_robot(self, robot_id: int):
+        return self.arcade.release(self, robot_id)
+
+    def command_robot(self, robot_id: int, *, direction: Optional[str] = None, cell: Optional[dict] = None):
+        return self.arcade.command(self, robot_id, direction=direction, cell=cell)
+
     def _support_zone_cells(self) -> set[tuple[int, int]]:
         support_cells: set[tuple[int, int]] = set()
         for area in (self._charging_area(), self._maintenance_area()):
@@ -764,11 +781,14 @@ class WarehouseSimulation:
         for robot in self.robots:
             if exclude_robot_id is not None and robot.id == exclude_robot_id:
                 continue
-            is_stationary = len(robot.path) <= 1 or robot.state in {"CHARGING", "OFFLINE", "MAINTENANCE"}
+            is_stationary = len(robot.path) <= 1 or robot.state in {"CHARGING", "OFFLINE", "MAINTENANCE"} or self._arcade_held(robot)
             if not is_stationary:
                 continue
             cell = robot.cell
             navigability[cell["row"]][cell["col"]] = False
+            if self._arcade_held(robot) and len(robot.path) > 1:
+                nxt = robot.path[1]
+                navigability[nxt["row"]][nxt["col"]] = False
         return PlannerEnvironment(
             navigability=navigability,
             one_way_aisles=self._one_way_aisles_cache,
@@ -887,6 +907,7 @@ class WarehouseSimulation:
         return load.get(dock_id, 0) < (self.dock_approach_limit if limit is None else limit)
 
     def _traffic_summary_snapshot(self) -> dict[str, Any]:
+        corridors = self._corridor_manager().snapshot(self)
         return {
             "blockedMoves": self.blocked_moves,
             "waitTicks": self.wait_ticks,
@@ -894,6 +915,7 @@ class WarehouseSimulation:
             "activeChokeReservations": self.active_choke_reservations,
             "dockApproachLoad": self._dock_approach_load(),
             "congestionHotspots": self._congestion_heatmap_snapshot()[:8],
+            "corridors": corridors,
         }
 
     def _update_dock_busy_ticks(self) -> None:
@@ -929,6 +951,8 @@ class WarehouseSimulation:
         return robot.battery_level <= BATTERY_LOW_THRESHOLD or robot.battery_status in {"low", "critical", "charging"}
 
     def _robot_dispatchable(self, robot: RobotRecord) -> bool:
+        if self._arcade_held(robot):
+            return False
         if robot.health_status in {"offline", "maintenance", "stuck"}:
             return False
         if robot.state in {"TO_CHARGE", "CHARGING", "OFFLINE", "MAINTENANCE"}:
@@ -2354,6 +2378,7 @@ class WarehouseSimulation:
                     and not robot.task_id
                     and robot.health_status not in {"offline", "maintenance", "stuck"}
                     and robot.battery_level > BATTERY_CRITICAL_THRESHOLD
+                    and not self._arcade_held(robot)
                 )
             ]
             if task_group == "store":
@@ -2563,6 +2588,8 @@ class WarehouseSimulation:
     def _robot_has_active_choke_claim(self, robot: RobotRecord) -> bool:
         if robot.state in {"OFFLINE", "MAINTENANCE"}:
             return False
+        if self._arcade_held(robot):
+            return True
         if robot.task_id or robot.carrying_package_id:
             return True
         return robot.state in {"TO_CHARGE", "CHARGING", "TO_PICKUP", "TO_DROPOFF", "PICKING", "DROPPING"}
@@ -2709,27 +2736,7 @@ class WarehouseSimulation:
             yield_reasons[victim.id] = "deadlock recovery"
 
     def _evacuate_idle_hotspot_robots(self) -> None:
-        if not self._has_pending_robot_work():
-            return
-
-        idle_robots = [
-            robot for robot in self.robots
-            if not robot.task_id and robot.state == "IDLE" and robot.health_status == "ok" and not self._robot_needs_charge(robot)
-        ]
-
-        for robot in sorted(idle_robots, key=lambda entry: entry.id):
-            if (robot.cell["col"], robot.cell["row"]) not in self._choke_point_set:
-                continue
-            next_path = self._preferred_idle_hotspot_clear_path(robot)
-            if len(next_path) <= 1:
-                next_path = self._best_idle_hotspot_refuge_path(robot)
-            if len(next_path) <= 1:
-                continue
-            if robot.path != next_path:
-                robot.path = next_path
-                robot.planned_path = list(next_path)
-                robot.move_timer = max(robot.move_timer, self._ticks_per_cell_for_robot(robot) - 1)
-                self._request_replan()
+        self._corridor_manager().evacuate_idle(self)
 
     def _park_idle_robots(self) -> None:
         if self._has_pending_robot_work():
@@ -2737,7 +2744,7 @@ class WarehouseSimulation:
 
         idle_robots = [
             robot for robot in self.robots
-            if not robot.task_id and robot.state == "IDLE" and robot.health_status == "ok" and not self._robot_needs_charge(robot)
+            if not robot.task_id and robot.state == "IDLE" and robot.health_status == "ok" and not self._robot_needs_charge(robot) and not self._arcade_held(robot)
         ]
 
         for robot in sorted(idle_robots, key=lambda entry: entry.id):
@@ -2776,6 +2783,13 @@ class WarehouseSimulation:
             return min(5.0, cost)
 
         for robot in self.robots:
+            if self._arcade_held(robot):
+                held_path = [dict(robot.cell)]
+                if len(robot.path) > 1:
+                    held_path.append(dict(robot.path[1]))
+                fixed_paths[robot.id] = held_path
+                goals[robot.id] = dict(robot.path[1]) if len(robot.path) > 1 else dict(robot.cell)
+                continue
             goal = self._goal_for_robot(robot)
             if goal is None:
                 continue
@@ -2783,6 +2797,8 @@ class WarehouseSimulation:
             shared_goal_counts[(goal["col"], goal["row"])] = shared_goal_counts.get((goal["col"], goal["row"]), 0) + 1
 
         for robot in self.robots:
+            if self._arcade_held(robot):
+                continue
             goal = goals.get(robot.id)
             if goal is None:
                 continue
@@ -2900,6 +2916,9 @@ class WarehouseSimulation:
         yield_paths: dict[int, list[dict]] = {}
         yield_reasons: dict[int, str] = {}
         wait_edges: dict[int, int] = {}
+        self._corridor_manager().gate_ready_moves(
+            self, ready_moves, blocked, yield_paths, yield_reasons, wait_edges
+        )
         target_winners: dict[tuple[int, int], int] = {}
         for target_key, count in target_counts.items():
             if count <= 1:
@@ -3034,6 +3053,8 @@ class WarehouseSimulation:
             robot.path = robot.path[1:]
             robot.planned_path = list(robot.path)
             robot.move_timer = 0
+            if self._arcade_held(robot):
+                robot.arcade_command = None
             self._clear_robot_blockage(robot)
             if robot.health_status == "blocked":
                 self._clear_robot_fault(robot)
@@ -3050,6 +3071,8 @@ class WarehouseSimulation:
             robot.battery_status = self._battery_status_for_level(robot.battery_level)
 
     def _robot_tick(self, robot: RobotRecord) -> None:
+        if self._arcade_held(robot):
+            return
         if robot.state == "CHARGING":
             return
         if robot.state in {"OFFLINE", "MAINTENANCE"}:
@@ -3314,6 +3337,8 @@ class WarehouseSimulation:
             if robot.health_status in {"low_battery", "charging"} or (not robot.task_id and self._robot_needs_charge(robot))
         ]
         for robot in charging_candidates:
+            if self._arcade_held(robot):
+                continue
             if robot.health_status == "charging" and robot.battery_level >= BATTERY_RESUME_THRESHOLD:
                 self._clear_robot_fault(robot)
                 robot.state = "IDLE"
@@ -3346,6 +3371,14 @@ class WarehouseSimulation:
 
             target = charge_cell or queue_cell
             if target and not robot.task_id and robot.state not in {"OFFLINE", "MAINTENANCE"}:
+                if not self._corridor_manager().charge_approach_admitted(self, robot, target):
+                    hold = self._corridor_manager().charge_hold_cell(self, robot, target)
+                    if hold is not None and robot.cell != hold:
+                        hold_path = self._route_avoiding_stationary_robots(robot, hold)
+                        if hold_path and robot.path != hold_path:
+                            robot.path = hold_path
+                            robot.planned_path = list(hold_path)
+                    continue
                 next_path = self._route_avoiding_stationary_robots(robot, target)
                 if next_path:
                     path_changed = robot.path != next_path or robot.planned_path != next_path or robot.state != "TO_CHARGE"
@@ -3374,6 +3407,8 @@ class WarehouseSimulation:
     # ── Robot helpers ────────────────────────────────────────────────────────
 
     def _goal_for_robot(self, robot: RobotRecord) -> Optional[dict]:
+        if self._arcade_held(robot):
+            return robot.arcade_command or (robot.path[1] if len(robot.path) > 1 else dict(robot.cell))
         if robot.state in {"CHARGING", "OFFLINE", "MAINTENANCE"}:
             return dict(robot.cell)
         if robot.state == "TO_CHARGE":
@@ -5038,6 +5073,9 @@ class WarehouseSimulation:
             "carryingPackage": carrying,
             "batteryState": self._battery_snapshot(robot),
             "health": self._health_snapshot(robot),
+            "controlMode": robot.control_mode,
+            "arcadeHeld": self._arcade_held(robot),
+            "corridorId": (self._corridor_manager().corridor_at(robot.cell).id if self._corridor_manager().corridor_at(robot.cell) else None),
         }
 
     def _worker_action_progress(self, worker: WorkerRecord) -> float:

@@ -4,6 +4,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 from backend.simulation.planner import PlannerConfig, PlannerFacade
+from backend.orchestration.corridors import CorridorReservationManager
 
 if TYPE_CHECKING:
     from backend.simulation.engine import WarehouseSimulation
@@ -108,8 +109,9 @@ class PlannerManager:
 class TrafficManagementService:
     service_id = "traffic_management_v1"
 
-    def __init__(self, *, planner_manager: PlannerManager | None = None) -> None:
+    def __init__(self, *, planner_manager: PlannerManager | None = None, corridor_manager: CorridorReservationManager | None = None) -> None:
         self.planner_manager = planner_manager or PlannerManager()
+        self.corridor_manager = corridor_manager or CorridorReservationManager()
 
     def build_zone_policies(self, simulation: WarehouseSimulation) -> list[ZonePolicy]:
         policies: list[ZonePolicy] = []
@@ -160,6 +162,7 @@ class TrafficManagementService:
         return policies
 
     def maybe_replan(self, simulation: WarehouseSimulation) -> None:
+        self.corridor_manager.enforce(simulation)
         if simulation.needs_replan and (
             simulation.urgent_replan
             or simulation.current_tick - simulation.last_replan_tick >= simulation.replan_min_interval_ticks

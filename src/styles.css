@@ -176,6 +176,7 @@ button {
 }
 
 .canvas-wrapper {
+  position: relative;
   box-sizing: border-box;
   overflow: hidden;
   border-radius: 16px;
@@ -767,4 +768,28 @@ canvas {
   .event-row {
     grid-template-columns: 1fr;
   }
+}
+
+.arcade-hud {
+  position: absolute;
+  left: 12px;
+  right: 12px;
+  bottom: 12px;
+  z-index: 2;
+  pointer-events: none;
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: #fff;
+  background: rgba(12, 68, 124, 0.78);
+  border-radius: 8px;
+  padding: 6px 10px;
+}
+
+.arcade-take-btn {
+  margin-top: 6px;
+  border: 1px solid var(--color-border);
+  background: #fff;
+  border-radius: 8px;
+  padding: 3px 8px;
+  font-size: 0.75rem;
 }

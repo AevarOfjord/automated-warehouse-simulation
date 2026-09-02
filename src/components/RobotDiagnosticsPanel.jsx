@@ -20,7 +20,7 @@ function diagnosticLabel(liveStatus) {
   }
 }
 
-function RobotDiagnosticRow({ robot }) {
+function RobotDiagnosticRow({ robot, store }) {
   const taskType = robot.task?.type ?? (robot.assignedTaskId ? 'WORK' : 'PARK');
   const targetCell = robot.chargingTargetCell ?? robot.goalCell;
 
@@ -30,7 +30,7 @@ function RobotDiagnosticRow({ robot }) {
         <div>
           <strong>R{robot.id}</strong>
           <span className="robot-diagnostic-subtitle">
-            {taskType} · {robot.state}
+            {taskType} · {robot.state}{robot.arcadeHeld ? ' · arcade' : ''}{robot.corridorId ? ` · ${robot.corridorId}` : ''}
           </span>
         </div>
         <span className={`robot-status-badge ${robot.liveStatus}`}>{diagnosticLabel(robot.liveStatus)}</span>
@@ -44,6 +44,21 @@ function RobotDiagnosticRow({ robot }) {
         {robot.health?.blockedTicks ? ` · blocked ${robot.health.blockedTicks}t` : ''}
         {robot.assignedTaskId ? ` · task ${robot.assignedTaskId}` : ''}
       </p>
+      {store ? (
+        <button
+          type="button"
+          className="arcade-take-btn"
+          onClick={() => {
+            if (robot.arcadeHeld) {
+              void store.releaseRobot(robot.id);
+            } else {
+              void store.takeRobot(robot.id);
+            }
+          }}
+        >
+          {robot.arcadeHeld ? 'Release to WCS' : 'Take (arcade)'}
+        </button>
+      ) : null}
       <p className="robot-diagnostic-detail">
         {robot.blockageReason
           ? `Reason: ${robot.blockageReason}`
@@ -94,7 +109,7 @@ export const RobotDiagnosticsPanel = memo(function RobotDiagnosticsPanel({ store
 
       <div className="robot-diagnostics-list">
         {spotlight.length ? spotlight.slice(0, 8).map((robot) => (
-          <RobotDiagnosticRow key={robot.id} robot={robot} />
+          <RobotDiagnosticRow key={robot.id} robot={robot} store={store} />
         )) : <p className="small-note robot-diagnostics-empty">No active robot exceptions or in-flight work.</p>}
       </div>
     </section>

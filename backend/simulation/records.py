@@ -159,6 +159,8 @@ class RobotRecord:
     current_task_deadline_tick: int = -1
     recovery_durations: list[int] = field(default_factory=list)
     dispatch_role: str = "flex"  # "inbound" | "outbound" | "flex"
+    control_mode: str = "wcs"  # "wcs" | "arcade"
+    arcade_command: Optional[dict] = None
 
 
 @dataclass

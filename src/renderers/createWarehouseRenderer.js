@@ -739,6 +739,27 @@ function drawWorkers(ctx, workers = []) {
   ctx.restore();
 }
 
+function drawCorridors(ctx, corridors = []) {
+  ctx.save();
+  for (const corridor of corridors) {
+    const owned = corridor.ownerRobotId != null;
+    const fill = corridor.kind === 'one_way' ? '#6A7F9A' : '#0C447C';
+    ctx.fillStyle = withAlpha(fill, owned ? 0.16 : 0.07);
+    for (const cell of corridor.cells ?? []) {
+      ctx.fillRect(cell.col * GRID.CELL_SIZE, cell.row * GRID.CELL_SIZE, GRID.CELL_SIZE, GRID.CELL_SIZE);
+    }
+    if (owned && (corridor.cells ?? []).length) {
+      const first = corridor.cells[0];
+      ctx.fillStyle = withAlpha('#0C447C', 0.9);
+      ctx.font = '700 9px "Avenir Next", "Trebuchet MS", sans-serif';
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'top';
+      ctx.fillText(`R${corridor.ownerRobotId}`, first.col * GRID.CELL_SIZE + 2, first.row * GRID.CELL_SIZE + 2);
+    }
+  }
+  ctx.restore();
+}
+
 function drawCongestionHeatmap(ctx, heatmap = []) {
   ctx.save();
   heatmap.forEach((cell) => {
@@ -790,8 +811,8 @@ function drawRobots(ctx, robots) {
     ctx.arc(x, y, GRID.CELL_SIZE * 0.38, 0, Math.PI * 2);
     ctx.fillStyle = robot.color;
     ctx.fill();
-    ctx.lineWidth = 2;
-    ctx.strokeStyle = healthStroke;
+    ctx.lineWidth = robot.arcadeHeld ? 3.5 : 2;
+    ctx.strokeStyle = robot.arcadeHeld ? '#ffffff' : healthStroke;
     ctx.stroke();
     ctx.restore();
 
@@ -1213,6 +1234,7 @@ export function drawDynamicScene(ctx, state) {
   drawOutboundFlow(ctx, state.outboundFlow);
   drawTransientPackages(ctx, state.transientPackages ?? []);
   drawOutboundOrders(ctx, state.outboundQueue, state.warehouse.truckDocks, state.dockModes ?? {});
+  drawCorridors(ctx, state.corridors ?? []);
   drawPaths(ctx, state.robots);
   drawGoalMarkers(ctx, state.robots);
   drawRobots(ctx, state.robots);
@@ -1268,6 +1290,8 @@ export function selectInterpolatedRenderState(frameState, dashboardState, timest
     outboundQueue: currentSnapshot.outboundQueue,
     robots: interpolateRobots(previousSnapshot, currentSnapshot, alpha),
     workers: currentSnapshot.workers ?? dashboardState.workers ?? [],
+    corridors: currentSnapshot.corridors ?? dashboardState.trafficSummary?.corridors ?? [],
+    arcadeHeldRobotId: currentSnapshot.arcadeHeldRobotId ?? null,
   };
 }
 

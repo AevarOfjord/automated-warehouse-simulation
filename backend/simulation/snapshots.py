@@ -44,6 +44,8 @@ def build_frame_snapshot(sim: "WarehouseSimulation") -> dict[str, Any]:
         "primaryRacks": [sim._compact_rack_snapshot(rack) for rack in sim.primary_racks],
         "bufferRacks": [sim._compact_rack_snapshot(rack) for rack in sim.buffer_racks],
         "safetySummary": sim._safety_summary_snapshot(),
+        "corridors": sim._corridor_manager().snapshot(sim),
+        "arcadeHeldRobotId": next((robot.id for robot in sim.robots if getattr(robot, "control_mode", "wcs") == "arcade"), None),
     }
 
 

@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 from typing import Optional
 
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, HTTPException, Query
 
 from backend.analytics.benchmarking import benchmark_simulation
 from backend.analytics.experiments import generate_run_artifact
@@ -17,6 +17,7 @@ from backend.domain.models import (
     HealthResponse,
     OrchestrationSnapshotResponse,
     ScenarioCatalogResponse,
+    RobotCommandRequest,
     ScenarioComparisonResponse,
 )
 from backend.domain.policies import policy_bundle
@@ -175,3 +176,40 @@ def experiment(
         measured_steps=steps,
         ticks_per_step=ticks_per_step,
     )
+
+
+@router.post("/robots/{robot_id}/take", response_model=FrameResponse)
+def take_robot(robot_id: int) -> dict:
+    from backend.simulation.arcade import ArcadeError
+
+    try:
+        simulation.take_robot(robot_id)
+    except ArcadeError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
+    logger.info("Arcade take R%s", robot_id)
+    return simulation.frame_snapshot()
+
+
+@router.post("/robots/{robot_id}/release", response_model=FrameResponse)
+def release_robot(robot_id: int) -> dict:
+    from backend.simulation.arcade import ArcadeError
+
+    try:
+        simulation.release_robot(robot_id)
+    except ArcadeError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
+    logger.info("Arcade release R%s", robot_id)
+    return simulation.frame_snapshot()
+
+
+@router.post("/robots/{robot_id}/command", response_model=FrameResponse)
+def command_robot(robot_id: int, body: RobotCommandRequest | None = None) -> dict:
+    from backend.simulation.arcade import ArcadeError
+
+    payload = body or RobotCommandRequest()
+    cell = payload.cell.model_dump() if payload.cell is not None else None
+    try:
+        simulation.command_robot(robot_id, direction=payload.direction, cell=cell)
+    except ArcadeError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
+    return simulation.frame_snapshot()
