@@ -5532,6 +5532,21 @@ class WarehouseSimulation:
                         self._sync_outbound_package_targets(order.id, line)
                         continue
 
+                    if state == "staged_for_release" and worker is not None:
+                        # The robot has already delivered this item to the placement band.
+                        # Preserve ALL existing targets unchanged (especially target_dock_cell —
+                        # the package is physically at that cell already) and do NOT add the
+                        # worker to active_slot_worker_ids.  That frees the slot immediately so
+                        # the next queued line can start its own robot-fetch pipeline — items
+                        # will build up at the placement band and enter the conveyor as soon as
+                        # the worker has no outstanding released package.
+                        line.target_dock_id = dock_id
+                        line.target_worker_id = worker.id
+                        # target_dock_cell intentionally preserved — package is already there
+                        self._set_line_request_state(order, line, "staged_for_release")
+                        self._sync_outbound_package_targets(order.id, line)
+                        continue
+
                     if self._line_holds_active_request_slot(state) and worker is not None:
                         line.target_dock_id = dock_id
                         line.target_dock_cell = self._preferred_request_dropoff_cell(worker, line.target_dock_cell)
