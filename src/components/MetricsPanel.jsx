@@ -130,7 +130,7 @@ export const MetricsPanel = memo(function MetricsPanel({
 
       <div className="metrics-copy">
         <div>
-          <h3>CBS Planner</h3>
+          <h3>Path Planner</h3>
           <p>Conflicts resolved: {metrics.cbsConflictsResolved}</p>
           <p>Replans: {metrics.totalReplans}</p>
           <p>Avg. nodes expanded: {metrics.avgNodesExpanded.toFixed(1)}</p>

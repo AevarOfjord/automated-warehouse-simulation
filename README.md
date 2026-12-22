@@ -1,28 +1,28 @@
 # Automated Warehouse Simulation
 
-**Server-authoritative warehouse control system + operator console** — a mixed human/robot fulfillment simulator with multi-robot traffic, swappable policies, deterministic experiments, and an automation ROI studio.
+**A warehouse robot control simulation with a live operator console.** A Python control system runs 12 robots through receiving, storage, and shipping: it assigns their work, plans their paths, manages traffic and charging, and recovers from faults.
 
 | | |
 |---|---|
 | **Stack** | Python 3.11 · FastAPI · React 18 · Vite · Canvas · pytest · GitHub Actions |
-| **Scale** | 36×27 grid · 12 AMRs · 8 workers · 18 racks · full receive→ship flow |
+| **Scale** | 36×27 grid · 12 AMRs · 8 dock workers · 18 racks · receive→store→ship flow |
 | **Repo** | [github.com/AevarOfjord/automated-warehouse-simulation](https://github.com/AevarOfjord/automated-warehouse-simulation) |
 
 **90-second click path:** corridor tint → arcade steal → influence tree → pause badge → policy A/B. Script and still of the tree: [docs/SHOWCASE.md](docs/SHOWCASE.md) · [docs/assets/influence-tree.svg](docs/assets/influence-tree.svg).
 
 ```
-Truck → receive/scan → bins → stow → racks → pick/pack → outbound → ship
-         (+ charge, maintenance, exceptions, replenishment)
+Truck → receive → label/scan → bins → robot put-away → racks
+      → robot retrieval → outbound conveyor → checkout scan → ship
+         (+ battery charging, robot faults and recovery)
 ```
 
 ### What I built (portfolio highlights)
 
 - **Python simulation authority** with a thin React shell — browser never owns sim truth; frame/dashboard polling + RAF canvas rendering  
-- **WCS-style orchestration** — inventory truth, task generation, fleet dispatch, traffic, station scheduling, exception handling  
-- **Multi-robot operations** — roles (inbound/flex/outbound), battery/charging, blockage recovery, choke points, rolling-horizon planner  
+- **WCS-style orchestration** — inventory truth, flow control, task generation, fleet dispatch, traffic management  
+- **Multi-robot operations** — roles (inbound/flex/outbound), battery/charging, blockage recovery, choke points, prioritized space-time A* planner (C++ with a Python fallback)  
 - **Ops tooling** — scenario presets, seeded policy A/B compare (metrics + static frames), replay/pre-run, influence tree, robot diagnostics  
-- **Studio ROI product** — facility + schedule in → robot count, payback, cost-per-order (manual vs automated)  
-- **Engineering hygiene** — 178 backend + 19 frontend tests, CI, modular extract of flows/API/docs ([architecture](docs/ARCHITECTURE.md))
+- **Engineering hygiene** — backend (pytest) and frontend (Node) test suites run in CI, modular extract of flows/API/docs ([architecture](docs/ARCHITECTURE.md))
 
 
 ---
@@ -64,38 +64,44 @@ macOS / Linux: `make install` then `make run`.
 ### End-to-end fulfillment workflow
 
 ```
-Truck arrives → receiving conveyor → scan/label gate → pick bins
-  → stow station → storage racks
-  → pick order → pick station → pack station
-  → outbound conveyor → shipping dock → truck pickup
+Truck arrives → receiving conveyor → label/scan gates → loop conveyor → inbound bins
+  → robot put-away → storage racks
+  → robot retrieval → outbound conveyor → checkout gate
+  → shipping dock → truck pickup
 ```
 
-Replenishment, exception handling, charging, and maintenance run continuously alongside the main flow.
+Battery charging, random robot faults, and recovery run alongside the main flow.
 
 ### Warehouse layout (36 × 27 grid)
 
 - **18 storage racks** — 3 levels × 6 racks, 5 slots each, `reserve` location class
 - **2 receiving docks + 2 shipping docks** — shared truck-facing bays at the bottom edge
-- **Inbound flow** — straight conveyor → scan gate → label gate → loop conveyor → 18 pick bins
+- **Inbound flow** — straight conveyor → label gate → scan gate → loop conveyor → 18 inbound bins
 - **Outbound flow** — placement column → outbound conveyor → checkout gate → shipping workers
 - **Charging** — 12 dedicated home/charge cells in three vertical stacks
-- **Maintenance** — 2-spot isolation bay adjacent to charging
+- **Maintenance** — 2-spot bay near charging, where offline or stuck robots return to service
 
 ### Fleet — 12 robots
 
-Explicit health and battery state. Fault classes: `ok`, `low_battery`, `charging`, `blocked`, `degraded`, `offline`, `maintenance`, `stuck`. Charger queueing and automatic fault recovery. Payload-dependent movement cost, turn penalty, slow-zone penalty.
+Four inbound, four flex, and four outbound robots, each with explicit battery and health state: `ok`, `low_battery`, `charging`, `blocked`, `degraded`, `offline`, `stuck`. Faulted robots recover automatically. Robots move slower when loaded, turning, degraded, or in the charging and maintenance areas.
 
-### Workers — 8 human entities
+### Workers — 8 people
 
-Assigned to receiving and shipping stations. Labor availability limits throughput. Worker-priority safety rules, shared-area restrictions, and manual exception routing modeled.
+Four receiving and four shipping workers move packages between the docks and conveyors. They take breaks, which limits dock throughput, and robots stop rather than enter a cell a worker is standing in.
 
-### Storage intelligence
+### Storage
 
-Adaptive slotting policy driven by demand velocity, replenishment pressure, station distance, congestion cost, and co-demand affinity. Stockout-risk prediction. Replenishment forecasting. Storage policy refreshes on a slow cadence and is exposed in the dashboard.
+Each put-away scores every free slot by distance to the outbound and stow areas, local congestion, how full the rack is, and whether nearby racks hold items often ordered with it. Demand velocity, a short-term forecast, and stockout risk are recalculated on a fixed cadence and shown on the dashboard.
 
 ### Traffic management
 
-One-way transfer lanes, choke-point reservations, **exclusive corridor tokens (N=1 on transfer aisles)**, dock approach control, dynamic congestion cell cost. Rolling-horizon planner with active native C++ extension and Python fallback. Persistent congestion heatmap. See [docs/ARCADE_AND_CORRIDORS.md](docs/ARCADE_AND_CORRIDORS.md).
+One-way transfer lanes, choke-point reservations, **exclusive corridor tokens (one robot per 3-cell aisle segment)**, congestion-weighted routing, and a decaying congestion heatmap.
+
+**Path planning is prioritized space-time A\*.** Robots are planned one at a time in task-priority order. Each path reserves its cells and moves over time, and every later robot plans around those reservations. This is fast and simple, but it isn't optimal or complete: a low-priority robot can be left without a path and has to wait for a later replan. The planner looks 96–140 time steps ahead, depending on the policy, and replans as tasks and blockages change.
+
+The planner is written in C++ and compiled on first run when a compiler is available. Otherwise an equivalent Python version runs, which is what to expect on Windows. CI tests the Python version.
+
+See [docs/ARCADE_AND_CORRIDORS.md](docs/ARCADE_AND_CORRIDORS.md).
 
 ### Arcade take-over
 
@@ -103,44 +109,41 @@ Click a robot (or `POST /robots/{id}/take`) and drive it with WASD / click-to-ad
 
 ### Warehouse Control System (WCS)
 
-Six swappable orchestration services:
+The control logic is split into separate service objects:
 
 | Service | Responsibility |
 |---|---|
-| Inventory truth | Canonical package state |
-| Task generation | Create and queue work items |
-| Fleet dispatch | Assign tasks to robots |
-| Traffic management | Route reservation and congestion |
-| Station scheduling | Worker/station coordination |
-| Exception handling | Manual exception routing and recovery |
+| Inventory truth | Package state and storage statistics |
+| Predictive flow control | Balance inbound and outbound pressure |
+| Task generation | Create and queue robot work |
+| Fleet dispatch | Assign tasks, charging, and recovery |
+| Traffic management | Corridor ownership and replanning |
+| Station scheduling | Worker breaks and station queues |
 
 Control state is exposed at `GET /orchestration/snapshot` as a structured contract suitable for bridging to external simulators.
+
+### Policies
+
+Three policy bundles (`balanced`, `throughput`, `distance_efficient`) can be swapped while the simulation runs. A bundle changes how many tasks run at once, the minimum work reserved for storing and retrieving, how many items each shipping worker can have on the way, how often robots replan, and how far ahead they plan and reserve. Bundles also name a slotting and a station-scheduling policy, but those two are labels only for now: every bundle uses the same slotting and station logic.
+
+### Not active yet
+
+Some parts exist in the code but don't run in the current layout:
+
+- **Pick, pack, and exception stations.** Robots deliver straight to the outbound conveyor, so no package is routed through these stations. Scenario settings for packing delays and manual exceptions have no effect.
+- **Replenishment.** It moves stock into fast-pick racks, and all 18 racks are currently reserve storage.
 
 ### Analytics and operations console
 
 - **Replay** with timeline scrub and playback
-- **Seeded scenario presets** (normal day, inbound surge, outbound cutoff rush, replenishment starvation, blocked aisle, charger congestion, station slowdown, mixed exception burst)
-- **Before/after policy comparison** — identical seeds, swappable policies
+- **Seeded scenario presets** (normal day, inbound surge, outbound cutoff rush, replenishment starvation, blocked aisle, charger congestion, station slowdown, mixed exception burst). Order volume is sized for 12 robots; the cutoff rush and replenishment starvation presets are stress cases that are expected to run late.
+- **Before/after policy comparison** — same scenario and seed, two policies
 - **Dock and station performance** dashboards
-- **Throughput by workflow stage**, exception counts, queue ages
+- **Throughput by workflow stage** and queue ages
 
 ### Reproducible experiments
 
-Deterministic scenario catalog (`config/scenarios/catalog.json`) and policy bundles (`config/policies/catalog.json`). Structured run artifacts persisted to `artifacts/runs/` via `GET /experiment`. Benchmark harnesses for backend tick throughput and renderer frame budget.
-
----
-
-## Studio — Automation ROI Calculator
-
-A separate tool for evaluating whether a warehouse should automate. Given a facility configuration and shift schedule, Studio runs parallel manual-baseline and automated simulations and returns:
-
-- recommended robot count
-- projected ROI and payback period
-- cost-per-order comparison (manual vs. automated)
-- on-time completion rate comparison
-- dock utilization and worker bottleneck deltas
-
-Available as a multi-step web wizard (`demo.html`) or directly via the API (`POST /studio/analyze`).
+Seeded scenario catalog (`config/scenarios/catalog.json`) and policy bundles (`config/policies/catalog.json`). `make experiment` saves a structured run artifact to `artifacts/runs/`; `GET /experiment` returns the same artifact without saving it. Benchmark harnesses for backend tick throughput and renderer frame budget.
 
 ---
 
@@ -156,8 +159,8 @@ WarehouseSimulation                 createSimulationStore
        fleet_dispatch               createWarehouseRenderer
        traffic_management             imperative RAF canvas loop
        station_scheduling           React panels
-       exception_handling             OperationsConsole + replay
-  └─ RollingHorizonPlanner            MetricsPanel
+  └─ Path planner                     OperationsConsole + replay
+       prioritized space-time A*      MetricsPanel
        native C++ extension           RobotDiagnosticsPanel
        Python fallback                RackStatusGrid + EventLog
 ```
@@ -178,7 +181,7 @@ make back          # backend only
 make front         # frontend only (backend must be running)
 make test          # pytest + frontend unit tests
 make bench         # structured JSON benchmark reports
-make experiment    # persistent run artifact
+make experiment    # save a run artifact to artifacts/runs/
 ```
 
 ---
@@ -194,13 +197,10 @@ make experiment    # persistent run artifact
 | `GET /reset?scenario&seed&policy` | Reset with config |
 | `GET /pause` / `/resume` | Simulation control |
 | `GET /speed?value` | Live speed multiplier (0.5×–4×; use pre-run for fast-forward) |
-| `GET /policy?value` | Swap active dispatch/slotting/traffic policy |
+| `GET /policy?value` | Swap the active policy bundle |
 | `GET /scenarios` | Scenario and policy catalog |
 | `GET /compare?...` | Before/after policy benchmark (identical seed) |
-| `GET /experiment?...` | Structured run artifact |
-| `POST /studio/validate` | Pre-flight check for a facility config |
-| `POST /studio/analyze` | Full ROI analysis (manual vs. automated) |
-| `POST /studio/recommend` | Fast robot-count estimate |
+| `GET /experiment?...` | Structured run artifact (returned, not saved) |
 | `POST /robots/{id}/take` | Arcade take-over (one robot) |
 | `POST /robots/{id}/command` | WASD / adjacent-cell drive command |
 | `POST /robots/{id}/release` | Return the robot to WCS |
@@ -212,10 +212,9 @@ make experiment    # persistent run artifact
 | Layer | Technology |
 |---|---|
 | Simulation engine | Python 3.11, FastAPI, uvicorn |
-| Path planner | Rolling-horizon CBS; native C++ extension (Python fallback) |
+| Path planner | Prioritized space-time A* with cell and edge reservations; C++ extension, Python fallback |
 | Frontend framework | React 18, Vite |
 | Rendering | HTML5 Canvas, imperative RAF loop |
-| UI components | Mantine |
 | Tests | pytest (backend), Node built-in test runner (frontend) |
 | CI | GitHub Actions |
 
@@ -225,7 +224,7 @@ make experiment    # persistent run artifact
 
 ```
 backend/
-  api/                      FastAPI app + routers (sim, studio, prerun)
+  api/                      FastAPI app + routers (sim, prerun)
   simulation/
     engine.py               WarehouseSimulation façade + tick loop
     layout.py               Canonical geometry
@@ -235,12 +234,11 @@ backend/
     pathfinding.py / planner.py
   orchestration/            WCS services
   domain/                   API models, scenarios, policies
-  analytics/ / integration/ Benchmarks + Studio ROI
+  analytics/                Benchmarks and experiment artifacts
 src/
   simulation/               Polling store + staticWarehouse bootstrap
   renderers/                Canvas renderer
   components/               Operator panels
-  studio/                   ROI wizard
 docs/
   ARCHITECTURE.md  ENGINEERING_STANDARDS.md  SHOWCASE.md
 ```
