@@ -71,3 +71,30 @@ def test_maintenance_route_enters_service_cell_from_same_column_access_row() -> 
     assert len(path) >= 2
     assert path[-2] in ({"col": 21, "row": 26}, {"col": 22, "row": 25})
 
+
+
+def test_log_entry_ids_stay_unique_after_the_logs_are_full(sim) -> None:
+    for _ in range(80):
+        sim._push_event("info", "inbound", "event")
+        sim._push_decision("dispatch", "decision")
+    for log in (sim.event_log, sim.decision_log):
+        ids = [entry["id"] for entry in log]
+        assert len(ids) == len(set(ids)) == 50
+
+
+def test_dock_utilization_counts_shipping_docks_with_an_active_wave(sim) -> None:
+    sim.reset(seed=1337)
+    sim.step(900)
+    assigned = {wave.assigned_dock_id for wave in sim.shipping_waves if wave.assigned_dock_id}
+    assert assigned
+    utilization = sim.dashboard_snapshot()["analyticsSummary"]["dockUtilization"]
+    assert all(utilization[dock_id] > 0 for dock_id in assigned)
+    assert all(value <= 100 for value in utilization.values())
+
+
+def test_repeating_decision_is_logged_once_per_interval(sim) -> None:
+    sim.decision_log.clear()
+    for _ in range(150):
+        sim._push_repeating_decision("dispatch", "Still congested", reason="congested")
+        sim.current_tick += 1
+    assert len(sim.decision_log) == 2

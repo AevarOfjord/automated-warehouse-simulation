@@ -14,6 +14,8 @@ class PrerunState:
     active: bool = False
     ready: bool = False
     frames: list[dict] = field(default_factory=list)
+    decisions: list[dict] = field(default_factory=list)
+    events: list[dict] = field(default_factory=list)
 
 
 prerun = PrerunState()

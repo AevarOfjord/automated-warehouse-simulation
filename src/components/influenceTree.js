@@ -17,6 +17,15 @@ export function influencesForRobot(influences = [], robotId) {
   return influences.filter((entry) => entry.robotId === robotId);
 }
 
+const ASSIGNMENT_REASONS = {
+  fifo: 'oldest waiting task',
+};
+
+function describeAssignment([reason, ...rest]) {
+  const text = ASSIGNMENT_REASONS[reason] ?? String(reason).replace(/_/g, ' ');
+  return [text, ...rest.map((factor) => String(factor).replace(/_/g, ' '))].join(' · ');
+}
+
 function goalSummary(robot) {
   if (!robot) {
     return 'Select a robot';
@@ -34,7 +43,9 @@ function goalSummary(robot) {
 function constraintNodes(robot, mine) {
   const nodes = [];
   const seen = new Set();
-  for (const entry of mine) {
+  // Two rows fit here, so what stops the robot goes before the segments it owns.
+  const ordered = [...mine].sort((a, b) => (a.kind === 'holds_corridor') - (b.kind === 'holds_corridor'));
+  for (const entry of ordered) {
     if (!['blocked_by', 'yields_to', 'holds_corridor', 'charging_ahead', 'sla'].includes(entry.kind)) {
       continue;
     }
@@ -78,10 +89,14 @@ export function buildInfluenceTree({ robot, influences = [], decisionLog = [] } 
   const mine = influencesForRobot(influences, robotId);
   const decision = latestDecision(decisionLog, robotId);
   const constraintChildren = constraintNodes(robot, mine);
-  const influenceChildren = mine.slice(0, 3).map((entry, index) => ({
+  const shown = new Set(constraintChildren.map((node) => node.summary));
+  const influenceChildren = mine.filter((entry) => !shown.has(entry.summary)).slice(0, 3).map((entry, index) => ({
     id: `inf-${index}-${entry.kind}`,
     label: entry.kind.replace(/_/g, ' '),
-    summary: entry.summary,
+    // The assignment itself is already the Decision row, so say why it was picked.
+    summary: entry.kind === 'assigned_because' && entry.factors?.length
+      ? describeAssignment(entry.factors)
+      : entry.summary,
     otherRobotId: entry.otherRobotId ?? null,
     kind: entry.kind,
     factors: entry.factors ?? [],
@@ -112,7 +127,7 @@ export function buildInfluenceTree({ robot, influences = [], decisionLog = [] } 
     {
       id: 'influences',
       label: 'Influences',
-      summary: influenceChildren.length ? `${influenceChildren.length} live` : 'none',
+      summary: influenceChildren.length ? `${influenceChildren.length} live` : constraintChildren.length ? 'nothing else' : 'none',
       children: influenceChildren,
       otherRobotId: influenceChildren[0]?.otherRobotId ?? null,
     },

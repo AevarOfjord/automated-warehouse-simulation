@@ -2,43 +2,27 @@
 
 A short walk through the operator console and what each part shows.
 
+[**Watch the recorded demo**](assets/demo.mp4) (GitHub plays it in the browser). It follows the steps below on the normal day scenario with seed 1337.
+
+![Operator console with a waiting robot selected](assets/console.png)
+
 ## In one line
 
-> A server-authoritative warehouse control brain and operator console: multi-robot fulfillment simulation, exclusive corridor tokens, arcade take-over, explainable influence trees, and swappable policies.
+> A server-authoritative warehouse control brain and operator console: multi-robot fulfillment simulation, exclusive corridor tokens, take-over driving, explainable robot decisions, and swappable control policies.
 
-## 90-second click path
+## Try it yourself
 
-**Prep (2 minutes, before recording):**
+Start the app with `make run` (or `.\run.ps1` on Windows) and open `http://localhost:5173/Automated-Warehouse/`. Set the speed to **2×** or **4×**. The first packages ship after about one simulated minute.
 
-```powershell
-.\run.ps1
-# or: make run
-```
+| Step | Do this | What it shows |
+|------|---------|---------------|
+| 1 | Watch the map | Python and FastAPI own the simulation, and React only draws it. Ticks run off the API loop, so the map stays smooth. |
+| 2 | Watch the shaded one-way aisles | **Corridor ownership.** A three-cell segment with `R{id}` on it belongs to that robot. The others wait or step into a lay-by. |
+| 3 | Click a robot, then use WASD | **Take-over.** The backend checks every step. Esc hands the robot back to the control system. |
+| 4 | Read **Why this robot** | The robot's goal, what constrains it, the last decision about it, and what else influences it. Point at a row to highlight the robots involved. |
+| 5 | Press **Pause** | Robots that are held up carry a label with the reason, such as `waiting corridor` or `yielding`. |
+| 6 | **Compare policies** in the operations console | Two policies on the same scenario and seed for two simulated minutes each. It takes about 15 seconds. |
+| 7 | **Pre-run** a few minutes, then drag the timeline | Simulates ahead as fast as possible and plays the result back. |
+| 8 | Pick another scenario and restart | Eight presets, from a normal day to a robot fault burst. |
 
-Open `http://localhost:5173/Automated-Warehouse/`. Set speed to **2×–4×**. Scenario **normal_day** (or **inbound_surge** for more contention).
-
-
-
-| Time | Click | Show / say |
-|------|--------|------------|
-| 0–15s | Full canvas | “Python FastAPI owns the warehouse; React only renders. Sim ticks run off the API loop so `/frame` stays lean.” |
-| 15–30s | Watch one-way aisles | **Corridor tint:** owned 3-cell segments light up with `R{id}`. Exclusive N=1 tokens, waiters go to a lay-by. |
-| 30–45s | Click a robot | **Arcade steal:** WASD / click adjacent cell. FastAPI is still the only motion authority. Esc or click again to release. |
-| 45–65s | Same robot, **Why this robot** panel | **Influence tree:** Goal / Constraints / Decision / Influences (~6 nodes). Hover a yields/holds node — both robots tint on the canvas. Dashboard-rate updates, not a fat `/frame`. |
-| 65–75s | Pause | **Why-stopped badge** on waiting/blocked robots (`waiting corridor`, `yielding`). Badges skip when draw time is high unless paused. |
-| 75–90s | Operations Console → Compare Policies (balanced vs throughput) | **A/B:** (It simulates two minutes per policy, so allow about 10–20 s.) Two metric columns plus static last-frames from `GET /compare`. No second live sim. Pre-run + Replay is the heavy playback path. |
-
-**Still of the tree:** [docs/assets/influence-tree.svg](assets/influence-tree.svg)
-
-**Recording tips (Windows):** Win+G or OBS → 1080p, 30fps, crop to browser. Upload unlisted YouTube or Loom only after you have a real file, then paste that URL into the README.
-
-## Live click path (practice once out loud)
-
-1. Open app → robots moving, corridor tints on transfer aisles  
-2. Click a robot → arcade HUD + influence tree for that id  
-3. Hover an influence node → both robots highlighted  
-4. Pause → why-stopped badges on blocked/waiting AMRs  
-5. Resume → **Compare Policies** → two columns + static canvases  
-6. Optional: Pre-run a few minutes and scrub Replay  
-
-Fallback API story: `GET /health`, `/frame` (lean, no influences), `/dashboard` (`influences[]`), `/compare`, `POST /robots/{id}/take`.
+The same data is available over HTTP: `GET /health`, `GET /frame`, `GET /dashboard` (includes `influences[]`), `GET /compare` and `POST /robots/{id}/take`.

@@ -5,7 +5,7 @@ import { createPlaceholderDashboard } from './staticWarehouse.js';
 const DEFAULT_BASE_URL = import.meta.env?.VITE_API_URL ?? 'http://127.0.0.1:8000';
 const HEALTH_REFRESH_MS = 2000;
 const MAX_REPLAY_HISTORY = 240;
-const REPLAY_STEP_MS = 500;
+const REPLAY_STEP_MS = 100;
 
 function createPlaceholderFrame(staticDashboard) {
   return {
@@ -124,6 +124,60 @@ function createReplayEntry(frameSnapshot, dashboardSnapshot, healthSnapshot, sta
   };
 }
 
+// A frame only carries one character per slot: the item type, or "_" when the slot is empty.
+function racksFromOccupancy(racks, frameRacks = []) {
+  const byId = new Map(frameRacks.map((rack) => [rack.id, rack]));
+  return racks.map((rack) => {
+    const { occupancy, stockLevel, itemType } = byId.get(rack.id) ?? {};
+    if (typeof occupancy !== 'string') {
+      return rack;
+    }
+    return {
+      ...rack,
+      itemType,
+      stockLevel,
+      slots: rack.slots.map((slot, index) => {
+        const stored = occupancy[index] ?? '_';
+        return stored === '_' ? { ...slot, packageId: null } : { ...slot, itemType: stored, packageId: `${rack.id}-${index}` };
+      }),
+    };
+  });
+}
+
+// A pre-run records frames, not dashboards. Fill in what a frame knows so the clock,
+// counters, trucks, racks and logs follow the timeline.
+function prerunDashboard(dashboard, frame, snapshot, logs) {
+  const { simulationSeconds, currentTick } = frame;
+  const {
+    activeInboundTrucks, waitingInboundTrucks, outboundBacklogSummary, activeShippingWaves, dockAssignments, metrics,
+  } = snapshot;
+  return {
+    ...dashboard,
+    simulationSeconds,
+    currentTick,
+    primaryRacks: racksFromOccupancy(dashboard.primaryRacks, snapshot.primaryRacks),
+    bufferRacks: racksFromOccupancy(dashboard.bufferRacks, snapshot.bufferRacks),
+    activeInboundTrucks: activeInboundTrucks ?? dashboard.activeInboundTrucks,
+    waitingInboundTrucks: waitingInboundTrucks ?? dashboard.waitingInboundTrucks,
+    outboundBacklogSummary: outboundBacklogSummary ?? dashboard.outboundBacklogSummary,
+    activeShippingWaves: activeShippingWaves ?? dashboard.activeShippingWaves,
+    dockAssignments: dockAssignments ?? dashboard.dockAssignments,
+    metrics: { ...dashboard.metrics, ...metrics },
+    influences: snapshot.influences ?? [],
+    decisionLog: latestEntries(logs.decisions, currentTick),
+    eventLog: latestEntries(logs.events, currentTick),
+  };
+}
+
+const LOG_LENGTH = 50;
+
+// The pre-run logs are oldest first. The panels want what had happened by this tick, newest first.
+function latestEntries(log = [], tick) {
+  let end = log.length;
+  while (end > 0 && log[end - 1].tick > tick) end -= 1;
+  return log.slice(Math.max(0, end - LOG_LENGTH), end).reverse();
+}
+
 async function fetchJson(baseUrl, path, options = {}) {
   const response = await fetch(`${baseUrl}${path}`, options);
   if (!response.ok) {
@@ -216,6 +270,7 @@ export function createSimulationStore() {
     seed: 1337,
     comparison: null,
     comparisonInFlight: false,
+    notice: '',
   };
   let replayHistory = [];
 
@@ -255,6 +310,9 @@ export function createSimulationStore() {
     runtimeStatus = nextStatus;
     statusListeners.notify();
     if (replayChanged) {
+      // The canvas and panels read the replay entry, so they have to hear about index changes too.
+      frameListeners.notify();
+      dashboardListeners.notify();
       syncHud();
       publishDiagnostics(true);
     }
@@ -362,7 +420,10 @@ export function createSimulationStore() {
       currentReceivedAtMs: receivedAtMs,
       lastAppliedSnapshotId: merged.snapshotId,
     };
-    replayHistory = [...replayHistory.slice(-(MAX_REPLAY_HISTORY - 1)), createReplayEntry(merged, dashboard, health, runtimeStatus)];
+    // Live frames keep arriving during replay. Recording them would shift or replace what is on screen.
+    if (!runtimeStatus.replayActive && !runtimeStatus.prerunLoading) {
+      replayHistory = [...replayHistory.slice(-(MAX_REPLAY_HISTORY - 1)), createReplayEntry(merged, dashboard, health, runtimeStatus)];
+    }
     frameListeners.notify();
     syncHud();
     publishDiagnostics();
@@ -403,7 +464,6 @@ export function createSimulationStore() {
 
   function scheduleReplayStep() {
     clearReplayTimer();
-    const stepMs = runtimeStatus.prerunMode ? 100 : REPLAY_STEP_MS;
     replayTimer = setTimeout(() => {
       const nextIndex = Math.min(runtimeStatus.replayIndex + 1, replayHistory.length - 1);
       if (nextIndex >= replayHistory.length - 1) {
@@ -413,7 +473,7 @@ export function createSimulationStore() {
       }
       setStatus({ replayIndex: nextIndex });
       scheduleReplayStep();
-    }, stepMs);
+    }, REPLAY_STEP_MS);
   }
 
   async function requestFrame(token = pollingToken) {
@@ -558,6 +618,7 @@ export function createSimulationStore() {
   }
 
   function reset() {
+    exitReplay();
     return sendControl('/reset', { paused: false, refreshDashboardAfter: true });
   }
 
@@ -575,6 +636,7 @@ export function createSimulationStore() {
 
   function applyScenario({ scenarioId, seed }) {
     const nextSeed = Number(seed) || runtimeStatus.seed || 1337;
+    exitReplay();
     setStatus({ scenarioId, seed: nextSeed });
     return sendControl(`/reset?scenario=${encodeURIComponent(scenarioId)}&seed=${nextSeed}`, {
       paused: false,
@@ -591,7 +653,7 @@ export function createSimulationStore() {
     if (comparisonInFlight) {
       return comparisonInFlight;
     }
-    setStatus({ comparisonInFlight: true });
+    setStatus({ comparisonInFlight: true, notice: '' });
     comparisonInFlight = fetchJson(
       baseUrl,
       `/compare?scenario=${encodeURIComponent(scenarioId)}&seed=${Number(seed) || 1337}&baseline_policy=${encodeURIComponent(baselinePolicyId)}&candidate_policy=${encodeURIComponent(candidatePolicyId)}`,
@@ -602,8 +664,8 @@ export function createSimulationStore() {
       })
       .catch((error) => {
         console.error(error);
-        setStatus({ comparisonInFlight: false });
-        throw error;
+        setStatus({ comparisonInFlight: false, notice: `Policy comparison failed. ${error.message}` });
+        return null;
       })
       .finally(() => {
         comparisonInFlight = null;
@@ -613,32 +675,20 @@ export function createSimulationStore() {
 
   async function startPrerun({ minutes = 5, scenario, seed, policy } = {}) {
     if (runtimeStatus.prerunLoading) return;
-    setStatus({ prerunLoading: true });
+    clearReplayTimer();
+    setStatus({ prerunLoading: true, notice: '' });
     try {
       const params = new URLSearchParams({ minutes: String(minutes) });
       if (scenario) params.set('scenario', scenario);
       if (seed) params.set('seed', String(seed));
       if (policy) params.set('policy', policy);
 
-      await fetchJson(baseUrl, `/prerun?${params}`);
+      await postJson(baseUrl, `/prerun?${params}`);
       const result = await fetchJson(baseUrl, '/prerun/frames');
 
-      const loadedFrames = (result.frames ?? []).map((f, i) => {
-        const t = i * 100;
-        const entry = { ...f, generatedAtMs: t };
-        return {
-          frame: {
-            previousSnapshot: entry,
-            currentSnapshot: entry,
-            previousReceivedAtMs: t,
-            currentReceivedAtMs: t,
-            lastAppliedSnapshotId: f.snapshotId ?? i,
-          },
-          dashboard,
-          health,
-          status: runtimeStatus,
-          tick: f.currentTick ?? 0,
-        };
+      const loadedFrames = (result.frames ?? []).map((snapshot, index) => {
+        const frame = { ...mergeFrameSnapshot(initialDashboard, snapshot), generatedAtMs: index * REPLAY_STEP_MS };
+        return createReplayEntry(frame, prerunDashboard(dashboard, frame, snapshot, result), health, runtimeStatus);
       });
 
       replayHistory = loadedFrames;
@@ -652,7 +702,7 @@ export function createSimulationStore() {
       });
     } catch (error) {
       console.error('Pre-run failed:', error);
-      setStatus({ prerunLoading: false });
+      setStatus({ prerunLoading: false, notice: `Pre-run failed. ${error.message}` });
     }
   }
 
@@ -669,7 +719,13 @@ export function createSimulationStore() {
   }
 
   function exitReplay() {
+    if (!runtimeStatus.replayActive) {
+      return;
+    }
     clearReplayTimer();
+    if (runtimeStatus.prerunMode) {
+      replayHistory = [];
+    }
     setStatus({
       replayActive: false,
       replayPlaying: false,

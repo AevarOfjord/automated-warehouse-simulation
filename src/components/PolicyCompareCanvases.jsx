@@ -1,6 +1,15 @@
 import { memo, useEffect, useRef } from 'react';
 import { drawDynamicScene, drawStaticScene, setupCanvas } from '../renderers/createWarehouseRenderer.js';
 
+// The snapshot has no stock, and the live racks belong to another run, so draw the racks empty.
+function emptied(racks = []) {
+  return racks.map((rack) => ({
+    ...rack,
+    stockLevel: 0,
+    slots: rack.slots.map((slot) => ({ ...slot, packageId: null })),
+  }));
+}
+
 function paint(background, foreground, warehouse, lastFrame, racks) {
   if (!background || !foreground || !warehouse || !lastFrame) {
     return;
@@ -17,8 +26,8 @@ function paint(background, foreground, warehouse, lastFrame, racks) {
   }));
   const state = {
     warehouse,
-    primaryRacks: racks.primaryRacks ?? [],
-    bufferRacks: racks.bufferRacks ?? [],
+    primaryRacks: emptied(racks.primaryRacks),
+    bufferRacks: emptied(racks.bufferRacks),
     dockModes: lastFrame.dockModes ?? {},
     inboundQueue: [],
     stagedInbound: [],
@@ -51,7 +60,7 @@ const SnapshotCanvas = memo(function SnapshotCanvas({ title, lastFrame, warehous
 
   return (
     <div className="policy-ab-canvas">
-      <div className="policy-ab-canvas-label">{title} · t{lastFrame.currentTick ?? 0}</div>
+      <div className="policy-ab-canvas-label">{title}</div>
       <div className="policy-ab-canvas-stack">
         <canvas ref={backgroundRef} />
         <canvas ref={foregroundRef} />
@@ -62,6 +71,8 @@ const SnapshotCanvas = memo(function SnapshotCanvas({ title, lastFrame, warehous
 
 export const PolicyCompareCanvases = memo(function PolicyCompareCanvases({
   comparison,
+  baselineLabel,
+  candidateLabel,
   warehouse,
   primaryRacks,
   bufferRacks,
@@ -70,13 +81,13 @@ export const PolicyCompareCanvases = memo(function PolicyCompareCanvases({
   return (
     <div className="policy-ab-canvases">
       <SnapshotCanvas
-        title="Baseline"
+        title={baselineLabel}
         lastFrame={comparison?.baselineReport?.lastFrame}
         warehouse={warehouse}
         racks={racks}
       />
       <SnapshotCanvas
-        title="Candidate"
+        title={candidateLabel}
         lastFrame={comparison?.candidateReport?.lastFrame}
         warehouse={warehouse}
         racks={racks}

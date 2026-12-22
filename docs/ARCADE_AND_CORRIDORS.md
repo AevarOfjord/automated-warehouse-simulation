@@ -56,9 +56,9 @@ Release returns the robot to WCS dispatch, charging, and replanning.
 ### How to take over a robot in the console
 
 1. Start with `.\run.ps1` (Windows) or `make run`.
-2. Open the operator console and **click a robot** on the canvas (or use **Take (arcade)** in Robot Diagnostics).
+2. Open the operator console and **click a robot** on the canvas (or use **Drive** in Robot diagnostics or in the **Why this robot** panel).
 3. Drive with **WASD / arrow keys**, or **click an adjacent cell**.
-4. **Esc** or click the same robot (or **Release to WCS**) to hand it back.
+4. **Esc** or click the same robot (or **Hand back**) to hand it back.
 
 The HUD under the canvas shows which robot is held. FastAPI still ticks the rest of the warehouse.
 

@@ -195,3 +195,9 @@ def test_charge_stagger_limits_same_column_approach() -> None:
     ]
     assert len(approaching) <= 1
     assert all(robot.charging_assignment == robot.home_cell for robot in col12)
+
+
+def test_corridor_labels_use_the_cell_names_printed_on_the_map(sim) -> None:
+    corridor = next(entry for entry in sim._corridor_manager().corridors if entry.kind == "one_way")
+    assert corridor.cells[0] == {"col": 12, "row": 5}
+    assert corridor.label == "one-way aisle M6 to O6, westbound"

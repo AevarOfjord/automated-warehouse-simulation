@@ -8,6 +8,7 @@ import {
 export const InfluenceTreePanel = memo(function InfluenceTreePanel({ store }) {
   const dashboard = useSyncExternalStore(store.subscribeDashboard, store.getDashboard, store.getDashboard);
   const hud = useSyncExternalStore(store.subscribeHud, store.getHud, store.getHud);
+  const status = useSyncExternalStore(store.subscribeStatus, store.getStatus, store.getStatus);
   const diagnostics = useSyncExternalStore(store.subscribeDiagnostics, store.getDiagnostics, store.getDiagnostics);
 
   const selectedId = hud.selectedRobotId ?? hud.arcadeHeldRobotId ?? null;
@@ -23,21 +24,33 @@ export const InfluenceTreePanel = memo(function InfluenceTreePanel({ store }) {
     }),
     [robot, dashboard.influences, dashboard.decisionLog, dashboard.controlSummary],
   );
-  const nodes = useMemo(() => flattenInfluenceTree(tree, 6), [tree]);
+  const nodes = useMemo(() => flattenInfluenceTree(tree, 10), [tree]);
 
   return (
     <section className="panel influence-tree-panel">
       <div className="panel-header">
         <h2>Why this robot</h2>
-        <span className="panel-caption">Goal / constraints / decision / influences</span>
+        <span className="panel-caption">Goal, constraints, decision, influences</span>
       </div>
+      {selectedId == null ? null : (
+        <button
+          type="button"
+          className="secondary-button influence-drive-btn"
+          disabled={status.replayActive}
+          onClick={() => {
+            void (robot?.arcadeHeld ? store.releaseRobot(selectedId) : store.takeRobot(selectedId));
+          }}
+        >
+          {robot?.arcadeHeld ? `Hand R${selectedId} back` : `Drive R${selectedId}`}
+        </button>
+      )}
       <p className="small-note">
         {selectedId == null
-          ? 'Select a robot on the canvas or diagnostics list. Updates with the dashboard poll.'
-          : `R${selectedId} · hover a node to tint both robots`}
+          ? 'Click a robot on the map, or pick one in Robot diagnostics.'
+          : `Point at a row to highlight the robots it involves.`}
       </p>
       <ol className="influence-tree">
-        {nodes.map((node) => (
+        {(selectedId == null ? [] : nodes).map((node) => (
           <li
             key={node.id}
             className={`influence-tree-node depth-${node.depth ?? 0}`}

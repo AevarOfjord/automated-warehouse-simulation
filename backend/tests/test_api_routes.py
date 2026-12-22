@@ -203,7 +203,7 @@ def test_scenarios_endpoint_exposes_catalog() -> None:
     assert normal_day["parameters"]["inboundTrucksPerShift"] == [1, 1, 1]
     assert normal_day["parameters"]["shippingWavesPerShift"] == [2, 2, 2]
     assert normal_day["parameters"]["faultMeanSeconds"] == 60.0
-    assert normal_day["parameters"]["workerPriorityCrossingInterval"] == 60
+    assert "packDelayProbability" not in normal_day["parameters"]
     assert normal_day["parameters"]["degradedThroughputUnhealthyThreshold"] == 5
     assert normal_day["parameters"]["taskDeadlineBufferTicks"] == 220
     assert any(entry["id"] == "throughput" for entry in payload["policies"])

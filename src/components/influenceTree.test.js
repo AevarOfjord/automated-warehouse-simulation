@@ -74,3 +74,24 @@ test('hoverRobotIdsForNode tints selected robot and the other robot', () => {
   );
   assert.deepEqual(hoverRobotIdsForNode(3, { otherRobotId: null }), [3]);
 });
+
+test('buildInfluenceTree explains an assignment instead of repeating the decision', () => {
+  const summary = 'Assigned R3 (outbound) → RETRIEVE t1';
+  const tree = buildInfluenceTree({
+    robot: robot(),
+    influences: [{ robotId: 3, kind: 'assigned_because', summary, factors: ['fifo', 'RETRIEVE', 'outbound'] }],
+    decisionLog: [{ kind: 'dispatch', summary, details: { robotId: 3 } }],
+  });
+  assert.equal(tree.children[3].children[0].summary, 'oldest waiting task · RETRIEVE · outbound');
+});
+
+test('buildInfluenceTree puts what stops the robot first and lists nothing twice', () => {
+  const holds = (corridorId) => ({ robotId: 3, kind: 'holds_corridor', corridorId, summary: `R3 holds ${corridorId}` });
+  const tree = buildInfluenceTree({
+    robot: robot(),
+    influences: [holds('a'), holds('b'), { robotId: 3, kind: 'yields_to', otherRobotId: 0, summary: 'R3 yields to R0' }],
+  });
+  assert.equal(tree.children[1].children[0].summary, 'R3 yields to R0');
+  const rows = [...tree.children[1].children, ...tree.children[3].children].map((node) => node.summary);
+  assert.equal(new Set(rows).size, rows.length);
+});

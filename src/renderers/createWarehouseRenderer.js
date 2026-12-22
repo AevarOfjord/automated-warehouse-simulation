@@ -183,9 +183,15 @@ function drawConveyors(ctx, conveyors = []) {
     if (labelCell) {
       ctx.fillStyle = withAlpha(COLORS.textPrimary, 0.65);
       ctx.font = '700 9px "Avenir Next", "Trebuchet MS", sans-serif';
-      ctx.textAlign = 'left';
+      // Near the right edge the label has to run left to stay on the map.
+      const alignRight = labelCell.col > GRID.WIDTH - 5;
+      ctx.textAlign = alignRight ? 'right' : 'left';
       ctx.textBaseline = 'top';
-      ctx.fillText(conveyor.label, labelCell.col * GRID.CELL_SIZE + 3, labelCell.row * GRID.CELL_SIZE + 3);
+      ctx.fillText(
+        conveyor.label,
+        (labelCell.col + (alignRight ? 1 : 0)) * GRID.CELL_SIZE + (alignRight ? -3 : 3),
+        labelCell.row * GRID.CELL_SIZE + 3,
+      );
     }
   }
   ctx.restore();
@@ -439,7 +445,7 @@ function drawTruckDock(ctx, dock, mode = 'idle') {
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.fillText(
-    dock.label,
+    dock.id,
     (dock.colStart + dock.width / 2) * GRID.CELL_SIZE,
     (dock.rowStart + dock.height / 2) * GRID.CELL_SIZE - 9,
   );
@@ -479,14 +485,13 @@ function drawRack(ctx, rack) {
   }
 
   const labelX = x + width / 2;
-  const labelY = Math.max(14, y - 10);
+  // Racks on the top row have no free cell above them, so their label goes below.
+  const labelY = y < GRID.CELL_SIZE ? y + height + 9 : y - 8;
   ctx.fillStyle = COLORS.textPrimary;
-  ctx.font = '700 14px "Avenir Next", "Trebuchet MS", sans-serif';
+  ctx.font = '700 11px "Avenir Next", "Trebuchet MS", sans-serif';
   ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
   ctx.fillText(rack.label ?? rack.id, labelX, labelY);
-  ctx.font = '600 8px "Avenir Next", "Trebuchet MS", sans-serif';
-  ctx.fillStyle = withAlpha(COLORS.textSecondary, 0.9);
-  ctx.fillText((rack.locationClass ?? '').replaceAll('_', ' '), labelX, labelY + 11);
 }
 
 function drawParkingSpots(ctx, parkingSpots) {

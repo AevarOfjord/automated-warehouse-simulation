@@ -20,10 +20,13 @@ function response(payload) {
 
 function createRouteFetch({ frameQueue = [], dashboard, healthQueue = [], controls = {}, scenarios = null }) {
   const calls = [];
-  const fetch = async (url) => {
+  const fetch = async (url, options = {}) => {
     const parsed = new URL(String(url));
     const route = `${parsed.pathname}${parsed.search}`;
     calls.push(route);
+    if (options.method === 'POST') {
+      fetch.posts.push(route);
+    }
 
     if (route === '/frame') {
       return response(frameQueue.length > 0 ? frameQueue.shift() : createFrame(0));
@@ -45,6 +48,7 @@ function createRouteFetch({ frameQueue = [], dashboard, healthQueue = [], contro
   };
 
   fetch.calls = calls;
+  fetch.posts = [];
   return fetch;
 }
 
@@ -666,5 +670,81 @@ test('createSimulationStore hud subscription ignores full frame churn until arca
     assert.equal(store.getHud().arcadeHeldRobotId, 0);
     assert.equal(frameNotifies, 2);
     assert.equal(hudNotifies, hudAfterFirst + 1);
+  });
+});
+
+test('createSimulationStore keeps the replay still while live frames keep arriving', async () => {
+  const customFetch = createRouteFetch({
+    frameQueue: [createFrame(1, 10), createFrame(2, 20), createFrame(3, 30)],
+    dashboard: createDashboard(),
+  });
+
+  await withFetch(customFetch, async () => {
+    const store = createSimulationStore();
+    await store.refresh();
+    await store.refresh();
+    store.enterReplay();
+    store.setReplayIndex(0);
+    await store.refresh();
+
+    assert.equal(store.getStatus().replayLength, 2);
+    assert.equal(store.getFrame().currentSnapshot.currentTick, 10);
+    store.exitReplay();
+    assert.equal(store.getFrame().currentSnapshot.currentTick, 30);
+  });
+});
+
+test('createSimulationStore posts the pre-run and moves clock and counters with the timeline', async () => {
+  const customFetch = createRouteFetch({
+    frameQueue: [createFrame(1, 10), createFrame(50, 60)],
+    dashboard: createDashboard(),
+    controls: {
+      '/prerun?minutes=2': { frameCount: 2 },
+      '/prerun/frames': {
+        frames: [
+          { ...createFrame(10, 5), metrics: { outboundCompleted: 1 } },
+          { ...createFrame(11, 1200), metrics: { outboundCompleted: 9 }, primaryRacks: [{ id: 'A1', itemType: 'C', stockLevel: 1, occupancy: 'C' }] },
+        ],
+        decisions: [{ id: 'd1', tick: 3 }, { id: 'd2', tick: 900 }, { id: 'd3', tick: 1300 }],
+        events: [{ id: 'e1', tick: 4 }],
+      },
+    },
+  });
+
+  await withFetch(customFetch, async () => {
+    const store = createSimulationStore();
+    await store.refresh();
+    await store.startPrerun({ minutes: 2 });
+
+    assert.deepEqual(customFetch.posts, ['/prerun?minutes=2']);
+    assert.equal(store.getStatus().prerunMode, true);
+    assert.deepEqual(store.getDashboard().decisionLog.map((entry) => entry.id), ['d1']);
+    let notified = 0;
+    store.subscribeFrame(() => { notified += 1; });
+    store.setReplayIndex(1);
+    assert.equal(notified, 1);
+    assert.deepEqual(store.getDashboard().decisionLog.map((entry) => entry.id), ['d2', 'd1']);
+    assert.deepEqual(store.getDashboard().eventLog.map((entry) => entry.id), ['e1']);
+    assert.equal(store.getFrame().currentSnapshot.currentTick, 1200);
+    assert.equal(store.getDashboard().metrics.outboundCompleted, 9);
+    assert.equal(store.getDashboard().currentTick, 1200);
+    assert.equal(store.getDashboard().primaryRacks[0].slots[0].itemType, 'C');
+    assert.ok(store.getDashboard().primaryRacks[0].slots[0].packageId);
+
+    await store.refresh();
+    assert.equal(store.getStatus().replayLength, 2);
+    assert.equal(store.getFrame().currentSnapshot.currentTick, 1200);
+    store.exitReplay();
+    assert.equal(store.getFrame().currentSnapshot.currentTick, 60);
+  });
+});
+
+test('createSimulationStore reports a failed pre-run', async () => {
+  const customFetch = createRouteFetch({ dashboard: createDashboard() });
+  await withFetch(customFetch, async () => {
+    const store = createSimulationStore();
+    await store.startPrerun({ minutes: 2 });
+    assert.equal(store.getStatus().prerunLoading, false);
+    assert.match(store.getStatus().notice, /Pre-run failed/);
   });
 });

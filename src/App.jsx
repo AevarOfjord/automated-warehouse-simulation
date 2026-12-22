@@ -7,25 +7,34 @@ import { MetricsPanel } from './components/MetricsPanel';
 import { RobotDiagnosticsPanel } from './components/RobotDiagnosticsPanel';
 import { InfluenceTreePanel } from './components/InfluenceTreePanel';
 import { RackStatusGrid } from './components/RackStatusGrid';
+import { DecisionLog } from './components/DecisionLog';
 import { EventLog } from './components/EventLog';
 import { OperationsConsole } from './components/OperationsConsole';
 import { OperationsBoards } from './components/OperationsBoards';
-import { formatSimTime, formatWarehouseClock } from './utils/geometry';
+import { formatSimTime } from './utils/geometry';
 
 const InfoBar = memo(function InfoBar({ dashboard, status }) {
+  const { metrics } = dashboard;
+  const health = metrics.fleetHealthSummary ?? {};
+  const needsAttention = ['degraded', 'offline', 'blocked', 'stuck'].reduce((sum, key) => sum + (health[key] ?? 0), 0);
+  const items = [
+    ['Simulated time', formatSimTime(dashboard.simulationSeconds)],
+    ['Packages received', metrics.inboundReceived],
+    ['Packages shipped', metrics.outboundCompleted],
+    ['Orders on time', metrics.ordersDue > 0 ? `${metrics.onTimeCompletionRate.toFixed(0)}%` : '–'],
+    ['Robots on a task', metrics.robotsActive],
+    ['Robots charging', health.charging ?? 0],
+    ['Blocked or faulted', needsAttention],
+    ['Backend', status.connection],
+  ];
   return (
-    <section className="info-bar">
-      <span>Sim time: {formatSimTime(dashboard.simulationSeconds)}</span>
-      <span>Warehouse time: {formatWarehouseClock(dashboard.simulationSeconds)}</span>
-      <span>Speed: {status.speed}x</span>
-      <span>API: {status.connection}</span>
-      <span>Packages in: {dashboard.metrics.inboundReceived}</span>
-      <span>Packages out: {dashboard.metrics.outboundCompleted}</span>
-      <span>Robots active: {dashboard.metrics.robotsActive}</span>
-      <span>Charging: {dashboard.metrics.fleetHealthSummary.charging ?? 0}</span>
-      <span>Unhealthy: {(dashboard.metrics.fleetHealthSummary.degraded ?? 0) + (dashboard.metrics.fleetHealthSummary.offline ?? 0) + (dashboard.metrics.fleetHealthSummary.low_battery ?? 0) + (dashboard.metrics.fleetHealthSummary.blocked ?? 0) + (dashboard.metrics.fleetHealthSummary.stuck ?? 0)}</span>
-      <span>Deliveries queued: {dashboard.metrics.queueDepth.inbound}</span>
-      <span>Pickups queued: {dashboard.metrics.queueDepth.outbound}</span>
+    <section className="info-bar" aria-label="Live summary">
+      {items.map(([label, value]) => (
+        <div key={label} className="info-item">
+          <span>{label}</span>
+          <strong>{value}</strong>
+        </div>
+      ))}
     </section>
   );
 });
@@ -51,18 +60,17 @@ export default function App() {
 
   return (
     <div className="app-shell">
-      <header className="topbar">
-        <h1>Automated Warehouse</h1>
-        <p className="hero-copy">
-          Twelve robots coordinate inbound, storage, outbound, charging, and recovery behavior in the current visual
-          warehouse demo.
-        </p>
-      </header>
-
-      <section className="controls-row panel">
+      <header className="topbar panel">
+        <div>
+          <h1>Automated Warehouse</h1>
+          <p className="hero-copy">
+            Twelve robots receive, store and ship packages under one control system. Click a robot to drive it yourself.
+          </p>
+        </div>
         <SpeedControl
           speed={statusState.speed}
           paused={statusState.paused}
+          disabled={statusState.replayActive || statusState.prerunLoading}
           onPauseToggle={() => {
             void store.togglePause();
           }}
@@ -73,90 +81,87 @@ export default function App() {
             void store.setSpeed(nextSpeed);
           }}
         />
-      </section>
+      </header>
+
+      {statusState.connection === 'offline' ? (
+        <p className="notice" role="alert">
+          Can't reach the simulation backend. Start it with <code>make run</code> or <code>.\run.ps1</code>. This page reconnects by itself.
+        </p>
+      ) : null}
+      {statusState.notice ? <p className="notice" role="alert">{statusState.notice}</p> : null}
 
       <InfoBar dashboard={dashboardState} status={statusState} />
 
-      <OperationsConsole
-        status={statusState}
-        controlSummary={dashboardState.controlSummary}
-        analyticsSummary={dashboardState.analyticsSummary}
-        onApplyScenario={({ scenarioId, seed }) => {
-          void store.applyScenario({ scenarioId, seed });
-        }}
-        onSetPolicy={(policyId) => {
-          void store.setPolicy(policyId);
-        }}
-        onRunComparison={(request) => {
-          void store.runComparison(request);
-        }}
-        onEnterReplay={() => {
-          store.enterReplay();
-        }}
-        onExitReplay={() => {
-          store.exitReplay();
-        }}
-        onSetReplayIndex={(index) => {
-          store.setReplayIndex(index);
-        }}
-        onToggleReplayPlayback={() => {
-          store.toggleReplayPlayback();
-        }}
-        onStartPrerun={(params) => {
-          void store.startPrerun(params);
-        }}
-        warehouse={dashboardState.warehouse}
-        primaryRacks={dashboardState.primaryRacks}
-        bufferRacks={dashboardState.bufferRacks}
-      />
-
       <main className="dashboard">
         <section className="dashboard-top-row">
-          <section className="simulation-column">
-            <section className="canvas-section panel">
-              <WarehouseCanvas store={store} />
-            </section>
+          <section className="canvas-section panel">
+            <WarehouseCanvas store={store} />
           </section>
-
-          <aside className="operations-sidebar">
-            <OperationsBoards
-              activeInboundTrucks={dashboardState.activeInboundTrucks}
-              waitingInboundTrucks={dashboardState.waitingInboundTrucks}
-              outboundBacklogSummary={dashboardState.outboundBacklogSummary}
-              activeShippingWaves={dashboardState.activeShippingWaves}
-              dockAssignments={dashboardState.dockAssignments}
-              simulationSeconds={dashboardState.simulationSeconds}
-            />
+          <aside className="side-stack">
+            <InfluenceTreePanel store={store} />
+            <DecisionLog entries={dashboardState.decisionLog} />
           </aside>
         </section>
 
-        <section className="dashboard-bottom-row">
-          <section className="simulation-column">
-            <RackStatusGrid primaryRacks={dashboardState.primaryRacks} bufferRacks={dashboardState.bufferRacks} />
-          </section>
+        <OperationsConsole
+          status={statusState}
+          controlSummary={dashboardState.controlSummary}
+          analyticsSummary={dashboardState.analyticsSummary}
+          workers={dashboardState.workers}
+          onApplyScenario={({ scenarioId, seed }) => {
+            void store.applyScenario({ scenarioId, seed });
+          }}
+          onSetPolicy={(policyId) => {
+            void store.setPolicy(policyId);
+          }}
+          onRunComparison={(request) => {
+            void store.runComparison(request);
+          }}
+          onEnterReplay={() => {
+            store.enterReplay();
+          }}
+          onExitReplay={() => {
+            store.exitReplay();
+          }}
+          onSetReplayIndex={(index) => {
+            store.setReplayIndex(index);
+          }}
+          onToggleReplayPlayback={() => {
+            store.toggleReplayPlayback();
+          }}
+          onStartPrerun={(params) => {
+            void store.startPrerun(params);
+          }}
+          warehouse={dashboardState.warehouse}
+          primaryRacks={dashboardState.primaryRacks}
+          bufferRacks={dashboardState.bufferRacks}
+        />
 
-          <aside className="sidebar">
-            <div className="sidebar-stack">
-              <MetricsPanel
-                metrics={dashboardState.metrics}
-                popularity={dashboardState.popularity}
-                primaryRacks={dashboardState.primaryRacks}
-                bufferRacks={dashboardState.bufferRacks}
-                storagePolicy={dashboardState.storagePolicy}
-                ordersSummary={dashboardState.ordersSummary}
-                stations={dashboardState.stations}
-                workers={dashboardState.workers}
-                queueAges={dashboardState.queueAges}
-                trafficSummary={dashboardState.trafficSummary}
-                safetySummary={dashboardState.safetySummary}
-                exceptionSummary={dashboardState.exceptionSummary}
-              />
-              <RobotDiagnosticsPanel store={store} />
-              <InfluenceTreePanel store={store} />
-            </div>
+        <OperationsBoards
+          activeInboundTrucks={dashboardState.activeInboundTrucks}
+          waitingInboundTrucks={dashboardState.waitingInboundTrucks}
+          outboundBacklogSummary={dashboardState.outboundBacklogSummary}
+          activeShippingWaves={dashboardState.activeShippingWaves}
+          dockAssignments={dashboardState.dockAssignments}
+          simulationSeconds={dashboardState.simulationSeconds}
+        />
+
+        <section className="dashboard-bottom-row">
+          <MetricsPanel
+            metrics={dashboardState.metrics}
+            primaryRacks={dashboardState.primaryRacks}
+            storagePolicy={dashboardState.storagePolicy}
+            ordersSummary={dashboardState.ordersSummary}
+            queueAges={dashboardState.queueAges}
+            trafficSummary={dashboardState.trafficSummary}
+          />
+          <aside className="side-stack">
+            <RobotDiagnosticsPanel store={store} />
             <EventLog events={dashboardState.eventLog} />
           </aside>
         </section>
+
+        <RackStatusGrid primaryRacks={dashboardState.primaryRacks} bufferRacks={dashboardState.bufferRacks} />
       </main>
     </div>
   );

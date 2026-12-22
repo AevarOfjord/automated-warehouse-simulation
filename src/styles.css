@@ -42,7 +42,13 @@ button {
 }
 
 .topbar {
-  margin-bottom: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px 24px;
+  padding: 12px 16px;
+  margin-bottom: 10px;
 }
 
 .topbar h1 {
@@ -64,7 +70,6 @@ button {
   border: 1px solid rgba(211, 200, 181, 0.78);
   box-shadow: var(--shadow);
   border-radius: 22px;
-  backdrop-filter: blur(10px);
 }
 
 .control-card {
@@ -73,7 +78,6 @@ button {
   align-items: center;
   justify-content: space-between;
   gap: 12px 18px;
-  width: 100%;
   min-width: 0;
   padding: 0;
 }
@@ -84,11 +88,6 @@ button {
   align-items: center;
   flex-wrap: wrap;
   gap: 8px;
-}
-
-.controls-row {
-  padding: 10px 14px;
-  margin-bottom: 10px;
 }
 
 .primary-button,
@@ -129,19 +128,39 @@ button {
 }
 
 .info-bar {
-  display: flex;
-  align-items: center;
-  gap: 8px 22px;
-  flex-wrap: nowrap;
-  overflow-x: auto;
-  white-space: nowrap;
-  padding: 10px 14px;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(132px, 1fr));
+  gap: 8px;
   margin-bottom: 12px;
+}
+
+.info-item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 12px;
   border-radius: 14px;
-  background: linear-gradient(90deg, rgba(255, 255, 255, 0.72), rgba(255, 251, 242, 0.42));
+  background: rgba(255, 251, 242, 0.8);
   border: 1px solid rgba(211, 200, 181, 0.68);
+}
+
+.info-item span {
+  font-size: 0.8rem;
   color: var(--color-muted);
-  font-size: 0.92rem;
+}
+
+.info-item strong {
+  font-size: 1.15rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.notice {
+  margin: 0 0 12px;
+  padding: 10px 14px;
+  border-radius: 14px;
+  border: 1px solid rgba(181, 57, 57, 0.4);
+  background: rgba(181, 57, 57, 0.08);
+  color: var(--color-danger);
 }
 
 .dashboard {
@@ -150,19 +169,39 @@ button {
   gap: 12px;
 }
 
-.dashboard-top-row,
+.dashboard-top-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1.75fr) minmax(320px, 1fr);
+  gap: 12px;
+}
+
 .dashboard-bottom-row {
   display: grid;
-  grid-template-columns: minmax(0, 3fr) minmax(300px, 1fr);
+  grid-template-columns: minmax(0, 1.75fr) minmax(320px, 1fr);
   gap: 12px;
   align-items: start;
 }
 
-.simulation-column {
+.side-stack {
   display: flex;
   flex-direction: column;
   gap: 12px;
   min-width: 0;
+}
+
+/* Fills the height left beside the map without stretching the row. */
+.decision-panel {
+  flex: 1 1 200px;
+  min-height: 200px;
+  display: flex;
+  flex-direction: column;
+  padding: 14px;
+}
+
+.decision-panel .decision-log {
+  flex: 1 1 0;
+  min-height: 0;
+  max-height: none;
 }
 
 .canvas-section {
@@ -172,7 +211,9 @@ button {
 .canvas-viewport {
   width: 100%;
   display: flex;
-  justify-content: flex-start;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
 }
 
 .canvas-wrapper {
@@ -197,23 +238,6 @@ canvas {
   image-rendering: auto;
 }
 
-.sidebar {
-  display: grid;
-  grid-template-columns: minmax(0, 1.1fr) minmax(0, 0.9fr);
-  gap: 12px;
-}
-
-.sidebar-stack {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  min-width: 0;
-}
-
-.operations-sidebar {
-  min-width: 0;
-}
-
 .metrics-panel,
 .event-panel,
 .rack-panel,
@@ -225,12 +249,11 @@ canvas {
   display: flex;
   flex-direction: column;
   gap: 12px;
-  height: 100%;
 }
 
 .boards-grid {
   display: grid;
-  grid-template-columns: minmax(0, 1fr);
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
   gap: 12px;
 }
 
@@ -291,7 +314,10 @@ canvas {
   font-size: 0.88rem;
 }
 
-.chart-card {
+.chart-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
   margin-top: 12px;
 }
 
@@ -327,8 +353,8 @@ canvas {
 
 .mini-bars {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(26px, 1fr));
-  gap: 12px;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+  gap: 6px;
   align-items: end;
   min-height: 150px;
 }
@@ -365,7 +391,7 @@ canvas {
 
 .metric-grid {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 10px;
   margin-top: 12px;
 }
@@ -392,8 +418,8 @@ canvas {
 
 .metrics-copy {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 12px;
+  grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+  gap: 18px 28px;
   margin-top: 12px;
 }
 
@@ -402,7 +428,15 @@ canvas {
 }
 
 .metrics-copy p {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
   margin: 6px 0;
+}
+
+.metrics-copy strong {
+  color: var(--color-text);
+  font-variant-numeric: tabular-nums;
 }
 
 .robot-diagnostics-panel {
@@ -411,8 +445,8 @@ canvas {
 
 .robot-diagnostics-summary {
   display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
-  gap: 10px;
+  grid-template-columns: repeat(auto-fit, minmax(84px, 1fr));
+  gap: 8px;
   margin-top: 12px;
 }
 
@@ -421,6 +455,8 @@ canvas {
   flex-direction: column;
   gap: 10px;
   margin-top: 12px;
+  max-height: 460px;
+  overflow-y: auto;
 }
 
 .robot-diagnostic-row {
@@ -549,7 +585,7 @@ canvas {
   background: rgba(35, 122, 87, 0.14);
 }
 
-.rack-badge.replenish {
+.rack-badge.low {
   background: rgba(198, 106, 24, 0.16);
   color: var(--color-warning);
 }
@@ -660,8 +696,7 @@ canvas {
 
 @media (max-width: 1240px) {
   .dashboard-top-row,
-  .dashboard-bottom-row,
-  .sidebar {
+  .dashboard-bottom-row {
     grid-template-columns: minmax(0, 1fr);
   }
 }
@@ -671,10 +706,6 @@ canvas {
   padding: 12px;
   background: rgba(255, 255, 255, 0.66);
   border: 1px solid rgba(211, 200, 181, 0.72);
-}
-
-.ops-card-wide {
-  grid-column: 1 / -1;
 }
 
 .decision-log {
@@ -709,6 +740,24 @@ canvas {
   background: rgba(255, 255, 255, 0.78);
 }
 
+.ops-field-inline {
+  flex-direction: row;
+  align-items: center;
+  flex-wrap: wrap;
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px solid rgba(211, 200, 181, 0.72);
+}
+
+.ops-field-inline input {
+  width: 68px;
+}
+
+button:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
 .ops-actions {
   display: flex;
   flex-wrap: wrap;
@@ -729,10 +778,6 @@ canvas {
 }
 
 @media (max-width: 1180px) {
-  .sidebar {
-    grid-template-columns: 1fr;
-  }
-
   .operations-grid,
   .operations-grid-secondary {
     grid-template-columns: 1fr;
@@ -749,20 +794,12 @@ canvas {
     align-items: stretch;
   }
 
-  .controls-row {
-    padding: 12px;
+  .chart-row {
+    grid-template-columns: minmax(0, 1fr);
   }
 
-  .info-bar {
-    flex-wrap: wrap;
-    white-space: normal;
-  }
-
-  .metrics-copy,
-  .metric-grid,
-  .boards-grid,
-  .robot-diagnostics-summary {
-    grid-template-columns: 1fr;
+  .metric-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
   .event-row {
@@ -771,18 +808,21 @@ canvas {
 }
 
 .arcade-hud {
-  position: absolute;
-  left: 12px;
-  right: 12px;
-  bottom: 12px;
-  z-index: 2;
-  pointer-events: none;
-  font-size: 0.75rem;
+  margin: 0;
+  color: var(--color-muted);
+  font-size: 0.88rem;
+}
+
+.map-legend {
+  margin: -6px 0 0;
+  color: var(--color-muted);
+  font-size: 0.8rem;
+  text-align: center;
+}
+
+.arcade-hud.driving {
+  color: var(--color-primary);
   font-weight: 600;
-  color: #fff;
-  background: rgba(12, 68, 124, 0.78);
-  border-radius: 8px;
-  padding: 6px 10px;
 }
 
 .arcade-take-btn {
@@ -850,33 +890,28 @@ canvas {
 
 .policy-ab-split {
   display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 8px;
-  margin-top: 10px;
+  gap: 10px;
+  margin-top: 12px;
 }
 
-.policy-ab-column,
-.policy-ab-deltas {
-  border-radius: 12px;
-  padding: 8px 10px;
-  background: rgba(255, 255, 255, 0.7);
-  font-size: 0.82rem;
+.compare-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.88rem;
+}
+
+.compare-table th,
+.compare-table td {
+  padding: 5px 6px;
+  text-align: right;
+  border-bottom: 1px solid rgba(211, 200, 181, 0.6);
+  font-variant-numeric: tabular-nums;
+}
+
+.compare-table th:first-child {
+  text-align: left;
+  font-weight: 400;
   color: var(--color-muted);
-}
-
-.policy-ab-column h4 {
-  margin: 0 0 6px;
-  color: var(--color-text);
-}
-
-.policy-ab-column p,
-.policy-ab-deltas p {
-  margin: 0 0 4px;
-}
-
-.policy-ab-deltas,
-.policy-ab-canvases {
-  grid-column: 1 / -1;
 }
 
 .policy-ab-canvases {
@@ -908,4 +943,21 @@ canvas {
 
 .policy-ab-canvas-empty {
   min-height: 72px;
+}
+
+.influence-drive-btn {
+  margin-top: 10px;
+}
+
+/* Beside the map, the side column takes the map's height. Its panels scroll inside it,
+   so selecting a robot never moves the rest of the page. */
+@media (min-width: 1241px) {
+  .dashboard-top-row .side-stack {
+    contain: size;
+  }
+
+  .dashboard-top-row .influence-tree-panel {
+    min-height: 0;
+    overflow-y: auto;
+  }
 }

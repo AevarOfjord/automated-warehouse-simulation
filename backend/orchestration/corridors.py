@@ -20,6 +20,16 @@ def _cell_tuple(cell: dict) -> tuple[int, int]:
     return cell["col"], cell["row"]
 
 
+def _map_ref(cell: dict) -> str:
+    """Cell name as printed on the map axes: column letters, then the row counted from 1."""
+    col = cell["col"] + 1
+    letters = ""
+    while col > 0:
+        col, remainder = divmod(col - 1, 26)
+        letters = chr(65 + remainder) + letters
+    return f"{letters}{cell['row'] + 1}"
+
+
 def _as_cell(col: int, row: int) -> dict[str, int]:
     return {"col": col, "row": row}
 
@@ -79,7 +89,7 @@ class CorridorReservationManager:
                 corridors.append(
                     Corridor(
                         id=f"one-way-r{aisle['row']}-{aisle['direction']}-c{col}-{seg_end}",
-                        label=f"One-way {aisle['direction']} aisle row {aisle['row']} cols {col}-{seg_end}",
+                        label=f"one-way aisle {_map_ref(cells[0])} to {_map_ref(cells[-1])}, {aisle['direction']}bound",
                         kind="one_way",
                         capacity=NARROW_ONE_WAY_CAPACITY,
                         cells=cells,
@@ -100,7 +110,7 @@ class CorridorReservationManager:
             corridors.append(
                 Corridor(
                     id="outbound-right-wall",
-                    label="Outbound right-wall corridor",
+                    label="the outbound wall corridor",
                     kind="hotspot",
                     capacity=8,
                     cells=right_wall_cells,
@@ -119,7 +129,7 @@ class CorridorReservationManager:
             corridors.append(
                 Corridor(
                     id="support-approach",
-                    label="Support / charge approach corridor",
+                    label="the charging approach",
                     kind="hotspot",
                     capacity=4,
                     cells=support_cells,

@@ -2,16 +2,29 @@
 
 from __future__ import annotations
 
+import itertools
 import logging
+import math
 from typing import Optional
 
 from fastapi import APIRouter, HTTPException, Query
 
 from backend.api.live_runtime import live_runtime
 from backend.api.state import prerun, simulation
+from backend.simulation.influences import build_influences
 
 logger = logging.getLogger(__name__)
+
+# A frame is about 25 KB of JSON. Longer runs keep every Nth tick so the browser can load them.
+MAX_PRERUN_FRAMES = 1500
 router = APIRouter(tags=["prerun"])
+
+
+def _collect_new(log: list[dict], collected: list[dict]) -> None:
+    """Add the entries of a newest-first log that `collected` (oldest first) does not hold yet."""
+    last_id = collected[-1]["id"] if collected else None
+    fresh = list(itertools.takewhile(lambda entry: entry["id"] != last_id, log))
+    collected.extend(reversed(fresh))
 
 
 @router.post("/prerun")
@@ -21,7 +34,7 @@ def prerun_start(
     seed: Optional[int] = Query(default=None, ge=1, le=1_000_000),
     policy: Optional[str] = Query(default=None),
 ) -> dict:
-    """Run the simulation headlessly at max speed and buffer every frame.
+    """Run the simulation headlessly at max speed and buffer up to MAX_PRERUN_FRAMES frames.
 
     Blocks until complete. The live tick loop is suspended for the duration.
     Fetch results with GET /prerun/frames afterwards.
@@ -33,6 +46,7 @@ def prerun_start(
     resolved_scenario = scenario or simulation.scenario_id
     resolved_policy = policy or simulation.policy_id
     total_ticks = int(minutes * 60 * 10)  # 10 ticks per simulated second
+    ticks_per_frame = math.ceil(total_ticks / MAX_PRERUN_FRAMES)
 
     prerun.active = True
     prerun.ready = False
@@ -50,14 +64,26 @@ def prerun_start(
             simulation.reset(seed=resolved_seed, scenario_id=resolved_scenario, policy_id=resolved_policy)
             simulation.paused = True
             frames: list[dict] = []
-            for _ in range(total_ticks):
+            decisions: list[dict] = []
+            events: list[dict] = []
+            for tick in range(1, total_ticks + 1):
                 simulation.step_raw()
-                frames.append(simulation.frame_snapshot())
+                _collect_new(simulation.decision_log, decisions)
+                _collect_new(simulation.event_log, events)
+                if tick % ticks_per_frame == 0 or tick == total_ticks:
+                    frames.append({
+                        **simulation.frame_snapshot(),
+                        "metrics": simulation.headline_metrics(),
+                        "influences": build_influences(simulation),
+                    })
             prerun.frames = frames
+            prerun.decisions = decisions
+            prerun.events = events
             prerun.ready = True
         logger.info("Pre-run complete – %d frames captured", len(frames))
         return {
             "frameCount": len(frames),
+            "ticksPerFrame": ticks_per_frame,
             "simulatedMinutes": minutes,
             "scenarioId": resolved_scenario,
             "seed": resolved_seed,
@@ -69,7 +95,12 @@ def prerun_start(
 
 @router.get("/prerun/frames")
 def prerun_frames() -> dict:
-    """Return all frames captured by the most recent POST /prerun call."""
+    """Return the frames of the most recent POST /prerun call, and its full logs (oldest first)."""
     if not prerun.ready:
         raise HTTPException(status_code=404, detail="No pre-run data. POST /prerun first.")
-    return {"frameCount": len(prerun.frames), "frames": prerun.frames}
+    return {
+        "frameCount": len(prerun.frames),
+        "frames": prerun.frames,
+        "decisions": prerun.decisions,
+        "events": prerun.events,
+    }

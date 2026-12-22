@@ -386,19 +386,20 @@ class PredictiveFlowControlService:
             or previous["chain"] != current_critical_chain
         )
         if changed:
-            parts = [f"critical_chain={current_critical_chain} ({critical_chain_score:.2f})"]
+            parts = [f"{current_critical_chain.replace('_', ' ')} ({critical_chain_score:.0%})"]
             if hold_inbound:
-                parts.append("hold_inbound")
+                parts.append("hold inbound")
             if prefer_store_tasks:
-                parts.append("prefer_store")
+                parts.append("store first")
             if prefer_retrieve_tasks:
-                parts.append("prefer_retrieve")
+                parts.append("retrieve first")
             if delay_outbound_retrieval:
-                parts.append("delay_retrieve")
-            parts.append(f"release_every={inbound_release_interval}t")
+                parts.append("delay retrieval")
+            if inbound_release_interval > 1:
+                parts.append(f"release inbound every {inbound_release_interval} ticks")
             simulation._push_decision(
                 "predictive",
-                "Predictive flow: " + ", ".join(parts),
+                "Tightest point: " + ", ".join(parts),
                 criticalChain=current_critical_chain,
                 criticalChainScore=round(critical_chain_score, 2),
                 holdInbound=hold_inbound,

@@ -47,3 +47,27 @@ def test_prerun_rejects_overlapping_runs(client, sim, monkeypatch) -> None:
         assert "already" in response.json()["detail"].lower()
     finally:
         monkeypatch.setattr(api_state.prerun, "active", False)
+
+
+def test_prerun_thins_long_runs_and_keeps_the_last_tick(client, sim, monkeypatch) -> None:
+    from backend.api import routes_prerun
+
+    monkeypatch.setattr(routes_prerun, "MAX_PRERUN_FRAMES", 70)
+    body = client.post("/prerun", params={"minutes": 0.5, "seed": 42}).json()
+    assert body["ticksPerFrame"] == 5
+    assert body["frameCount"] == 60
+    frames = client.get("/prerun/frames").json()["frames"]
+    assert [frame["currentTick"] for frame in frames[:2]] == [5, 10]
+    assert frames[-1]["currentTick"] == 300
+
+
+def test_prerun_logs_cover_only_the_new_run(client, sim) -> None:
+    sim._push_decision("dispatch", "from the run before")
+    client.post("/prerun", params={"minutes": 0.5, "seed": 42})
+    payload = client.get("/prerun/frames").json()
+    for log in (payload["decisions"], payload["events"]):
+        assert log
+        assert len({entry["id"] for entry in log}) == len(log)
+        assert [entry["tick"] for entry in log] == sorted(entry["tick"] for entry in log)
+    assert all(entry["summary"] != "from the run before" for entry in payload["decisions"])
+    assert all("influences" in frame for frame in payload["frames"])

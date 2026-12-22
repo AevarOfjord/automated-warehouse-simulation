@@ -3,6 +3,7 @@ import { GRID } from '../constants.js';
 import { createWarehouseRenderer } from '../renderers/createWarehouseRenderer.js';
 
 const AXIS_MARGIN = 20;
+const MIN_MAP_HEIGHT = 420;
 const KEY_DIRECTION = {
   KeyW: 'north',
   ArrowUp: 'north',
@@ -14,12 +15,16 @@ const KEY_DIRECTION = {
   ArrowRight: 'east',
 };
 
-function cellFromMouseEvent(event, canvas) {
+function pointFromMouseEvent(event, canvas) {
   const rect = canvas.getBoundingClientRect();
   const scaleX = rect.width / GRID.CANVAS_WIDTH;
   const scaleY = rect.height / GRID.CANVAS_HEIGHT;
   const x = (event.clientX - rect.left) / scaleX - AXIS_MARGIN;
   const y = (event.clientY - rect.top) / scaleY - AXIS_MARGIN;
+  return { x, y };
+}
+
+function cellFromPoint({ x, y }) {
   const col = Math.floor(x / GRID.CELL_SIZE);
   const row = Math.floor(y / GRID.CELL_SIZE);
   if (col < 0 || row < 0 || col >= GRID.WIDTH || row >= GRID.HEIGHT) {
@@ -28,8 +33,18 @@ function cellFromMouseEvent(event, canvas) {
   return { col, row };
 }
 
-function cellsEqual(a, b) {
-  return a && b && a.col === b.col && a.row === b.row;
+// Robots glide between cells, so pick by where the robot is drawn and not by its cell.
+function robotAtPoint(robots, point) {
+  let nearest = null;
+  let nearestDistance = GRID.CELL_SIZE * 0.75;
+  for (const robot of robots) {
+    const distance = Math.hypot(robot.pixelPos.x - point.x, robot.pixelPos.y - point.y);
+    if (distance <= nearestDistance) {
+      nearest = robot;
+      nearestDistance = distance;
+    }
+  }
+  return nearest;
 }
 
 export function WarehouseCanvas({ store }) {
@@ -72,9 +87,8 @@ export function WarehouseCanvas({ store }) {
 
       const rect = viewport.getBoundingClientRect();
       const availableWidth = viewport.clientWidth > 0 ? viewport.clientWidth : GRID.CANVAS_WIDTH;
-      const availableHeight = window.innerHeight > rect.top + 24
-        ? window.innerHeight - rect.top - 24
-        : GRID.CANVAS_HEIGHT;
+      // Measured from the top of the page, so the map keeps its size when the page is scrolled.
+      const availableHeight = Math.max(MIN_MAP_HEIGHT, window.innerHeight - (rect.top + window.scrollY) - 92);
       const scale = Math.min(
         1,
         availableWidth / GRID.CANVAS_WIDTH,
@@ -108,7 +122,8 @@ export function WarehouseCanvas({ store }) {
 
   useEffect(() => {
     const onKeyDown = (event) => {
-      if (event.metaKey || event.ctrlKey || event.altKey) {
+      const typing = event.target?.closest?.('input, select, textarea');
+      if (event.metaKey || event.ctrlKey || event.altKey || typing || store.getStatus().replayActive) {
         return;
       }
       if (event.key === 'Escape' && heldId != null) {
@@ -134,13 +149,18 @@ export function WarehouseCanvas({ store }) {
     if (!canvas) {
       return;
     }
-    const cell = cellFromMouseEvent(event, canvas);
+    const point = pointFromMouseEvent(event, canvas);
+    const cell = cellFromPoint(point);
     if (!cell) {
       return;
     }
     const snapshot = store.getFrame().currentSnapshot ?? {};
     const robots = snapshot.robots ?? [];
-    const clickedRobot = robots.find((robot) => cellsEqual(robot.cell, cell));
+    const clickedRobot = robotAtPoint(robots, point);
+    if (store.getStatus().replayActive) {
+      store.selectRobot(clickedRobot?.id ?? null);
+      return;
+    }
     if (clickedRobot) {
       if (heldId === clickedRobot.id) {
         void store.releaseRobot(clickedRobot.id);
@@ -169,12 +189,16 @@ export function WarehouseCanvas({ store }) {
           style={{ gridArea: '1 / 1', display: 'block', cursor: 'pointer' }}
           onClick={onCanvasClick}
         />
-        <div className="arcade-hud">
-          {heldId != null
-            ? `Arcade R${heldId} — WASD / arrows / click adjacent cell · Esc or click robot to release`
-            : 'Click a robot to take arcade control (WASD). FastAPI stays in charge.'}
-        </div>
       </div>
+      <p className={heldId != null ? 'arcade-hud driving' : 'arcade-hud'} role="status">
+        {heldId != null
+          ? `You are driving R${heldId}. Use WASD, the arrow keys or click the next cell. Press Esc to hand it back.`
+          : 'Click a robot to see why it is doing what it does, and to drive it.'}
+      </p>
+      <p className="map-legend">
+        Small squares are packages, coloured by item. A white ring is where a robot is going. A yellow rack has two items or fewer.
+        Blue-grey strips are one-way aisles.
+      </p>
     </div>
   );
 }

@@ -23,14 +23,14 @@ export const RackStatusGrid = memo(function RackStatusGrid({ primaryRacks, buffe
   return (
     <section className="panel rack-panel">
       <div className="panel-header">
-        <h2>Rack Status</h2>
-        <span className="panel-caption">Live stock bars, popularity ranks, and replenishment pressure</span>
+        <h2>Rack stock</h2>
+        <span className="panel-caption">Stock per rack. The popularity rank says how often the item is ordered.</span>
       </div>
 
       <div className="rack-grid">
         {orderedPrimary.map((rack) => {
           const status =
-            rack.stockLevel === 0 ? 'EMPTY' : rack.stockLevel <= 2 ? 'REPLENISH' : rack.stockLevel === 5 ? 'FULL' : 'OK';
+            rack.stockLevel === 0 ? 'EMPTY' : rack.stockLevel <= 2 ? 'LOW' : rack.stockLevel === 5 ? 'FULL' : 'OK';
 
           return (
             <article key={rack.id} className="rack-card">
@@ -39,11 +39,7 @@ export const RackStatusGrid = memo(function RackStatusGrid({ primaryRacks, buffe
                 <span className={`rack-badge ${status.toLowerCase()}`}>{status}</span>
               </div>
               <p className="rack-meta">
-                Class <strong>{rack.locationClass?.replaceAll('_', ' ')}</strong> · Home{' '}
-                <strong style={{ color: ITEM_COLORS[rack.homeItemType] }}>{rack.homeItemType}</strong>
-              </p>
-              <p className="rack-meta">
-                Active item <strong style={{ color: ITEM_COLORS[rack.itemType] }}>{rack.itemType}</strong> · Pop #{rack.popularityRank}
+                Item <strong style={{ color: ITEM_COLORS[rack.itemType || rack.homeItemType] }}>{rack.itemType || rack.homeItemType}</strong> · Popularity #{rack.popularityRank}
               </p>
               <div className="stock-bar">{renderSegments(rack.stockLevel, 5)}</div>
               <p className="rack-meta">{rack.stockLevel}/5 occupied</p>

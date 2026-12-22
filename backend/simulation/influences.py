@@ -101,7 +101,7 @@ def _corridor_influences(sim: "WarehouseSimulation") -> list[dict[str, Any]]:
                         kind="yields_to",
                         other_robot_id=owner_id,
                         corridor_id=corridor_id,
-                        summary=f"R{loser_id} yields corridor {corridor_id} to R{owner_id}",
+                        summary=f"R{loser_id} waits for R{owner_id} to leave {frame.get('label') or corridor_id}",
                         factors=["corridor_wait", "exclusive_token"],
                     )
                 )

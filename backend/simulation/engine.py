@@ -109,6 +109,7 @@ MAX_SIMULTANEOUS_REPLENISH = 4
 MAX_TASKS_IN_FLIGHT = 18
 MAX_EVENT_LOG = 50
 MAX_DECISION_LOG = 50
+REPEAT_DECISION_TICKS = 100
 METRICS_SNAPSHOT_INTERVAL = 50
 THROUGHPUT_WINDOW = 600
 VISIBLE_PATH_CELLS = 12
@@ -181,8 +182,6 @@ class WarehouseSimulation:
         self.worker_break_duration_ticks = self.scenario_profile.worker_break_duration_ticks
         self.worker_break_chance = self.scenario_profile.worker_break_chance
         self.pack_shipping_break_chance = self.scenario_profile.pack_shipping_break_chance
-        self.worker_priority_crossing_interval = self.scenario_profile.worker_priority_crossing_interval
-        self.worker_priority_crossing_duration = self.scenario_profile.worker_priority_crossing_duration
         self.degraded_throughput_unhealthy_threshold = self.scenario_profile.degraded_throughput_unhealthy_threshold
         self.fault_pause_unhealthy_threshold = self.scenario_profile.fault_pause_unhealthy_threshold
         self.task_deadline_buffer_ticks = self.scenario_profile.task_deadline_buffer_ticks
@@ -316,10 +315,13 @@ class WarehouseSimulation:
         self.workers = self._build_workers()
         self.event_log: list[dict[str, Any]] = []
         self.decision_log: list[dict[str, Any]] = []
+        # Both logs are trimmed, so their length cannot make an entry id unique.
+        self.log_sequence = 0
         self.metrics = {
             "inboundReceived": 0,
             "outboundCompleted": 0,
             "replenishmentsCompleted": 0,
+            "ordersDue": 0,
             "totalThroughput": 0,
             "totalRobotDistance": 0,
             "packagesInTransit": 0,
@@ -901,17 +903,13 @@ class WarehouseSimulation:
         }
 
     def _update_dock_busy_ticks(self) -> None:
-        dock_load = self._dock_approach_load()
+        """Count the ticks each dock is occupied by a truck or a shipping wave."""
+        occupied = {
+            truck.assigned_dock_id for truck in self.inbound_trucks if truck.state in {"docked", "unloading"}
+        } | {wave.assigned_dock_id for wave in self.shipping_waves if wave.state == "active"}
         for dock in self.warehouse["truckDocks"]:
             dock_id = dock["id"]
-            active_queue = any(
-                self._dock_for_cell(cell) == dock_id
-                for cell in [
-                    *filter(None, (self._truck_delivery_cell_for_package(package_id) for package_id in [*self.inbound_queue, *self.waiting_inbound])),
-                    *filter(None, (self._truck_pickup_cell_for_package(package_id) for package_id in self._outbound_active_packages())),
-                ]
-            )
-            if active_queue or dock_load.get(dock_id, 0) > 0:
+            if dock_id in occupied:
                 self.dock_busy_ticks[dock_id] = self.dock_busy_ticks.get(dock_id, 0) + 1
 
     def _congestion_heatmap_snapshot(self) -> list[dict[str, Any]]:
@@ -2337,14 +2335,14 @@ class WarehouseSimulation:
             )
             self._request_replan()
         if delayed_retrieve_count > 0:
-            self._push_decision(
+            self._push_repeating_decision(
                 "dispatch",
                 f"Delayed {delayed_retrieve_count} RETRIEVE task(s) — outbound pipe congested",
                 delayedRetrieveCount=delayed_retrieve_count,
                 reason="controller_delay_outbound_retrieval",
             )
         elif assigned_count == 0 and pending and self.controller_prefer_store_tasks:
-            self._push_decision(
+            self._push_repeating_decision(
                 "dispatch",
                 "Preferring STORE work under storage/loop pressure",
                 reason="controller_prefer_store_tasks",
@@ -3883,6 +3881,19 @@ class WarehouseSimulation:
 
     # ── Metrics ──────────────────────────────────────────────────────────────
 
+    def headline_metrics(self) -> dict[str, Any]:
+        """Copy of the few metrics the console shows at the top of the page."""
+        self._update_metrics()
+        return {
+            "inboundReceived": self.metrics["inboundReceived"],
+            "outboundCompleted": self.metrics["outboundCompleted"],
+            "robotsActive": self.metrics["robotsActive"],
+            "onTimeCompletionRate": self.metrics["onTimeCompletionRate"],
+            "ordersDue": self.metrics["ordersDue"],
+            "fleetHealthSummary": dict(self.metrics["fleetHealthSummary"]),
+            "queueDepth": dict(self.metrics["queueDepth"]),
+        }
+
     def _update_metrics(self) -> None:
         # Stock levels are maintained incrementally in _clear_slot/_fill_slot;
         # no need to recompute them across all racks here.
@@ -4407,6 +4418,7 @@ class WarehouseSimulation:
                 on_time += order.shipped_at <= order.sla_tick
             elif order.status not in {"backlog", "exception"} and self.current_tick > order.sla_tick:
                 due += 1
+        self.metrics["ordersDue"] = due
         return round(100.0 * on_time / due, 1) if due else 0.0
 
     def _orders_summary_snapshot(self) -> dict[str, int]:
@@ -4653,8 +4665,9 @@ class WarehouseSimulation:
         return worker.state
 
     def _push_event(self, level: str, category: str, message: str) -> None:
+        self.log_sequence += 1
         event = {
-            "id": f"{category}_{self.current_tick}_{len(self.event_log)}",
+            "id": f"{category}_{self.current_tick}_{self.log_sequence}",
             "tick": self.current_tick,
             "timeSeconds": round(self.current_tick / TICK_RATE, 1),
             "level": level,
@@ -4666,8 +4679,9 @@ class WarehouseSimulation:
 
     def _push_decision(self, kind: str, summary: str, **details: Any) -> None:
         """Record an explainable WCS/controller action (dashboard decisionLog)."""
+        self.log_sequence += 1
         entry = {
-            "id": f"dec_{self.current_tick}_{len(self.decision_log)}_{kind}",
+            "id": f"dec_{self.current_tick}_{self.log_sequence}_{kind}",
             "tick": self.current_tick,
             "timeSeconds": round(self.current_tick / TICK_RATE, 1),
             "kind": kind,
@@ -4676,6 +4690,15 @@ class WarehouseSimulation:
         }
         self.decision_log.insert(0, entry)
         self.decision_log = self.decision_log[:MAX_DECISION_LOG]
+
+    def _push_repeating_decision(self, kind: str, summary: str, *, reason: str, **details: Any) -> None:
+        """Log a condition that can hold for many ticks once per REPEAT_DECISION_TICKS, not on every tick."""
+        for entry in self.decision_log:
+            if self.current_tick - entry["tick"] >= REPEAT_DECISION_TICKS:
+                break
+            if entry["details"].get("reason") == reason:
+                return
+        self._push_decision(kind, summary, reason=reason, **details)
 
     def _retrieve_urgency_key(self, task: TaskRecord) -> tuple[int, int, int, int]:
         """Lower tuple sorts first: rush → near-SLA → active wave → docked target → FIFO."""

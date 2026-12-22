@@ -9,3 +9,4 @@ backend/**/*.pyc
 artifacts/runs/
 .vscode/
 .playwright-cli/
+native/planner/build/

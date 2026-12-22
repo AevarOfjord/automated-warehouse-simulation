@@ -20,8 +20,8 @@ export const OperationsBoards = memo(function OperationsBoards({
   return (
     <section className="panel boards-panel">
       <div className="panel-header">
-        <h2>Operations Boards</h2>
-        <span className="panel-caption">Now {formatWarehouseClock(simulationSeconds)} · Truck manifests, backlog, waves, and dock ownership</span>
+        <h2>Trucks, orders and docks</h2>
+        <span className="panel-caption">Now {formatWarehouseClock(simulationSeconds)}. Warehouse clock starts at 06:00</span>
       </div>
 
       <div className="boards-grid">
@@ -83,7 +83,6 @@ export const OperationsBoards = memo(function OperationsBoards({
             </div>
           ))}
         </div>
-      </div>
 
       <div className="board-card">
         <div className="section-title-row">
@@ -97,6 +96,7 @@ export const OperationsBoards = memo(function OperationsBoards({
             <span>{dock.entityType === 'idle' ? 'Idle' : `${dock.entityId} · ${dock.remainingCount}`}</span>
           </div>
         ))}
+      </div>
       </div>
     </section>
   );

@@ -8,7 +8,9 @@
 | **Scale** | 36×27 grid · 12 AMRs · 8 dock workers · 18 racks · receive→store→ship flow |
 | **Repo** | [github.com/AevarOfjord/automated-warehouse-simulation](https://github.com/AevarOfjord/automated-warehouse-simulation) |
 
-**90-second click path:** corridor tint → arcade steal → influence tree → pause badge → policy A/B. Script and still of the tree: [docs/SHOWCASE.md](docs/SHOWCASE.md) · [docs/assets/influence-tree.svg](docs/assets/influence-tree.svg).
+![Demo: robots at work, a robot driven by hand, and a paused robot explaining why it waits](docs/assets/demo.gif)
+
+**[Watch the full demo](docs/assets/demo.mp4)**, or follow the same steps yourself in the [demo guide](docs/SHOWCASE.md).
 
 ```
 Truck → receive → label/scan → bins → robot put-away → racks
@@ -129,15 +131,15 @@ Three policy bundles (`balanced`, `throughput`, `distance_efficient`) can be swa
 
 Some parts exist in the code but don't run in the current layout:
 
-- **Pick, pack, and exception stations.** Robots deliver straight to the outbound conveyor, so no package is routed through these stations. Scenario settings for packing delays and manual exceptions have no effect.
+- **Pick, pack, and exception stations.** Robots deliver straight to the outbound conveyor, so no package is routed through these stations. The console leaves out their counters, and no scenario depends on them.
 - **Replenishment.** It moves stock into fast-pick racks, and all 18 racks are currently reserve storage.
 
 ### Analytics and operations console
 
-- **Replay** with timeline scrub and playback
-- **Seeded scenario presets** (normal day, inbound surge, outbound cutoff rush, replenishment starvation, blocked aisle, charger congestion, station slowdown, mixed exception burst). Order volume is sized for 12 robots; the cutoff rush and replenishment starvation presets are stress cases that are expected to run late.
+- **Replay** of the last 25 seconds, and a fast **pre-run** of up to 30 simulated minutes, both with a timeline you can scrub
+- **Seeded scenario presets** (normal day, inbound surge, outbound cutoff rush, low stock, blocked aisle, charger congestion, worker breaks, robot fault burst). Order volume is sized for 12 robots; the cutoff rush and low stock presets are stress cases that are expected to run late.
 - **Before/after policy comparison** — same scenario and seed, two policies
-- **Dock and station performance** dashboards
+- **Dock use, dock worker and fleet** dashboards
 - **Throughput by workflow stage** and queue ages
 
 ### Reproducible experiments

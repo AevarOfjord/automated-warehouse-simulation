@@ -26,6 +26,8 @@ class ScenarioProfile:
     inbound_mean_seconds: float = 5.5
     outbound_mean_seconds: float = 4.5
     fault_mean_seconds: float = 18.0
+    # No package reaches the pack or exception stations in the current layout, so these
+    # three settings have no effect. They are left out of the catalog and the API.
     worker_exception_probability: float = 0.05
     pack_delay_probability: float = 0.18
     pack_delay_ticks: int = 8
@@ -33,8 +35,6 @@ class ScenarioProfile:
     worker_break_duration_ticks: int = 18
     worker_break_chance: float = 0.08
     pack_shipping_break_chance: float = 0.14
-    worker_priority_crossing_interval: int = 28
-    worker_priority_crossing_duration: int = 8
     degraded_throughput_unhealthy_threshold: int = 3
     fault_pause_unhealthy_threshold: int = 4
     task_deadline_buffer_ticks: int = 120
@@ -60,15 +60,10 @@ class ScenarioProfile:
                 "shippingWaveOrderCountRange": list(self.shipping_wave_order_count_range),
                 "outboundOrderLinesRange": list(self.outbound_order_lines_range),
                 "faultMeanSeconds": self.fault_mean_seconds,
-                "workerExceptionProbability": self.worker_exception_probability,
-                "packDelayProbability": self.pack_delay_probability,
-                "packDelayTicks": self.pack_delay_ticks,
                 "workerBreakCheckInterval": self.worker_break_check_interval,
                 "workerBreakDurationTicks": self.worker_break_duration_ticks,
                 "workerBreakChance": self.worker_break_chance,
                 "packShippingBreakChance": self.pack_shipping_break_chance,
-                "workerPriorityCrossingInterval": self.worker_priority_crossing_interval,
-                "workerPriorityCrossingDuration": self.worker_priority_crossing_duration,
                 "degradedThroughputUnhealthyThreshold": self.degraded_throughput_unhealthy_threshold,
                 "faultPauseUnhealthyThreshold": self.fault_pause_unhealthy_threshold,
                 "taskDeadlineBufferTicks": self.task_deadline_buffer_ticks,
@@ -100,15 +95,10 @@ def _load_scenario_catalog() -> tuple[str, dict[str, ScenarioProfile]]:
             inbound_mean_seconds=float(params.get("inboundMeanSeconds", 5.5)),
             outbound_mean_seconds=float(params.get("outboundMeanSeconds", 4.5)),
             fault_mean_seconds=float(params.get("faultMeanSeconds", 18.0)),
-            worker_exception_probability=float(params.get("workerExceptionProbability", 0.05)),
-            pack_delay_probability=float(params.get("packDelayProbability", 0.18)),
-            pack_delay_ticks=int(params.get("packDelayTicks", 8)),
             worker_break_check_interval=int(params.get("workerBreakCheckInterval", 45)),
             worker_break_duration_ticks=int(params.get("workerBreakDurationTicks", 18)),
             worker_break_chance=float(params.get("workerBreakChance", 0.08)),
             pack_shipping_break_chance=float(params.get("packShippingBreakChance", 0.14)),
-            worker_priority_crossing_interval=int(params.get("workerPriorityCrossingInterval", 28)),
-            worker_priority_crossing_duration=int(params.get("workerPriorityCrossingDuration", 8)),
             degraded_throughput_unhealthy_threshold=int(params.get("degradedThroughputUnhealthyThreshold", 3)),
             fault_pause_unhealthy_threshold=int(params.get("faultPauseUnhealthyThreshold", 4)),
             task_deadline_buffer_ticks=int(params.get("taskDeadlineBufferTicks", 120)),

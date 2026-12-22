@@ -699,6 +699,7 @@ class MetricsModel(BaseModel):
     stockSummary: StockSummaryModel
     avgRobotUtilization: float
     onTimeCompletionRate: float = 0.0
+    ordersDue: int = 0
     chargingUptime: float = 0.0
     failureRecoveryTime: float = 0.0
     chargingQueueDepth: int = 0

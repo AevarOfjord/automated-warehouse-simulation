@@ -20,7 +20,7 @@ function diagnosticLabel(liveStatus) {
   }
 }
 
-function RobotDiagnosticRow({ robot, store }) {
+function RobotDiagnosticRow({ robot, store, driveDisabled }) {
   const taskType = robot.task?.type ?? (robot.assignedTaskId ? 'WORK' : 'PARK');
   const targetCell = robot.chargingTargetCell ?? robot.goalCell;
 
@@ -33,7 +33,7 @@ function RobotDiagnosticRow({ robot, store }) {
         <div>
           <strong>R{robot.id}</strong>
           <span className="robot-diagnostic-subtitle">
-            {taskType} · {robot.state}{robot.arcadeHeld ? ' · arcade' : ''}{robot.corridorId ? ` · ${robot.corridorId}` : ''}
+            {taskType} · {robot.state}{robot.arcadeHeld ? ' · driven by you' : ''}{robot.corridorId ? ` · ${robot.corridorId}` : ''}
           </span>
         </div>
         <span className={`robot-status-badge ${robot.liveStatus}`}>{diagnosticLabel(robot.liveStatus)}</span>
@@ -44,13 +44,14 @@ function RobotDiagnosticRow({ robot, store }) {
       </p>
       <p>
         Health: {robot.health?.status ?? 'ok'}
-        {robot.health?.blockedTicks ? ` · blocked ${robot.health.blockedTicks}t` : ''}
+        {robot.health?.blockedTicks ? ` · blocked for ${(robot.health.blockedTicks / 10).toFixed(1)} s` : ''}
         {robot.assignedTaskId ? ` · task ${robot.assignedTaskId}` : ''}
       </p>
       {store ? (
         <button
           type="button"
           className="arcade-take-btn"
+          disabled={driveDisabled}
           onClick={(event) => {
             event.stopPropagation();
             if (robot.arcadeHeld) {
@@ -60,7 +61,7 @@ function RobotDiagnosticRow({ robot, store }) {
             }
           }}
         >
-          {robot.arcadeHeld ? 'Release to WCS' : 'Take (arcade)'}
+          {robot.arcadeHeld ? 'Hand back' : 'Drive'}
         </button>
       ) : null}
       <p className="robot-diagnostic-detail">
@@ -79,6 +80,7 @@ function RobotDiagnosticRow({ robot, store }) {
 export const RobotDiagnosticsPanel = memo(function RobotDiagnosticsPanel({ store }) {
   const diagnostics = useSyncExternalStore(store.subscribeDiagnostics, store.getDiagnostics, store.getDiagnostics);
   const hud = useSyncExternalStore(store.subscribeHud, store.getHud, store.getHud);
+  const status = useSyncExternalStore(store.subscribeStatus, store.getStatus, store.getStatus);
   const robots = diagnostics.robots ?? [];
   const { counts, spotlight } = summarizeRobotDiagnostics(robots);
   const selectedId = hud.selectedRobotId ?? hud.arcadeHeldRobotId ?? null;
@@ -86,8 +88,8 @@ export const RobotDiagnosticsPanel = memo(function RobotDiagnosticsPanel({ store
   return (
     <section className="panel robot-diagnostics-panel">
       <div className="panel-header">
-        <h2>Robot Diagnostics</h2>
-        <span className="panel-caption">Live frame state, goals, and blocker reasons</span>
+        <h2>Robot diagnostics</h2>
+        <span className="panel-caption">Problems first</span>
       </div>
 
       <div className="robot-diagnostics-summary">
@@ -114,8 +116,8 @@ export const RobotDiagnosticsPanel = memo(function RobotDiagnosticsPanel({ store
       </div>
 
       <div className="robot-diagnostics-list">
-        {spotlight.length ? spotlight.slice(0, 8).map((robot) => (
-          <RobotDiagnosticRow key={robot.id} robot={{ ...robot, selected: robot.id === selectedId }} store={store} />
+        {spotlight.length ? spotlight.map((robot) => (
+          <RobotDiagnosticRow key={robot.id} robot={{ ...robot, selected: robot.id === selectedId }} store={store} driveDisabled={status.replayActive} />
         )) : <p className="small-note robot-diagnostics-empty">No active robot exceptions or in-flight work.</p>}
       </div>
     </section>

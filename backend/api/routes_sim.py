@@ -125,12 +125,10 @@ def compare(
     logger.info("Compare finished – scenario=%s seed=%s", scenario_id, seed)
 
     comparisons = [
-        ("ticksPerSecond", baseline["simulation"]["ticksPerSecond"], candidate["simulation"]["ticksPerSecond"]),
-        ("planningAverageMs", baseline["planning"]["averageMs"], candidate["planning"]["averageMs"]),
         ("outboundCompleted", baseline["summary"]["outboundCompleted"], candidate["summary"]["outboundCompleted"]),
         ("onTimeCompletionRate", baseline["summary"]["onTimeCompletionRate"], candidate["summary"]["onTimeCompletionRate"]),
-        ("manualExceptionsHandled", baseline["summary"]["manualExceptionsHandled"], candidate["summary"]["manualExceptionsHandled"]),
-        ("workerBottleneckTicks", baseline["summary"]["workerBottleneckTicks"], candidate["summary"]["workerBottleneckTicks"]),
+        ("waitTicks", baseline["traffic"]["waitTicks"], candidate["traffic"]["waitTicks"]),
+        ("planningAverageMs", baseline["planning"]["averageMs"], candidate["planning"]["averageMs"]),
     ]
 
     return {
