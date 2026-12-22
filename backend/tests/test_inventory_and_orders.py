@@ -1,6 +1,7 @@
 """Thematic backend tests (split from former test_backend monolith)."""
 from __future__ import annotations
 
+from backend.simulation.engine import ITEM_TYPES
 from backend.tests.sim_test_harness import *  # noqa: F403
 
 def test_storage_policy_finds_slot_for_hot_demand() -> None:
@@ -210,3 +211,24 @@ def test_no_package_in_multiple_queues() -> None:
     finally:
         sim.close()
 
+
+def test_every_item_is_in_stock_at_the_start() -> None:
+    for seed in (1, 7, 42, 1337):
+        simulation.reset(seed=seed)
+        stocked = {slot["itemType"] for rack in simulation.primary_racks for slot in rack["slots"] if slot["packageId"]}
+        assert stocked == set(ITEM_TYPES)
+
+
+def test_order_lines_are_distinct_items() -> None:
+    simulation.reset(seed=42)
+    for count in (1, 2, 3, len(ITEM_TYPES)):
+        items = simulation._weighted_random_items(count)
+        assert len(items) == len(set(items)) == count
+
+
+def test_normal_day_ships_most_orders_on_time() -> None:
+    simulation.reset(seed=1337, scenario_id="normal_day", policy_id="balanced")
+    simulation.step_raw(2400)
+
+    assert simulation.metrics["outboundCompleted"] >= 14
+    assert simulation.metrics["onTimeCompletionRate"] >= 70.0

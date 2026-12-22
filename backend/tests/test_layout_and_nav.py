@@ -196,3 +196,32 @@ def test_dock_interiors_are_not_navigable() -> None:
     # Open floor between rack field and left bins (not a conveyor/rack cell).
     assert grid[10][10] is True
 
+
+def test_pathfinding_waits_out_a_long_goal_reservation_without_searching_every_cell(monkeypatch) -> None:
+    from backend.simulation import pathfinding
+
+    expanded = 0
+    real_neighbors = pathfinding.neighbors
+
+    def counting_neighbors(cell, navigability):
+        nonlocal expanded
+        expanded += 1
+        return real_neighbors(cell, navigability)
+
+    monkeypatch.setattr(pathfinding, "neighbors", counting_neighbors)
+    grid = [[True] * 30 for _ in range(20)]
+    goal = {"col": 12, "row": 10}
+    constraints = [Constraint(robot_id=0, t=t, col=12, row=10) for t in range(0, 30)]
+
+    path = a_star({"col": 5, "row": 10}, goal, grid, constraints=constraints, robot_id=0)
+
+    assert path[-1] == goal
+    assert len(path) == 31
+    assert expanded < 12_000
+
+
+def test_pathfinding_returns_start_when_goal_is_walled_off() -> None:
+    grid = [[True, False, True], [True, False, True]]
+    start = {"col": 0, "row": 0}
+
+    assert a_star(start, {"col": 2, "row": 1}, grid) == [start]

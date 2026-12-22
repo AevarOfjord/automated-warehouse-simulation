@@ -41,6 +41,16 @@ def inject_outbound_placement_band(sim: "WarehouseSimulation") -> None:
     sim._push_event("info", "outbound", f"Package {package_id} entered the outbound conveyor")
 
 
+def _at_last_pickup_cell(sim: "WarehouseSimulation", index: int, package_id: str) -> bool:
+    """True when moving on would carry the package past the worker it is meant for."""
+    package = sim.packages.get(package_id)
+    worker = next((w for w in sim._shipping_workers() if package and w.id == package.target_worker_id), None)
+    if worker is None:
+        return False
+    pickup_indices = [sim._outbound_conveyor_index_for_cell(cell) for cell in worker.pickup_cells]
+    return index == max((entry for entry in pickup_indices if entry is not None), default=-1)
+
+
 def advance_outbound_conveyor(sim: "WarehouseSimulation") -> None:
     if not sim.outbound_conveyor_slots:
         return
@@ -50,6 +60,8 @@ def advance_outbound_conveyor(sim: "WarehouseSimulation") -> None:
             not package_id
             or sim.outbound_conveyor_slots[index + 1]
             or sim._package_claimed_by_shipping_worker(package_id)
+            # Waits for a busy worker. A missed package would jam the end of the belt for good.
+            or _at_last_pickup_cell(sim, index, package_id)
         ):
             continue
         sim.outbound_conveyor_slots[index + 1] = package_id
@@ -145,7 +157,7 @@ def releasable_outbound_placement_candidates(
             or not package.target_dock_id
         ):
             continue
-        if sim._worker_has_outstanding_released_package(package.target_worker_id):
+        if sim._worker_release_limit_reached(package.target_worker_id):
             continue
         entry_index = next(
             (

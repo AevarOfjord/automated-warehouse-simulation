@@ -80,18 +80,6 @@ struct StateHash {
   }
 };
 
-struct Constraint {
-  int robot_id {};
-  int t {};
-  int col {};
-  int row {};
-  int from_col {};
-  int from_row {};
-  int to_col {};
-  int to_row {};
-  bool is_edge {false};
-};
-
 struct OneWayAisle {
   int row {};
   int col_start {};
@@ -193,29 +181,90 @@ std::vector<Cell> parse_path_tokens(std::istringstream& stream) {
   return path;
 }
 
-bool violates_constraint(int robot_id, const Cell& current, const Cell& next, int t, const std::vector<Constraint>& constraints) {
-  for (const auto& constraint : constraints) {
-    if (constraint.robot_id != robot_id || constraint.t != t) {
-      continue;
-    }
-    if (constraint.is_edge) {
-      if (constraint.from_col == current.col && constraint.from_row == current.row &&
-          constraint.to_col == next.col && constraint.to_row == next.row) {
-        return true;
+using CellTimeSet = std::unordered_set<std::tuple<int, int, int>, TupleHash>;
+using EdgeTimeSet = std::unordered_set<std::tuple<int, int, int, int, int>, TupleHash>;
+
+// Fewest moves from every cell to the goal over walls and one-way aisles, ignoring other robots.
+// Cells that cannot reach the goal are left at -1.
+std::vector<std::vector<int>> steps_to_goal(const Cell& goal, const PlanInput& input) {
+  const auto& grid = input.navigability;
+  std::vector<std::vector<int>> steps(grid.size(), std::vector<int>(grid.empty() ? 0 : grid.front().size(), -1));
+  if (goal.row < 0 || goal.col < 0 || goal.row >= static_cast<int>(steps.size()) ||
+      goal.col >= static_cast<int>(steps.front().size())) {
+    return steps;
+  }
+  std::queue<Cell> open;
+  steps[goal.row][goal.col] = 0;
+  open.push(goal);
+  while (!open.empty()) {
+    const Cell cell = open.front();
+    open.pop();
+    for (const auto& previous : neighbors(cell, grid)) {
+      if (steps[previous.row][previous.col] >= 0 || !transition_allowed(previous, cell, input.one_way_aisles)) {
+        continue;
       }
-    } else if (constraint.col == next.col && constraint.row == next.row) {
-      return true;
+      steps[previous.row][previous.col] = steps[cell.row][cell.col] + 1;
+      open.push(previous);
     }
   }
-  return false;
+  return steps;
+}
+
+double congestion_cost_at(const Cell& cell, const PlanInput& input) {
+  const auto it = input.cell_costs.find(cell);
+  return it == input.cell_costs.end() ? 0.0 : DYNAMIC_CONGESTION_MULTIPLIER * it->second;
+}
+
+// Cheapest move plus congestion cost from every cell to the goal, ignoring other robots and turns.
+std::vector<std::vector<double>> cost_to_goal(const Cell& goal, const PlanInput& input) {
+  using Entry = std::tuple<double, int, int>;
+  constexpr double UNREACHED = std::numeric_limits<double>::infinity();
+  const auto& grid = input.navigability;
+  std::vector<std::vector<double>> costs(grid.size(), std::vector<double>(grid.empty() ? 0 : grid.front().size(), UNREACHED));
+  if (goal.row < 0 || goal.col < 0 || goal.row >= static_cast<int>(costs.size()) ||
+      goal.col >= static_cast<int>(costs.front().size())) {
+    return costs;
+  }
+  std::priority_queue<Entry, std::vector<Entry>, std::greater<Entry>> open;
+  costs[goal.row][goal.col] = 0.0;
+  open.push({0.0, goal.col, goal.row});
+  while (!open.empty()) {
+    const auto [cost, col, row] = open.top();
+    open.pop();
+    if (cost > costs[row][col]) {
+      continue;
+    }
+    const Cell cell {col, row};
+    const double entered = cost + STRAIGHT_MOVE_COST + congestion_cost_at(cell, input);
+    for (const auto& previous : neighbors(cell, grid)) {
+      if (entered < costs[previous.row][previous.col] && transition_allowed(previous, cell, input.one_way_aisles)) {
+        costs[previous.row][previous.col] = entered;
+        open.push({entered, previous.col, previous.row});
+      }
+    }
+  }
+  return costs;
+}
+
+// For each time step, the first step from then on at which the goal is free, or -1 if there is none.
+std::vector<int> next_free_goal_steps(const Cell& goal, const CellTimeSet& blocked_cells, int max_horizon) {
+  std::vector<int> next_free(static_cast<std::size_t>(max_horizon) + 1, -1);
+  int upcoming = -1;
+  for (int t = max_horizon; t >= 0; --t) {
+    if (blocked_cells.count({goal.col, goal.row, t}) == 0) {
+      upcoming = t;
+    }
+    next_free[static_cast<std::size_t>(t)] = upcoming;
+  }
+  return next_free;
 }
 
 std::vector<Cell> a_star(
     const Cell& start,
     const Cell& goal,
     const PlanInput& input,
-    const std::vector<Constraint>& constraints,
-    int robot_id,
+    const CellTimeSet& blocked_cells,
+    const EdgeTimeSet& blocked_edges,
     const std::vector<Cell>* preferred_path,
     int max_horizon) {
   struct QueueNode {
@@ -232,6 +281,24 @@ std::vector<Cell> a_star(
   std::unordered_map<StateKey, double, StateHash> best_cost;
   std::unordered_map<StateKey, StateKey, StateHash> parent;
   std::unordered_set<StateKey, StateHash> has_parent;
+
+  // Lower bound on the remaining cost: the larger of the cheapest route through current traffic and
+  // the moves still needed plus the wait until the goal is free.
+  // Negative means the goal cannot be reached inside the planning window from here.
+  const auto steps = steps_to_goal(goal, input);
+  const auto route_costs = cost_to_goal(goal, input);
+  const auto next_free = next_free_goal_steps(goal, blocked_cells, max_horizon);
+  const auto remaining_cost = [&](const Cell& cell, int t) -> double {
+    const int moves = steps[cell.row][cell.col];
+    if (moves < 0 || t + moves > max_horizon) {
+      return -1.0;
+    }
+    const int arrival = next_free[static_cast<std::size_t>(t + moves)];
+    if (arrival < 0) {
+      return -1.0;
+    }
+    return std::max(route_costs[cell.row][cell.col], moves * STRAIGHT_MOVE_COST + (arrival - t - moves) * WAIT_COST);
+  };
 
   StateKey start_key {start.col, start.row, 0, 0, 0, 0};
   frontier.push({distance(start, goal), 0.0, start_key});
@@ -267,7 +334,12 @@ std::vector<Cell> a_star(
       if (!transition_allowed(current, next, input.one_way_aisles)) {
         continue;
       }
-      if (violates_constraint(robot_id, current, next, next_t, constraints)) {
+      if (blocked_cells.count({next.col, next.row, next_t}) > 0 ||
+          blocked_edges.count({current.col, current.row, next.col, next.row, next_t}) > 0) {
+        continue;
+      }
+      const double remaining = remaining_cost(next, next_t);
+      if (remaining < 0.0) {
         continue;
       }
 
@@ -292,13 +364,8 @@ std::vector<Cell> a_star(
         deviation_cost = ROUTE_DEVIATION_COST;
       }
 
-      double congestion_cost = 0.0;
-      const auto it = input.cell_costs.find(next);
-      if (it != input.cell_costs.end()) {
-        congestion_cost = DYNAMIC_CONGESTION_MULTIPLIER * it->second;
-      }
-
-      const double next_cost = node.cost + move_cost + turn_cost + deviation_cost + congestion_cost;
+      const double next_cost =
+          node.cost + move_cost + turn_cost + deviation_cost + congestion_cost_at(next, input);
       StateKey next_key {next.col, next.row, next_t, dc, dr, next_wait_streak};
       const auto best_it = best_cost.find(next_key);
       if (best_it != best_cost.end() && best_it->second <= next_cost + 1e-9) {
@@ -307,7 +374,7 @@ std::vector<Cell> a_star(
       best_cost[next_key] = next_cost;
       parent[next_key] = node.key;
       has_parent.insert(next_key);
-      frontier.push({next_cost + distance(next, goal), next_cost, next_key});
+      frontier.push({next_cost + remaining, next_cost, next_key});
     }
   }
 
@@ -368,44 +435,26 @@ PlanOutput prioritized_plan(const PlanInput& input) {
   });
 
   for (const auto& robot : ordered) {
-    std::vector<Constraint> constraints;
-    constraints.reserve(reservations.size() + edge_reservations.size());
+    CellTimeSet blocked_cells;
+    EdgeTimeSet blocked_edges;
+    blocked_cells.reserve(reservations.size());
+    blocked_edges.reserve(edge_reservations.size());
     for (const auto& [key, reserved_robot] : reservations) {
-      if (reserved_robot == robot.id) {
-        continue;
+      if (reserved_robot != robot.id) {
+        blocked_cells.insert(key);
       }
-      constraints.push_back(Constraint {
-          robot.id,
-          std::get<2>(key),
-          std::get<0>(key),
-          std::get<1>(key),
-          0,
-          0,
-          0,
-          0,
-          false,
-      });
     }
     for (const auto& [key, reserved_robot] : edge_reservations) {
-      if (reserved_robot == robot.id) {
-        continue;
+      if (reserved_robot != robot.id) {
+        // Block the reversed edge so two robots cannot swap cells.
+        const auto& [from_col, from_row, to_col, to_row, t] = key;
+        blocked_edges.insert({to_col, to_row, from_col, from_row, t});
       }
-      constraints.push_back(Constraint {
-          robot.id,
-          std::get<4>(key),
-          0,
-          0,
-          std::get<2>(key),
-          std::get<3>(key),
-          std::get<0>(key),
-          std::get<1>(key),
-          true,
-      });
     }
 
     const auto preferred_it = input.preferred_paths.find(robot.id);
     const std::vector<Cell>* preferred = preferred_it == input.preferred_paths.end() ? nullptr : &preferred_it->second;
-    auto path = a_star(robot.cell, input.goals.at(robot.id), input, constraints, robot.id, preferred, input.planning_window);
+    auto path = a_star(robot.cell, input.goals.at(robot.id), input, blocked_cells, blocked_edges, preferred, input.planning_window);
     if (path.size() == 1 && !(robot.cell == input.goals.at(robot.id))) {
       output.conflicts_resolved += 1;
     }

@@ -15,7 +15,8 @@
         "maxTasksInFlight": 18,
         "replanMinIntervalTicks": 6,
         "dockApproachLimit": 3,
-        "storagePolicyIntervalTicks": 60
+        "storagePolicyIntervalTicks": 60,
+        "outboundRequestsPerWorker": 3
       }
     },
     {
@@ -32,7 +33,8 @@
         "maxTasksInFlight": 24,
         "replanMinIntervalTicks": 4,
         "dockApproachLimit": 4,
-        "storagePolicyIntervalTicks": 80
+        "storagePolicyIntervalTicks": 80,
+        "outboundRequestsPerWorker": 4
       }
     },
     {
@@ -49,7 +51,8 @@
         "maxTasksInFlight": 14,
         "replanMinIntervalTicks": 8,
         "dockApproachLimit": 2,
-        "storagePolicyIntervalTicks": 40
+        "storagePolicyIntervalTicks": 40,
+        "outboundRequestsPerWorker": 2
       }
     }
   ]

@@ -1061,3 +1061,26 @@ def test_battery_move_drain_targets_one_thousand_cells_per_full_charge() -> None
     assert BATTERY_CARRYING_DRAIN == 0.0
     assert round(100.0 / BATTERY_MOVE_DRAIN) == 3003
 
+
+def test_missed_deadline_does_not_keep_a_loaded_robot_offline() -> None:
+    simulation.reset()
+    _clear_background_workload()
+    robot = simulation.robots[0]
+    package = simulation._new_package("A", "ROBOT", inventory_state="picked")
+    task = TaskRecord(id="task_late", type="RETRIEVE", item_type="A", package_id=package.id, status="ASSIGNED")
+    task.assigned_robot_id = robot.id
+    simulation.tasks.append(task)
+    robot.task_id = task.id
+    robot.carrying_package_id = package.id
+    robot.state = "OFFLINE"
+    robot.health_status = "stuck"
+    robot.recovery_tick = simulation.current_tick + 5
+    robot.current_task_deadline_tick = max(1, simulation.current_tick)
+
+    for _ in range(6):
+        simulation.current_tick += 1
+        simulation._update_robot_energy_and_health()
+        simulation._recover_robots()
+
+    assert robot.health_status == "ok"
+    assert robot.state == "TO_DROPOFF"

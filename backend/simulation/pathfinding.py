@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections import deque
 from dataclasses import dataclass
 from heapq import heappop, heappush
 from typing import Optional
@@ -92,6 +93,58 @@ def _index_constraints(robot_id: int, constraints: list[Constraint]) -> tuple[se
     return blocked_cells, blocked_edges
 
 
+def _steps_to_goal(
+    goal: dict,
+    navigability: list[list[bool]],
+    one_way_aisles: Optional[list[dict]],
+) -> dict[tuple[int, int], int]:
+    """Fewest moves from each cell to the goal over walls and one-way aisles, ignoring other robots."""
+    steps = {cell_key(goal): 0}
+    frontier = deque([goal])
+    while frontier:
+        cell = frontier.popleft()
+        for previous in neighbors(cell, navigability):
+            if cell_key(previous) in steps or not _transition_allowed(previous, cell, one_way_aisles):
+                continue
+            steps[cell_key(previous)] = steps[cell_key(cell)] + 1
+            frontier.append(previous)
+    return steps
+
+
+def _cost_to_goal(
+    goal: dict,
+    navigability: list[list[bool]],
+    one_way_aisles: Optional[list[dict]],
+    congestion_cost,
+) -> dict[tuple[int, int], float]:
+    """Cheapest move plus congestion cost from each cell to the goal, ignoring other robots and turns."""
+    costs = {cell_key(goal): 0.0}
+    frontier = [(0.0, cell_key(goal))]
+    while frontier:
+        cost, (col, row) = heappop(frontier)
+        if cost > costs[(col, row)]:
+            continue
+        cell = {"col": col, "row": row}
+        entered = cost + STRAIGHT_MOVE_COST + congestion_cost(cell)
+        for previous in neighbors(cell, navigability):
+            key = cell_key(previous)
+            if entered < costs.get(key, float("inf")) and _transition_allowed(previous, cell, one_way_aisles):
+                costs[key] = entered
+                heappush(frontier, (entered, key))
+    return costs
+
+
+def _next_free_goal_steps(goal: dict, blocked_cells: set[tuple], max_horizon: int) -> list[Optional[int]]:
+    """For each time step, the first step from then on at which the goal is free (None if there is none)."""
+    next_free: list[Optional[int]] = [None] * (max_horizon + 1)
+    upcoming: Optional[int] = None
+    for t in range(max_horizon, -1, -1):
+        if (goal["col"], goal["row"], t) not in blocked_cells:
+            upcoming = t
+        next_free[t] = upcoming
+    return next_free
+
+
 def a_star(
     start: dict,
     goal: dict,
@@ -107,9 +160,47 @@ def a_star(
 
     Avoids copying the growing path list at every heap push (was O(n²) memory).
     Each node stores only its parent key; path is reconstructed once on goal reach.
+
+    With reservations in play the heuristic is the larger of two lower bounds: the cheapest
+    route through current traffic, and the moves still needed plus the wait until the goal is
+    free. Without them a busy floor or a reserved goal makes the search visit nearly every cell
+    at every time step. A lone route has nothing to wait for, so it uses plain distance.
+    ``cell_cost_fn`` must depend only on the cell entered; its result is cached per cell.
     """
     blocked_cells, blocked_edges = _index_constraints(robot_id, constraints or [])
     preferred_keys = [cell_key(cell) for cell in preferred_path] if preferred_path else []
+    congestion_costs: dict[tuple[int, int], float] = {}
+
+    def congestion_cost_at(cell: dict) -> float:
+        if cell_cost_fn is None:
+            return 0.0
+        key = cell_key(cell)
+        if key not in congestion_costs:
+            congestion_costs[key] = DYNAMIC_CONGESTION_MULTIPLIER * float(cell_cost_fn(cell, cell, 0))
+        return congestion_costs[key]
+
+    def remaining_cost(cell: dict, t: int) -> Optional[float]:
+        """Lower bound on the cost to the goal, or None if it is out of reach inside the horizon."""
+        if not has_reservations:
+            return distance(cell, goal)
+        moves = steps.get(cell_key(cell))
+        if moves is None or t + moves > max_horizon:
+            return None
+        arrival = next_free[t + moves]
+        if arrival is None:
+            return None
+        return max(
+            route_costs[cell_key(cell)],
+            moves * STRAIGHT_MOVE_COST + (arrival - t - moves) * WAIT_COST,
+        )
+
+    has_reservations = bool(blocked_cells or blocked_edges)
+    timeless = not has_reservations and not preferred_keys
+    visited: set[tuple[int, int, int, int]] = set()
+    if has_reservations:
+        steps = _steps_to_goal(goal, navigability, one_way_aisles)
+        route_costs = _cost_to_goal(goal, navigability, one_way_aisles, congestion_cost_at)
+        next_free = _next_free_goal_steps(goal, blocked_cells, max_horizon)
     start_key = (start["col"], start["row"], 0, 0, 0, 0)
 
     frontier: list[tuple[float, float, tuple]] = []
@@ -142,13 +233,24 @@ def a_star(
         if time_step >= max_horizon:
             continue
 
-        for nxt in neighbors(current, navigability):
+        options = neighbors(current, navigability)
+        if timeless:
+            # Costs do not change over time, so the first visit is the cheapest and waiting never helps.
+            if (col, row, prev_dc, prev_dr) in visited:
+                continue
+            visited.add((col, row, prev_dc, prev_dr))
+            options.pop()
+
+        for nxt in options:
             next_t = time_step + 1
             if not _transition_allowed(current, nxt, one_way_aisles):
                 continue
             if (nxt["col"], nxt["row"], next_t) in blocked_cells:
                 continue
             if (col, row, nxt["col"], nxt["row"], next_t) in blocked_edges:
+                continue
+            remaining = remaining_cost(nxt, next_t)
+            if remaining is None:
                 continue
             dc = nxt["col"] - current["col"]
             dr = nxt["row"] - current["row"]
@@ -164,16 +266,13 @@ def a_star(
             deviation_cost = 0.0
             if next_t < len(preferred_keys) and preferred_keys[next_t] != cell_key(nxt):
                 deviation_cost = ROUTE_DEVIATION_COST
-            congestion_cost = 0.0
-            if cell_cost_fn is not None:
-                congestion_cost = DYNAMIC_CONGESTION_MULTIPLIER * float(cell_cost_fn(current, nxt, next_t))
-            next_cost = cost + move_cost + turn_cost + deviation_cost + congestion_cost
+            next_cost = cost + move_cost + turn_cost + deviation_cost + congestion_cost_at(nxt)
             next_key = (nxt["col"], nxt["row"], next_t, dc, dr, next_wait_streak)
             if best_cost.get(next_key, float("inf")) <= next_cost:
                 continue
             best_cost[next_key] = next_cost
             parent[next_key] = key
-            priority = next_cost + distance(nxt, goal)
+            priority = next_cost + remaining
             heappush(frontier, (priority, next_cost, next_key))
 
     return [start]

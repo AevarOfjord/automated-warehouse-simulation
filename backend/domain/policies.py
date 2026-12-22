@@ -20,6 +20,7 @@ class PolicyBundle:
     max_tasks_in_flight: int = 18
     replan_min_interval_ticks: int = 6
     dock_approach_limit: int = 3
+    outbound_requests_per_worker: int = 3
     storage_policy_interval_ticks: int = 60
 
     def as_dict(self) -> dict:
@@ -37,6 +38,7 @@ class PolicyBundle:
                 "maxTasksInFlight": self.max_tasks_in_flight,
                 "replanMinIntervalTicks": self.replan_min_interval_ticks,
                 "dockApproachLimit": self.dock_approach_limit,
+                "outboundRequestsPerWorker": self.outbound_requests_per_worker,
                 "storagePolicyIntervalTicks": self.storage_policy_interval_ticks,
             },
         }
@@ -59,6 +61,7 @@ def _load_policy_catalog() -> tuple[str, dict[str, PolicyBundle]]:
             max_tasks_in_flight=int(tuning.get("maxTasksInFlight", 18)),
             replan_min_interval_ticks=int(tuning.get("replanMinIntervalTicks", 6)),
             dock_approach_limit=int(tuning.get("dockApproachLimit", 3)),
+            outbound_requests_per_worker=max(1, int(tuning.get("outboundRequestsPerWorker", 3))),
             storage_policy_interval_ticks=int(tuning.get("storagePolicyIntervalTicks", 60)),
         )
         bundles[bundle.id] = bundle

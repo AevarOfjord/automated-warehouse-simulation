@@ -1,6 +1,7 @@
 """Thematic backend tests (split from former test_backend monolith)."""
 from __future__ import annotations
 
+from backend.simulation.engine import ITEM_TYPES
 from backend.tests.sim_test_harness import *  # noqa: F403
 
 def test_deterministic_right_wall_hotspot_scenario_clears_idle_blocker_without_stalling_retrieves() -> None:
@@ -287,6 +288,7 @@ def test_retrieve_tasks_use_outbound_conveyor_placement_band() -> None:
 
 def test_outbound_retrieve_requests_are_limited_to_current_ship_dock_window() -> None:
     simulation.reset()
+    simulation.outbound_requests_per_worker = 1
     simulation.tasks.clear()
     simulation.outbound_queue.clear()
     simulation.waiting_outbound.clear()
@@ -338,6 +340,7 @@ def test_outbound_retrieve_requests_are_limited_to_current_ship_dock_window() ->
 
 def test_shipping_worker_claim_opens_next_request_slot_for_same_worker() -> None:
     simulation.reset()
+    simulation.outbound_requests_per_worker = 1
     simulation.tasks.clear()
     simulation.outbound_queue.clear()
     simulation.waiting_outbound.clear()
@@ -385,6 +388,7 @@ def test_shipping_worker_claim_opens_next_request_slot_for_same_worker() -> None
 
 def test_unrequested_staged_package_does_not_release_to_outbound_conveyor() -> None:
     simulation.reset()
+    simulation.outbound_requests_per_worker = 1
     simulation.tasks.clear()
     simulation.outbound_queue.clear()
     simulation.waiting_outbound.clear()
@@ -589,3 +593,84 @@ def test_idle_robot_on_outbound_chokepoint_evacuates_under_pending_work() -> Non
     assert (robot.path[-1]["col"], robot.path[-1]["row"]) not in simulation._choke_points()
     assert robot.path[-1] != robot.home_cell
 
+
+def _queue_single_line_orders(count: int, dock_id: str = "SHIP-1") -> list:
+    simulation.reset()
+    simulation.tasks.clear()
+    simulation.outbound_queue.clear()
+    simulation.waiting_outbound.clear()
+    simulation.orders.clear()
+    orders = []
+    for item_type in ITEM_TYPES[:count]:
+        order = simulation._new_order(item_type)
+        order.wave_id = "WAVE-TEST"
+        order.target_dock_id = dock_id
+        simulation.outbound_queue.append(order)
+        orders.append(order)
+    return orders
+
+
+def _put_on_outbound_conveyor(order, worker_id: str, index: int):
+    line = order.line_items[0]
+    package = simulation._new_package(line.item_type, "OUTBOUND_CONVEYOR", inventory_state="picked")
+    package.order_id = order.id
+    package.target_dock_id = order.target_dock_id
+    package.target_worker_id = worker_id
+    package.request_state = "released_to_conveyor"
+    simulation.outbound_conveyor_slots[index] = package.id
+    return package
+
+
+def test_each_shipping_worker_has_several_requests_in_progress() -> None:
+    orders = _queue_single_line_orders(5)
+    simulation.outbound_requests_per_worker = 2
+
+    simulation._refresh_outbound_line_targets()
+
+    assert [order.line_items[0].target_worker_id for order in orders] == [
+        "worker-ship-1a",
+        "worker-ship-1b",
+        "worker-ship-1a",
+        "worker-ship-1b",
+        "",
+    ]
+
+
+def test_conveyor_holds_package_at_its_workers_last_pickup_cell() -> None:
+    orders = _queue_single_line_orders(1, "SHIP-2")
+    worker = next(entry for entry in simulation.workers if entry.id == "worker-ship-2b")
+    last_cell = max(simulation._outbound_conveyor_index_for_cell(cell) for cell in worker.pickup_cells)
+    package = _put_on_outbound_conveyor(orders[0], worker.id, last_cell - 1)
+
+    for _ in range(3):
+        simulation._advance_outbound_conveyor()
+
+    assert simulation.outbound_conveyor_slots[last_cell] == package.id
+
+
+def test_order_with_packages_on_the_belt_keeps_its_dock_when_its_wave_gets_another() -> None:
+    started, waiting = _queue_single_line_orders(2)
+    _put_on_outbound_conveyor(started, "worker-ship-1a", 25)
+    simulation.shipping_waves[:] = simulation.shipping_waves[:2]
+    first_wave, wave = simulation.shipping_waves
+    first_wave.state, first_wave.assigned_dock_id = "active", "SHIP-1"
+    wave.state, wave.assigned_dock_id = "active", ""
+    started.wave_id = waiting.wave_id = wave.id
+
+    simulation._assign_active_waves_to_docks()
+
+    assert wave.assigned_dock_id == "SHIP-2"
+    assert started.target_dock_id == "SHIP-1"
+    assert waiting.target_dock_id == "SHIP-2"
+
+
+def test_robots_are_sent_to_different_placement_cells() -> None:
+    simulation.reset(seed=7)
+    for _ in range(1200):
+        simulation.step_raw()
+        targets = [
+            (task.deposit_cell["col"], task.deposit_cell["row"])
+            for task in simulation.tasks
+            if task.type == "RETRIEVE" and task.status == "ASSIGNED"
+        ]
+        assert len(targets) == len(set(targets))

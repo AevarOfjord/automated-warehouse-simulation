@@ -195,6 +195,7 @@ class WarehouseSimulation:
         self.replan_min_interval_ticks = self.policy_bundle.replan_min_interval_ticks
         self.storage_policy_interval_ticks = self.policy_bundle.storage_policy_interval_ticks
         self.dock_approach_limit = min(self.scenario_profile.dock_approach_limit, self.policy_bundle.dock_approach_limit)
+        self.outbound_requests_per_worker = self.policy_bundle.outbound_requests_per_worker
         self.shift_duration_ticks = max(60, int(round(self.scenario_profile.shift_duration_seconds * TICK_RATE)))
         self.inbound_trucks_per_shift = tuple(self.scenario_profile.inbound_trucks_per_shift)
         self.outbound_backlog_orders_per_shift = tuple(self.scenario_profile.outbound_backlog_orders_per_shift)
@@ -459,6 +460,7 @@ class WarehouseSimulation:
         self.replan_min_interval_ticks = self.policy_bundle.replan_min_interval_ticks
         self.storage_policy_interval_ticks = self.policy_bundle.storage_policy_interval_ticks
         self.dock_approach_limit = min(self.scenario_profile.dock_approach_limit, self.policy_bundle.dock_approach_limit)
+        self.outbound_requests_per_worker = self.policy_bundle.outbound_requests_per_worker
         self.control_system.reset_state()
         self.planner.close()
         self.planner = self.control_system.build_planner()
@@ -1237,8 +1239,12 @@ class WarehouseSimulation:
     # ── Simulation loop ──────────────────────────────────────────────────────
 
     def _seed_initial_state(self) -> None:
-        for rack in self.primary_racks:
-            item_type = rack["itemType"] or self._weighted_random_item()
+        for index, rack in enumerate(self.primary_racks):
+            # Give every SKU one rack before popularity decides the rest, so no item
+            # starts out of stock and blocks its orders.
+            item_type = rack["itemType"] or (
+                ITEM_TYPES[index] if index < len(ITEM_TYPES) else self._weighted_random_item()
+            )
             for slot in rack["slots"][:INITIAL_STOCK_PER_RACK]:
                 package = self._new_package(item_type, "SLOT", slot["id"], inventory_state="stored")
                 slot["packageId"] = package.id
@@ -1377,7 +1383,7 @@ class WarehouseSimulation:
     def _create_backlog_order(self, shift_name: str) -> OrderRecord:
         min_lines, max_lines = self.outbound_order_lines_range
         n_lines = self.generator.randint(min_lines, max_lines)
-        item_types = self.generator.sample(ITEM_TYPES, n_lines) if n_lines > 1 else [self._weighted_random_item()]
+        item_types = self._weighted_random_items(n_lines)
         priority = "rush" if self.generator.random() < 0.15 else "normal"
         order = OrderRecord(
             id=self._next_order_id(),
@@ -1447,10 +1453,18 @@ class WarehouseSimulation:
                 continue
             wave.assigned_dock_id = available.pop(0)
             for order in self.orders.values():
-                if order.wave_id != wave.id:
+                if order.wave_id != wave.id or self._order_reached_outbound_belt(order.id):
                     continue
                 order.target_dock_id = wave.assigned_dock_id
             self._push_event("info", "wave", f"{wave.id} assigned to {wave.assigned_dock_id}")
+
+    def _order_reached_outbound_belt(self, order_id: str) -> bool:
+        """Such an order keeps its dock, because its packages may already have passed the other one."""
+        return any(
+            package.order_id == order_id
+            and package.location in {"OUTBOUND_PLACEMENT", "OUTBOUND_CONVEYOR", "SHIPPING_WORKER"}
+            for package in self.packages.values()
+        )
 
     def _replenish_inbound_dock_queues(self) -> None:
         for truck in self.inbound_trucks:
@@ -2427,6 +2441,8 @@ class WarehouseSimulation:
             if task.order_id:
                 self._mark_order_status(task.order_id, "allocated")
             claimed_cells.add((task.pickup_cell["col"], task.pickup_cell["row"]))
+            if task_group == "retrieve":
+                claimed_cells.add((task.deposit_cell["col"], task.deposit_cell["row"]))
             pickup_dock = self._dock_for_cell(task.pickup_cell)
             dropoff_dock = self._dock_for_cell(task.deposit_cell)
             if pickup_dock:
@@ -3279,10 +3295,14 @@ class WarehouseSimulation:
                 robot.maintenance_remaining_ticks = 0
 
             if robot.current_task_deadline_tick > 0 and self.current_tick > robot.current_task_deadline_tick:
-                self._set_robot_health(robot, "degraded", "missed_task_deadline", DEGRADED_RECOVERY_TICKS)
-                self._release_robot_task(robot, "missed task deadline")
+                # Fire once. A loaded robot keeps its task, so re-arming every tick would
+                # push recovery_tick out forever and leave a stuck robot offline for good.
+                robot.current_task_deadline_tick = -1
+                if robot.state not in {"OFFLINE", "MAINTENANCE"}:
+                    self._set_robot_health(robot, "degraded", "missed_task_deadline", DEGRADED_RECOVERY_TICKS)
+                    self._release_robot_task(robot, "missed task deadline")
 
-            if robot.battery_status == "critical" and robot.task_id:
+            if robot.battery_status == "critical" and robot.task_id and robot.state not in {"OFFLINE", "MAINTENANCE"}:
                 self._set_robot_health(robot, "low_battery", "low_battery", DEGRADED_RECOVERY_TICKS)
                 self._release_robot_task(robot, "critical battery")
             elif robot.battery_status in {"low", "critical"} and robot.health_status == "ok":
@@ -4374,6 +4394,15 @@ class WarehouseSimulation:
             self._push_event("success", "exception", f"{worker.name} resolved exception on {package.id}")
 
     # ── Utilities ────────────────────────────────────────────────────────────
+
+    def _weighted_random_items(self, count: int) -> list[str]:
+        """Distinct items drawn by popularity, so order demand matches inbound supply."""
+        picked: list[str] = []
+        while len(picked) < min(count, len(ITEM_TYPES)):
+            item_type = self._weighted_random_item()
+            if item_type not in picked:
+                picked.append(item_type)
+        return picked
 
     def _weighted_random_item(self) -> str:
         total = sum(POPULARITY.values())
@@ -5478,18 +5507,18 @@ class WarehouseSimulation:
     def _line_holds_active_request_slot(self, state: str) -> bool:
         return state in {"requested", "retrieving", "staged_for_release", "released_to_conveyor"}
 
-    def _worker_has_outstanding_released_package(self, worker_id: str) -> bool:
+    def _worker_release_limit_reached(self, worker_id: str) -> bool:
         if not worker_id:
             return False
-        for package in self.packages.values():
-            if package.target_worker_id != worker_id:
-                continue
-            if package.location == "OUTBOUND_CONVEYOR":
-                return True
+        outstanding = {
+            package.id
+            for package in self.packages.values()
+            if package.target_worker_id == worker_id and package.location == "OUTBOUND_CONVEYOR"
+        }
         worker = next((entry for entry in self._shipping_workers() if entry.id == worker_id), None)
-        if worker is None:
-            return False
-        return bool(worker.current_work_id or worker.current_package_id)
+        if worker is not None:
+            outstanding.update(package_id for package_id in (worker.current_work_id, worker.current_package_id) if package_id)
+        return len(outstanding) >= self.outbound_requests_per_worker
 
     def _ordered_outbound_dropoff_cells(self) -> list[dict]:
         self._refresh_dock_modes()
@@ -5509,7 +5538,7 @@ class WarehouseSimulation:
     def _refresh_outbound_line_targets(self) -> None:
         orders_by_dock: dict[str, list[OrderRecord]] = {}
         for order in self.outbound_queue:
-            dock_id = order.target_dock_id or self._assigned_dock_for_wave(order.wave_id) or self._default_shipping_dock_id()
+            dock_id = order.target_dock_id or self._assigned_dock_for_wave(order.wave_id) or self._least_loaded_shipping_dock_id()
             if not dock_id:
                 for line in order.line_items:
                     self._clear_outbound_line_target(line)
@@ -5527,7 +5556,7 @@ class WarehouseSimulation:
                         self._set_line_request_state(order, line, "queued")
                 continue
 
-            active_slot_worker_ids: set[str] = set()
+            active_requests = {worker.id: 0 for worker in workers}
             queued_lines: list[tuple[OrderRecord, OrderLineRecord]] = []
 
             for order in orders:
@@ -5553,10 +5582,10 @@ class WarehouseSimulation:
                         # The robot has already delivered this item to the placement band.
                         # Preserve ALL existing targets unchanged (especially target_dock_cell —
                         # the package is physically at that cell already) and do NOT add the
-                        # worker to active_slot_worker_ids.  That frees the slot immediately so
+                        # line to active_requests.  That frees the slot immediately so
                         # the next queued line can start its own robot-fetch pipeline — items
                         # will build up at the placement band and enter the conveyor as soon as
-                        # the worker has no outstanding released package.
+                        # the worker is below its release limit.
                         line.target_dock_id = dock_id
                         line.target_worker_id = worker.id
                         # target_dock_cell intentionally preserved — package is already there
@@ -5568,7 +5597,7 @@ class WarehouseSimulation:
                         line.target_dock_id = dock_id
                         line.target_dock_cell = self._preferred_request_dropoff_cell(worker, line.target_dock_cell)
                         line.target_worker_id = worker.id
-                        active_slot_worker_ids.add(worker.id)
+                        active_requests[worker.id] += 1
                         self._set_line_request_state(order, line, state)
                         self._sync_outbound_package_targets(order.id, line)
                         continue
@@ -5577,11 +5606,17 @@ class WarehouseSimulation:
                     self._set_line_request_state(order, line, "queued")
                     queued_lines.append((order, line))
 
-            free_workers = [worker for worker in workers if worker.id not in active_slot_worker_ids]
+            # Hand out one slot per worker per round so both dock workers stay fed.
+            open_slots = [
+                worker
+                for depth in range(self.outbound_requests_per_worker)
+                for worker in workers
+                if active_requests[worker.id] <= depth
+            ]
             # Prioritise lines whose item type is currently in stock so that
             # limited worker slots are not monopolised by stockout lines.
             queued_lines.sort(key=lambda ol: (0 if self._find_item_slot(ol[1].item_type) else 1))
-            for (order, line), worker in zip(queued_lines, free_workers):
+            for (order, line), worker in zip(queued_lines, open_slots):
                 line.target_dock_id = dock_id
                 line.target_worker_id = worker.id
                 line.target_dock_cell = self._preferred_request_dropoff_cell(worker, line.target_dock_cell)
@@ -5628,6 +5663,17 @@ class WarehouseSimulation:
             return active[0]
         docks = self._docks_for_role("shipping")
         return docks[0]["id"] if docks else ""
+
+    def _least_loaded_shipping_dock_id(self) -> str:
+        """Dock for orders whose wave has no dock yet, so they do not all wait for the first one."""
+        open_lines: dict[str, int] = {}
+        for order in self.outbound_queue:
+            if order.target_dock_id:
+                remaining = sum(1 for line in order.line_items if line.shipped_quantity < line.quantity)
+                open_lines[order.target_dock_id] = open_lines.get(order.target_dock_id, 0) + remaining
+        default_dock = self._default_shipping_dock_id()
+        docks = [dock["id"] for dock in self._docks_for_role("shipping") if self._shipping_workers_for_dock(dock["id"])]
+        return min(docks, key=lambda dock_id: (open_lines.get(dock_id, 0), dock_id != default_dock), default=default_dock)
 
     def _sync_outbound_package_targets(self, order_id: str, line: OrderLineRecord) -> None:
         if not line.target_worker_id or line.target_dock_cell is None:
@@ -5747,7 +5793,10 @@ class WarehouseSimulation:
             robot = self.robots[task.assigned_robot_id]
             if robot.state in {"TO_PICKUP", "PICKING"} and task.pickup_cell:
                 claimed.add((task.pickup_cell["col"], task.pickup_cell["row"]))
-            if robot.state in {"TO_DROPOFF", "DROPPING"} and task.deposit_cell:
+            # A placement band cell holds one package, so it is claimed from assignment on.
+            # Otherwise robots queue for one cell while the rest of the band stays empty.
+            holds_dropoff = robot.state in {"TO_DROPOFF", "DROPPING"} or task.type in {"RETRIEVE", "CROSS_DOCK"}
+            if holds_dropoff and task.deposit_cell:
                 claimed.add((task.deposit_cell["col"], task.deposit_cell["row"]))
         return claimed
 

@@ -199,9 +199,9 @@ def test_scenarios_endpoint_exposes_catalog() -> None:
     assert any(entry["id"] == "inbound_surge" for entry in payload["scenarios"])
     assert any(entry["id"] == "station_slowdown" for entry in payload["scenarios"])
     assert payload["scenarios"][0]["parameters"]
-    assert normal_day["parameters"]["shiftDurationSeconds"] == 24.0
-    assert normal_day["parameters"]["inboundTrucksPerShift"] == [1, 2, 1]
-    assert normal_day["parameters"]["shippingWavesPerShift"] == [1, 2, 2]
+    assert normal_day["parameters"]["shiftDurationSeconds"] == 80.0
+    assert normal_day["parameters"]["inboundTrucksPerShift"] == [1, 1, 1]
+    assert normal_day["parameters"]["shippingWavesPerShift"] == [2, 2, 2]
     assert normal_day["parameters"]["faultMeanSeconds"] == 60.0
     assert normal_day["parameters"]["workerPriorityCrossingInterval"] == 60
     assert normal_day["parameters"]["degradedThroughputUnhealthyThreshold"] == 5
