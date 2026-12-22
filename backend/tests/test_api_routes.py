@@ -241,6 +241,9 @@ def test_compare_endpoint_returns_seeded_policy_comparison() -> None:
     assert payload["baselineReport"]["scenarioId"] == "normal_day"
     assert payload["candidateReport"]["policyId"] == "throughput"
     assert payload["deltas"]
+    # The window must be long enough for both policies to ship something.
+    assert payload["baselineReport"]["summary"]["outboundCompleted"] > 0
+    assert payload["candidateReport"]["summary"]["outboundCompleted"] > 0
 
 
 def test_pause_resume_and_speed_controls() -> None:

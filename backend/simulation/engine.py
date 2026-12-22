@@ -103,6 +103,9 @@ DOCK_WORKER_PLACE_TICKS = 4
 DOCK_WORKER_TURN_TICKS = 2
 INITIAL_STOCK_PER_RACK = 2
 REPLENISHMENT_THRESHOLD = 2
+# Promise window from wave release to shipped, in simulated seconds. Sized against
+# measured release-to-ship times (roughly 32-155 s) so on-time rate can move both ways.
+ORDER_SLA_SECONDS = {"rush": 60, "normal": 90}
 MANUAL_STORE_TICKS = 80   # simulated ticks for a worker to stow one package (~8 s at TICK_RATE=10)
 MANUAL_RETRIEVE_TICKS = 60  # simulated ticks for a worker to retrieve and ship one package
 MAX_SIMULTANEOUS_REPLENISH = 4
@@ -1368,19 +1371,21 @@ class WarehouseSimulation:
         jitter = max(0, int(round(slot * 0.15)))
         return max(shift_start, min(shift_end - 1, midpoint + self.generator.randint(-jitter, jitter)))
 
+    def _sla_window_ticks(self, priority: str) -> int:
+        return ORDER_SLA_SECONDS.get(priority, ORDER_SLA_SECONDS["normal"]) * TICK_RATE
+
     def _create_backlog_order(self, shift_name: str) -> OrderRecord:
         min_lines, max_lines = self.outbound_order_lines_range
         n_lines = self.generator.randint(min_lines, max_lines)
         item_types = self.generator.sample(ITEM_TYPES, n_lines) if n_lines > 1 else [self._weighted_random_item()]
         priority = "rush" if self.generator.random() < 0.15 else "normal"
-        sla_seconds = 18 if priority == "rush" else 32
         order = OrderRecord(
             id=self._next_order_id(),
             priority=priority,
             created_at=self.current_tick,
             status="backlog",
             line_items=[OrderLineRecord(item_type=item_type, quantity=1) for item_type in item_types],
-            sla_tick=self.current_tick + max(TICK_RATE * 4, int(round(sla_seconds * TICK_RATE))),
+            sla_tick=self.current_tick + self._sla_window_ticks(priority),
             queue_entered_at=self.current_tick,
             source_shift=shift_name,
         )
@@ -1422,6 +1427,8 @@ class WarehouseSimulation:
                 order.wave_id = wave.id
                 order.status = "queued"
                 order.queue_entered_at = self.current_tick
+                # The backlog is seeded shifts ahead, so the clock starts at release.
+                order.sla_tick = self.current_tick + self._sla_window_ticks(order.priority)
                 for line in order.line_items:
                     self._record_demand_signal(line.item_type)
                 self.outbound_queue.append(order)
@@ -4053,12 +4060,7 @@ class WarehouseSimulation:
         self.metrics["workerUtilization"] = worker_utilization
         self.metrics["avgRobotUtilization"] = round(sum(entry["utilization"] for entry in utilization) / max(1, len(utilization)), 1)
         self.metrics["avgWorkerUtilization"] = round(sum(entry["utilization"] for entry in worker_utilization) / max(1, len(worker_utilization)), 1)
-        shipped_orders = [order for order in self.orders.values() if order.shipped_at >= 0]
-        if shipped_orders:
-            on_time = sum(1 for order in shipped_orders if order.shipped_at <= order.sla_tick)
-            self.metrics["onTimeCompletionRate"] = round(100.0 * on_time / len(shipped_orders), 1)
-        else:
-            self.metrics["onTimeCompletionRate"] = 0.0
+        self.metrics["onTimeCompletionRate"] = self._on_time_completion_rate()
         self.metrics["chargingUptime"] = round(100.0 * dispatchable_count / max(1, len(self.robots)), 1)
         self.metrics["failureRecoveryTime"] = round(
             sum(self.failure_recovery_durations) / max(1, len(self.failure_recovery_durations)) / TICK_RATE,
@@ -4407,14 +4409,13 @@ class WarehouseSimulation:
 
     def _new_order(self, item_type: str) -> OrderRecord:
         priority = "rush" if self.generator.random() < 0.15 else "normal"
-        sla_seconds = 18 if priority == "rush" else 32
         order = OrderRecord(
             id=self._next_order_id(),
             priority=priority,
             created_at=self.current_tick,
             status="queued",
             line_items=[OrderLineRecord(item_type=item_type, quantity=1)],
-            sla_tick=self.current_tick + max(TICK_RATE * 4, int(round(sla_seconds * TICK_RATE))),
+            sla_tick=self.current_tick + self._sla_window_ticks(priority),
             queue_entered_at=self.current_tick,
         )
         self.orders[order.id] = order
@@ -4500,6 +4501,22 @@ class WarehouseSimulation:
             order.ready_to_ship_at = self.current_tick
         if status == "shipped" and order.shipped_at < 0:
             order.shipped_at = self.current_tick
+
+    def _on_time_completion_rate(self) -> float:
+        """Percent of due orders that shipped in time.
+
+        Released orders that are past due but unshipped count as misses. Otherwise a
+        stalled warehouse would score 100% on the few orders it did ship.
+        """
+        on_time = 0
+        due = 0
+        for order in self.orders.values():
+            if order.shipped_at >= 0:
+                due += 1
+                on_time += order.shipped_at <= order.sla_tick
+            elif order.status not in {"backlog", "exception"} and self.current_tick > order.sla_tick:
+                due += 1
+        return round(100.0 * on_time / due, 1) if due else 0.0
 
     def _orders_summary_snapshot(self) -> dict[str, int]:
         counts = {

@@ -76,21 +76,20 @@ def neighbors(cell: dict, navigability: list[list[bool]]) -> list[dict]:
     return result
 
 
-def _violates_constraint(robot_id: int, current: dict, nxt: dict, t: int, constraints: list[Constraint]) -> bool:
+def _index_constraints(robot_id: int, constraints: list[Constraint]) -> tuple[set[tuple], set[tuple]]:
+    """Hash constraints by time step so each A* expansion is O(1), not a scan of every reservation."""
+    blocked_cells: set[tuple] = set()
+    blocked_edges: set[tuple] = set()
     for constraint in constraints:
-        if constraint.robot_id != robot_id or constraint.t != t:
+        if constraint.robot_id != robot_id:
             continue
         if constraint.is_edge:
-            if (
-                constraint.from_col == current["col"]
-                and constraint.from_row == current["row"]
-                and constraint.to_col == nxt["col"]
-                and constraint.to_row == nxt["row"]
-            ):
-                return True
-        elif constraint.col == nxt["col"] and constraint.row == nxt["row"]:
-            return True
-    return False
+            blocked_edges.add(
+                (constraint.from_col, constraint.from_row, constraint.to_col, constraint.to_row, constraint.t)
+            )
+        else:
+            blocked_cells.add((constraint.col, constraint.row, constraint.t))
+    return blocked_cells, blocked_edges
 
 
 def a_star(
@@ -109,7 +108,7 @@ def a_star(
     Avoids copying the growing path list at every heap push (was O(n²) memory).
     Each node stores only its parent key; path is reconstructed once on goal reach.
     """
-    constraints = constraints or []
+    blocked_cells, blocked_edges = _index_constraints(robot_id, constraints or [])
     preferred_keys = [cell_key(cell) for cell in preferred_path] if preferred_path else []
     start_key = (start["col"], start["row"], 0, 0, 0, 0)
 
@@ -147,7 +146,9 @@ def a_star(
             next_t = time_step + 1
             if not _transition_allowed(current, nxt, one_way_aisles):
                 continue
-            if _violates_constraint(robot_id, current, nxt, next_t, constraints):
+            if (nxt["col"], nxt["row"], next_t) in blocked_cells:
+                continue
+            if (col, row, nxt["col"], nxt["row"], next_t) in blocked_edges:
                 continue
             dc = nxt["col"] - current["col"]
             dr = nxt["row"] - current["row"]

@@ -22,7 +22,7 @@ Truck → receive/scan → bins → stow → racks → pick/pack → outbound �
 - **Multi-robot operations** — roles (inbound/flex/outbound), battery/charging, blockage recovery, choke points, rolling-horizon planner  
 - **Ops tooling** — scenario presets, seeded policy A/B compare (metrics + static frames), replay/pre-run, influence tree, robot diagnostics  
 - **Studio ROI product** — facility + schedule in → robot count, payback, cost-per-order (manual vs automated)  
-- **Engineering hygiene** — 176 backend + 19 frontend tests, CI, modular extract of flows/API/docs ([architecture](docs/ARCHITECTURE.md))
+- **Engineering hygiene** — 178 backend + 19 frontend tests, CI, modular extract of flows/API/docs ([architecture](docs/ARCHITECTURE.md))
 
 
 ---

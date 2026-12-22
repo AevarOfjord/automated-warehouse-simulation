@@ -224,6 +224,37 @@ def test_shipping_wave_releases_backlog_orders_and_claims_shipping_dock() -> Non
     assert simulation.dock_modes[wave.assigned_dock_id] == "pickup"
 
 
+def test_sla_clock_starts_when_the_wave_releases() -> None:
+    simulation.reset()
+    wave = simulation.shipping_waves[0]
+    release_tick = wave.release_tick
+    assert release_tick > 1
+
+    simulation.step(release_tick)
+
+    assert wave.state == "active"
+    for order_id in wave.order_ids:
+        order = simulation.orders[order_id]
+        assert order.sla_tick == release_tick + simulation._sla_window_ticks(order.priority)
+
+
+def test_on_time_rate_counts_overdue_unshipped_orders_as_misses() -> None:
+    simulation.reset()
+    simulation.orders.clear()
+    simulation.current_tick = 1000
+    shipped_on_time, shipped_late, overdue, not_due, backlog = (simulation._new_order("A") for _ in range(5))
+    shipped_on_time.shipped_at, shipped_on_time.sla_tick = 900, 950
+    shipped_late.shipped_at, shipped_late.sla_tick = 980, 950
+    overdue.sla_tick = 950
+    not_due.sla_tick = 1500
+    backlog.status, backlog.sla_tick = "backlog", 950
+
+    assert simulation._on_time_completion_rate() == 33.3
+
+    simulation.orders.clear()
+    assert simulation._on_time_completion_rate() == 0.0
+
+
 def test_retrieve_tasks_use_outbound_conveyor_placement_band() -> None:
     simulation.reset()
     simulation.tasks.clear()

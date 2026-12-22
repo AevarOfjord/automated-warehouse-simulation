@@ -26,7 +26,7 @@ There is no demo video URL in the README until you actually record one.
 | 30–45s | Click a robot | **Arcade steal:** WASD / click adjacent cell. FastAPI is still the only motion authority. Esc or click again to release. |
 | 45–65s | Same robot, **Why this robot** panel | **Influence tree:** Goal / Constraints / Decision / Influences (~6 nodes). Hover a yields/holds node — both robots tint on the canvas. Dashboard-rate updates, not a fat `/frame`. |
 | 65–75s | Pause | **Why-stopped badge** on waiting/blocked robots (`waiting corridor`, `yielding`). Badges skip when draw time is high unless paused. |
-| 75–90s | Operations Console → Compare Policies (balanced vs throughput) | **A/B:** two metric columns plus static last-frames from `GET /compare`. No second live sim. Pre-run + Replay is the heavy playback path. |
+| 75–90s | Operations Console → Compare Policies (balanced vs throughput) | **A/B:** (Start it before recording: it simulates two minutes per policy and takes about 40–100 s to run.) two metric columns plus static last-frames from `GET /compare`. No second live sim. Pre-run + Replay is the heavy playback path. |
 
 **Still of the tree:** [docs/assets/influence-tree.svg](assets/influence-tree.svg)
 

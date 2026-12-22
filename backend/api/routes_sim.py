@@ -94,6 +94,11 @@ def scenarios() -> dict:
     return scenario_catalog_snapshot()
 
 
+# 1,200 ticks (2 simulated minutes). The first wave releases near tick 100 and ships
+# from about tick 450, so shorter windows end before the policies can differ.
+COMPARE_WINDOW = {"warmup_ticks": 100, "measured_steps": 110, "ticks_per_step": 10}
+
+
 @router.get("/compare", response_model=ScenarioComparisonResponse)
 def compare(
     scenario: str = Query(default="normal_day"),
@@ -112,10 +117,10 @@ def compare(
         candidate_id,
     )
     baseline = benchmark_simulation(
-        seed=seed, scenario_id=scenario_id, policy_id=baseline_id, warmup_ticks=25, measured_steps=60, ticks_per_step=2
+        seed=seed, scenario_id=scenario_id, policy_id=baseline_id, **COMPARE_WINDOW
     )
     candidate = benchmark_simulation(
-        seed=seed, scenario_id=scenario_id, policy_id=candidate_id, warmup_ticks=25, measured_steps=60, ticks_per_step=2
+        seed=seed, scenario_id=scenario_id, policy_id=candidate_id, **COMPARE_WINDOW
     )
     logger.info("Compare finished – scenario=%s seed=%s", scenario_id, seed)
 

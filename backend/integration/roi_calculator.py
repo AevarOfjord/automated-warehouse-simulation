@@ -92,6 +92,6 @@ def compute_roi(
         costPerOrderManual=round(cost_per_order_manual, 2),
         costPerOrderAutomated=round(cost_per_order_automated, 2),
         paybackMonths=round(payback_months, 1),
-        onTimeRateManual=round(manual_report["summary"].get("onTimeCompletionRate", 0.0) * 100, 1),
-        onTimeRateAutomated=round(automated_report["summary"].get("onTimeCompletionRate", 0.0) * 100, 1),
+        onTimeRateManual=round(manual_report["summary"].get("onTimeCompletionRate", 0.0), 1),
+        onTimeRateAutomated=round(automated_report["summary"].get("onTimeCompletionRate", 0.0), 1),
     )
