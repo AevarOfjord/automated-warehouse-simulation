@@ -2,11 +2,11 @@
 
 A short walk through the operator console and what each part shows.
 
-## One-line pitch
+## In one line
 
-> I built a server-authoritative warehouse control brain and operator console: multi-robot fulfillment simulation, exclusive corridor tokens, arcade take-over, explainable influence trees, and swappable policies.
+> A server-authoritative warehouse control brain and operator console: multi-robot fulfillment simulation, exclusive corridor tokens, arcade take-over, explainable influence trees, and swappable policies.
 
-## 90-second click path (record this)
+## 90-second click path
 
 **Prep (2 minutes, before recording):**
 
@@ -17,7 +17,7 @@ A short walk through the operator console and what each part shows.
 
 Open `http://localhost:5173/Automated-Warehouse/`. Set speed to **2×–4×**. Scenario **normal_day** (or **inbound_surge** for more contention).
 
-There is no demo video URL in the README until you actually record one.
+
 
 | Time | Click | Show / say |
 |------|--------|------------|

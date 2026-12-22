@@ -7,3 +7,5 @@ archive/native-cpp/build/
 backend/**/__pycache__/
 backend/**/*.pyc
 artifacts/runs/
+.vscode/
+.playwright-cli/

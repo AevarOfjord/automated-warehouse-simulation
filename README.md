@@ -24,7 +24,6 @@ Truck → receive → label/scan → bins → robot put-away → racks
 - **Ops tooling** — scenario presets, seeded policy A/B compare (metrics + static frames), replay/pre-run, influence tree, robot diagnostics  
 - **Engineering hygiene** — backend (pytest) and frontend (Node) test suites run in CI, modular extract of flows/API/docs ([architecture](docs/ARCHITECTURE.md))
 
-
 ---
 
 ## Quick start (Windows)

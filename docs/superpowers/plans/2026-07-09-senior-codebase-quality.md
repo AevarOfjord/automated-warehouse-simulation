@@ -70,7 +70,7 @@ WarehouseSimulation  (thin façade: step, snapshots, reset, public control)
 
 | Approach | Pros | Cons | Decision |
 |----------|------|------|----------|
-| **A. Strangler extraction (recommended)** | Safe, reviewable, interview-friendly story | Takes several PRs | **Choose** |
+| **A. Strangler extraction (recommended)** | Safe, reviewable, easy to follow | Takes several PRs | **Choose** |
 | B. Leave monolith, only docs/CI polish | Fast | Reviewers still open `engine.py` and bounce | Reject as primary |
 | C. Full rewrite into services | Clean on paper | High regression risk; weeks of no demo | Reject |
 

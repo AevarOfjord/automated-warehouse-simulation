@@ -31,7 +31,7 @@ High waiting counts indicate the system is under stress. This is expected during
 - Average CBS tree nodes expanded per replan
 - Longest path found (cells)
 
-These numbers tell the story of how hard the planner is working. Interesting to mention in interviews: "the CBS planner resolved an average of X conflicts per minute while maintaining zero robot collisions."
+These numbers tell the story of how hard the planner is working.
 
 ### Storage Overview
 - Total packages in primary racks: N/50
