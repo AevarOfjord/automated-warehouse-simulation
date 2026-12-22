@@ -11,12 +11,10 @@ export default defineConfig({
     rollupOptions: {
       input: {
         main: resolve(__dirname, 'index.html'),
-        demo: resolve(__dirname, 'demo.html'),
       },
       output: {
         manualChunks: {
           react: ['react', 'react-dom'],
-          mantine: ['@mantine/core', '@mantine/hooks'],
         },
       },
     },

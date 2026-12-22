@@ -19,7 +19,6 @@ logger = logging.getLogger(__name__)
 
 from backend.api.routes_prerun import router as prerun_router
 from backend.api.routes_sim import router as sim_router
-from backend.api.routes_studio import router as studio_router
 from backend.api.live_runtime import live_runtime
 from backend.api.state import prerun, simulation
 from backend.api.tick_runner import LIVE_INTERVAL_S, LIVE_TICK_BUDGET_S, accumulate_desired_ticks
@@ -97,5 +96,4 @@ app.add_middleware(
 app.add_middleware(GZipMiddleware, minimum_size=2000)
 
 app.include_router(sim_router)
-app.include_router(studio_router)
 app.include_router(prerun_router)

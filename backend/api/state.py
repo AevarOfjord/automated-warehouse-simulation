@@ -4,12 +4,9 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-from backend.domain.models import StudioAnalysisResponse
 from backend.simulation.engine import WarehouseSimulation
 
 simulation = WarehouseSimulation()
-
-_analysis_cache: dict[str, StudioAnalysisResponse] = {}
 
 
 @dataclass

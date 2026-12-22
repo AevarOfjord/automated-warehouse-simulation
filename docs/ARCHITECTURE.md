@@ -16,7 +16,7 @@ createSimulationStore                       backend.api.app
 createWarehouseRenderer                       ├─ layout geometry (layout.py)
   RAF interpolation + draw                    ├─ domain records (records.py)
 OperationsConsole / panels                    ├─ tick loop (engine.py)
-Studio ROI wizard                             └─ WarehouseControlSystem
+                                              └─ WarehouseControlSystem
                                                 (orchestration/*)
 ```
 
@@ -30,12 +30,10 @@ Simulation state is never owned by React. The store applies ordered snapshots fr
 | `backend/orchestration/` | WCS services: task intake, dispatch, traffic, charging, recovery, stations |
 | `backend/domain/` | HTTP/API Pydantic models, scenario catalog, policy bundles |
 | `backend/api/` | FastAPI routes and app lifespan |
-| `backend/integration/` | Studio ROI: facility config, robot recommender, cost projection |
 | `backend/analytics/` | Headless benchmarks and experiment artifacts |
 | `src/simulation/` | Frontend polling store and static bootstrap warehouse |
 | `src/renderers/` | Imperative canvas renderer |
 | `src/components/` | Operator UI panels |
-| `src/studio/` | ROI wizard UI |
 | `config/` | Scenario and policy JSON catalogs |
 | `Plan/` | Product roadmap and historical phase docs |
 
@@ -77,7 +75,6 @@ The control system is attached at reset: `WarehouseControlSystem.attach(simulati
 | `/scenarios`, `/compare`, `/experiment` | Deterministic ops analytics |
 | `/orchestration/snapshot` | WCS-centric contract (AnyLogic-oriented) |
 | `/prerun`, `/prerun/frames` | Headless warm-start + replay payload |
-| `/studio/*` | ROI analysis (separate product surface) |
 
 `frame_snapshot` is lightweight (robots, queues, flows).  
 `dashboard_snapshot` includes warehouse static structure, stations, metrics, control summary.
@@ -123,7 +120,6 @@ API routes are split under `backend/api/`:
 
 - `state.py` — process-global simulation + prerun state  
 - `routes_sim.py` — health/frame/dashboard/control/compare  
-- `routes_studio.py` — ROI studio  
 - `routes_prerun.py` — headless warm-start  
 - `app.py` — middleware, lifespan, router include  
 

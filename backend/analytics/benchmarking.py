@@ -10,7 +10,6 @@ from typing import Any, Optional
 logger = logging.getLogger(__name__)
 
 from backend.simulation.engine import WarehouseSimulation
-from backend.integration.schedule_input import CustomerInput
 
 
 def _json_size(payload: dict[str, Any]) -> int:
@@ -149,74 +148,6 @@ def benchmark_simulation(
                 "workflowThroughputPerHour": simulation._analytics_summary_snapshot()["workflowThroughputPerHour"],
             },
             "lastFrame": _compact_last_frame(simulation),
-        }
-    finally:
-        simulation.close()
-
-
-def benchmark_studio_run(
-    *,
-    customer_input: CustomerInput,
-    manual_mode: bool,
-    seed: int = 1337,
-    scenario_id: str = "normal_day",
-    policy_id: str = "balanced",
-    warmup_ticks: int = 200,
-    measured_steps: int = 200,
-    ticks_per_step: int = 5,
-) -> dict[str, Any]:
-    """Run a condensed benchmark for the Studio analysis endpoint.
-
-    Both manual and automated modes run with the same parameters so the
-    comparison is apples-to-apples. No frame/dashboard snapshot overhead.
-    """
-    simulation = WarehouseSimulation()
-    try:
-        mode_label = "manual" if manual_mode else "automated"
-        logger.info("Studio benchmark starting – mode=%s scenario=%s policy=%s warmup=%d steps=%d", mode_label, scenario_id, policy_id, warmup_ticks, measured_steps)
-        simulation.reset(
-            seed=seed,
-            scenario_id=scenario_id,
-            policy_id=policy_id,
-            customer_input=customer_input,
-            manual_mode=manual_mode,
-        )
-
-        if warmup_ticks > 0:
-            simulation.step(warmup_ticks)
-
-        benchmark_started_ns = time.perf_counter_ns()
-        for _ in range(measured_steps):
-            simulation.step(ticks_per_step)
-        benchmark_elapsed_ms = (time.perf_counter_ns() - benchmark_started_ns) / 1_000_000
-        logger.info("Studio benchmark complete – mode=%s elapsed=%.0fms outbound=%d", mode_label, benchmark_elapsed_ms, simulation.metrics["outboundCompleted"])
-
-        measured_ticks = measured_steps * ticks_per_step
-        analytics = simulation._analytics_summary_snapshot()
-
-        return {
-            "seed": seed,
-            "scenarioId": scenario_id,
-            "policyId": policy_id,
-            "mode": "manual" if manual_mode else "automated",
-            "warmupTicks": warmup_ticks,
-            "measuredSteps": measured_steps,
-            "ticksPerStep": ticks_per_step,
-            "simulation": {
-                "finalTick": simulation.current_tick,
-                "measuredTicks": measured_ticks,
-                "benchmarkElapsedMs": benchmark_elapsed_ms,
-            },
-            "summary": {
-                "outboundCompleted": simulation.metrics["outboundCompleted"],
-                "onTimeCompletionRate": simulation.metrics["onTimeCompletionRate"],
-                "manualExceptionsHandled": simulation.metrics["manualExceptionsHandled"],
-                "workerBottleneckTicks": simulation.metrics["workerBottleneckTicks"],
-                "dockUtilization": analytics["dockUtilization"],
-                "workflowThroughputPerHour": analytics["workflowThroughputPerHour"],
-                "robotCount": len(simulation.robots),
-                "workerCount": len(simulation.workers),
-            },
         }
     finally:
         simulation.close()
