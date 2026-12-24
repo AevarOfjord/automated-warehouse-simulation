@@ -15,6 +15,7 @@ from .layout import (
     EXCEPTION_STATION,
     build_buffer_racks, build_navigability_grid, build_primary_racks, build_warehouse,
 )
+from .pathfinding import _steps_to_goal, cell_key
 from .planner import PlanPathsRequest, PlannerEnvironment, PlannerTrafficState
 from backend.domain.policies import policy_bundle
 from backend.domain.scenarios import scenario_profile
@@ -128,6 +129,10 @@ BLOCKED_THRESHOLD_TICKS = 8
 STUCK_THRESHOLD_TICKS = 18
 DEGRADED_RECOVERY_TICKS = 120
 CHOKE_POINT_COST = 1.6
+HOTSPOT_CLEARANCE_CELLS = 2
+OUTBOUND_ROBOT_RESERVE = 2
+SLOT_CARRY_STEP_WEIGHT = 0.24
+UNREACHABLE_STEPS = 10_000
 OFFLINE_RECOVERY_TICKS = 180
 MAINTENANCE_RECOVERY_TICKS = 200
 REPLAN_MIN_INTERVAL_TICKS = 6
@@ -399,6 +404,7 @@ class WarehouseSimulation:
         self._slot_by_id: dict[str, dict] = {}
         self._rack_by_slot_id: dict[str, dict] = {}
         self._travel_cost_cache: dict[tuple[int, int, int, int], int] = {}
+        self._route_steps_cache: dict[tuple[int, int], dict[tuple[int, int], int]] = {}
         self._one_way_aisles_cache: list[dict] = []
         self._choke_point_set: set[tuple[int, int]] = set()
         self._dock_buffer_cell_set: set[tuple[int, int]] = set()
@@ -2036,7 +2042,7 @@ class WarehouseSimulation:
             pickup_cell = self._bin_pickup_face_for_package(package_id)
             if pickup_cell is None:
                 continue
-            slot = self._find_storage_slot(package.item_type)
+            slot = self._find_storage_slot(package.item_type, pickup_cell)
             if not slot:
                 self._ensure_waiting_inbound(package_id)
                 continue
@@ -2061,9 +2067,6 @@ class WarehouseSimulation:
     def _generate_stage_tasks(self) -> None:
         return
 
-    def _generate_cross_dock_tasks(self) -> None:
-        return
-
     def _generate_retrieve_tasks(self) -> None:
         if self.controller_delay_outbound_retrieval:
             return
@@ -2084,6 +2087,26 @@ class WarehouseSimulation:
                 if not line.target_worker_id or line.target_dock_cell is None:
                     continue
                 slot = self._find_item_slot(line.item_type)
+                bin_package = self._cross_dock_package(line.item_type) if not slot else None
+                if bin_package is not None:
+                    self._allocate_package_to_line(order, line, bin_package)
+                    self._cancel_pending_store_task(bin_package.id)
+                    self._remove_waiting_inbound(bin_package.id)
+                    self._register_task(
+                        TaskRecord(
+                            id=self._next_task_id(),
+                            type="CROSS_DOCK",
+                            item_type=line.item_type,
+                            package_id=bin_package.id,
+                            order_id=order.id,
+                            pickup_options=[self._bin_pickup_face_for_package(bin_package.id)],
+                            deposit_options=outbound_placement_cells,
+                            created_at=self.current_tick,
+                        )
+                    )
+                    self._remove_waiting_outbound(order.id)
+                    self._request_replan()
+                    continue
                 if not slot:
                     # Release the worker slot so it can serve an in-stock line;
                     # we'll reassign once inventory arrives.
@@ -2093,24 +2116,7 @@ class WarehouseSimulation:
                     continue
                 if self._task_exists_for_package(slot["packageId"] or ""):
                     continue
-                package = self.packages.get(slot["packageId"] or "")
-                if package is not None:
-                    self._set_package_inventory_state(package, "reserved")
-                    package.order_id = order.id
-                    package.wave_id = order.wave_id
-                    package.target_dock_id = line.target_dock_id
-                    package.target_dock_cell = dict(line.target_dock_cell) if line.target_dock_cell else None
-                    package.target_worker_id = line.target_worker_id
-                    package.request_state = "retrieving"
-                line.allocated_quantity += 1
-                line.request_state = "retrieving"
-                # Only advance to "allocated" from early statuses; don't downgrade
-                # an order already in a later stage (e.g. ready_to_ship) just
-                # because a new retrieve task was queued for another line.
-                if order.status in {"queued", "allocated"}:
-                    if order.status == "queued":
-                        order.allocated_at = self.current_tick
-                    self._mark_order_status(order.id, "allocated")
+                self._allocate_package_to_line(order, line, self.packages.get(slot["packageId"] or ""))
                 self._register_task(
                     TaskRecord(
                         id=self._next_task_id(),
@@ -2127,6 +2133,46 @@ class WarehouseSimulation:
                 self._remove_waiting_outbound(order.id)
                 self._request_replan()
 
+    def _allocate_package_to_line(self, order: OrderRecord, line: OrderLineRecord, package: Optional[PackageRecord]) -> None:
+        if package is not None:
+            self._set_package_inventory_state(package, "reserved")
+            package.order_id = order.id
+            package.wave_id = order.wave_id
+            package.target_dock_id = line.target_dock_id
+            package.target_dock_cell = dict(line.target_dock_cell) if line.target_dock_cell else None
+            package.target_worker_id = line.target_worker_id
+            package.request_state = "retrieving"
+        line.allocated_quantity += 1
+        line.request_state = "retrieving"
+        # Only advance to "allocated" from early statuses; don't downgrade
+        # an order already in a later stage (e.g. ready_to_ship) just
+        # because a new retrieve task was queued for another line.
+        if order.status in {"queued", "allocated"}:
+            if order.status == "queued":
+                order.allocated_at = self.current_tick
+            self._mark_order_status(order.id, "allocated")
+
+    def _cross_dock_package(self, item_type: str) -> Optional[PackageRecord]:
+        """A package of this item at the front of an inbound bin that no robot has been sent for yet."""
+        for package_id in self.stow_ready_queue:
+            package = self.packages[package_id]
+            if package.item_type != item_type or package.order_id or self._bin_pickup_face_for_package(package_id) is None:
+                continue
+            task = self._get_task(self._active_tasks_by_package_id.get(package_id, ""))
+            if task is None or task.status == "PENDING":
+                return package
+        return None
+
+    def _cancel_pending_store_task(self, package_id: str) -> None:
+        task = self._get_task(self._active_tasks_by_package_id.get(package_id, ""))
+        if task is None:
+            return
+        slot = self._slot_by_id[task.target_slot_id]
+        slot["reserved"] = False
+        slot["reservedPackageId"] = ""
+        self._deregister_task(task)
+        self.tasks.remove(task)
+
     def _generate_ship_tasks(self) -> None:
         return
 
@@ -2135,7 +2181,7 @@ class WarehouseSimulation:
             if task.status == "DONE":
                 continue
 
-            if task.type in {"STAGE", "CROSS_DOCK"}:
+            if task.type == "STAGE":
                 pickup_cell = self._truck_delivery_cell_for_package(task.package_id)
                 if pickup_cell and task.pickup_cell != pickup_cell:
                     task.pickup_options = [dict(pickup_cell)]
@@ -2265,10 +2311,13 @@ class WarehouseSimulation:
             if task_group == "store":
                 role_filtered = [r for r in idle_robots if r.dispatch_role in {"inbound", "flex"}]
                 if not role_filtered:
-                    # No inbound/flex robots available — skip rather than stealing outbound robots
-                    continue
+                    # Outbound robots help with put-away while no order waits for one, but some
+                    # stay free so the next released order starts at once.
+                    if pending_group_counts["retrieve"] > 0 or len(idle_robots) <= OUTBOUND_ROBOT_RESERVE:
+                        continue
+                    role_filtered = idle_robots
                 idle_robots = role_filtered
-            elif task_group == "retrieve":
+            elif task.type == "RETRIEVE":
                 role_filtered = [r for r in idle_robots if r.dispatch_role in {"outbound", "flex"}]
                 if role_filtered:
                     idle_robots = role_filtered
@@ -2333,7 +2382,7 @@ class WarehouseSimulation:
                     else "fifo"
                 ),
             )
-            self._request_replan()
+            self._request_replan(urgent=True)
         if delayed_retrieve_count > 0:
             self._push_repeating_decision(
                 "dispatch",
@@ -2488,25 +2537,44 @@ class WarehouseSimulation:
             return "support_approach"
         return None
 
-    def _active_hotspot_segment_owners(self, horizon: int = 6) -> dict[str, int]:
+    def _robots_travelling_in_hotspots(self, horizon: int = 6) -> dict[str, list[tuple[RobotRecord, list[dict]]]]:
+        """Robots about to drive along each hotspot segment, by priority, with the cells they will use.
+
+        A robot that only drives straight in to its drop cell uses one cell, so it does not
+        count: others can use the rest of the segment next to it.
+        """
         horizon = int(self.traffic_strategy_config.get("segmentReservationHorizon", horizon) or horizon)
-        owners: dict[str, int] = {}
+        travellers: dict[str, list[tuple[RobotRecord, list[dict]]]] = {}
         ordered = sorted(
             (robot for robot in self.robots if self._robot_has_active_choke_claim(robot)),
             key=self._robot_motion_priority_key,
         )
         for robot in ordered:
-            segment_ids: set[str] = set()
-            current_segment = self._hotspot_segment_id(robot.cell)
-            if current_segment:
-                segment_ids.add(current_segment)
-            for cell in robot.path[1 : horizon + 1]:
+            cells_by_segment: dict[str, list[dict]] = {}
+            for cell in [robot.cell, *robot.path[1 : horizon + 1]]:
                 segment_id = self._hotspot_segment_id(cell)
                 if segment_id:
-                    segment_ids.add(segment_id)
-            for segment_id in sorted(segment_ids):
-                owners.setdefault(segment_id, robot.id)
-        return owners
+                    cells_by_segment.setdefault(segment_id, []).append(cell)
+            for segment_id, cells in cells_by_segment.items():
+                if any(cell != cells[0] for cell in cells):
+                    travellers.setdefault(segment_id, []).append((robot, cells))
+        return travellers
+
+    def _hotspot_traffic_ahead(
+        self,
+        robot: RobotRecord,
+        target: dict,
+        travellers: list[tuple[RobotRecord, list[dict]]],
+    ) -> Optional[RobotRecord]:
+        """The robot that has right of way at this point of the segment, if there is one."""
+        for owner, cells in travellers:
+            if owner.id == robot.id or self._robot_motion_priority_key(owner) > self._robot_motion_priority_key(robot):
+                continue
+            if self._robot_is_ahead_of(robot, owner):
+                continue
+            if any(self._distance(cell, target) <= HOTSPOT_CLEARANCE_CELLS for cell in cells):
+                return owner
+        return None
 
     def _active_choke_reservation_map(self, horizon: int = 4) -> dict[tuple[int, int], int]:
         horizon = int(self.traffic_strategy_config.get("chokeCellReservationHorizon", horizon) or horizon)
@@ -2527,6 +2595,14 @@ class WarehouseSimulation:
             for cell in choke_cells:
                 reservations.setdefault((cell["col"], cell["row"]), robot.id)
         return reservations
+
+    def _robot_is_ahead_of(self, robot: RobotRecord, owner: RobotRecord) -> bool:
+        """True when the reservation owner has to drive through this robot's cell.
+
+        Such an owner cannot use what it reserved until this robot has moved on. Making this
+        robot wait for it would leave both standing until they are declared stuck.
+        """
+        return any(cell == robot.cell for cell in owner.path[1:])
 
     def _maybe_assign_hotspot_yield_path(
         self,
@@ -2794,14 +2870,15 @@ class WarehouseSimulation:
         ready_by_id = {robot.id: robot for robot, _ in ready_moves}
         robots_by_id = {robot.id: robot for robot in self.robots}
         priority_by_id = {robot.id: self._robot_motion_priority_key(robot) for robot, _ in ready_moves}
-        choke_reservations = self._active_choke_reservation_map()
-        segment_owners = self._active_hotspot_segment_owners()
         yield_paths: dict[int, list[dict]] = {}
         yield_reasons: dict[int, str] = {}
         wait_edges: dict[int, int] = {}
         self._corridor_manager().gate_ready_moves(
             self, ready_moves, blocked, yield_paths, yield_reasons, wait_edges
         )
+        # Read these after the gate: a robot it sent to wait no longer needs the cells it had reserved.
+        choke_reservations = self._active_choke_reservation_map()
+        hotspot_traffic = self._robots_travelling_in_hotspots()
         target_winners: dict[tuple[int, int], int] = {}
         for target_key, count in target_counts.items():
             if count <= 1:
@@ -2818,24 +2895,26 @@ class WarehouseSimulation:
             current_segment = self._hotspot_segment_id(robot.cell)
             target_segment = self._hotspot_segment_id(next_cell)
             if target_segment is not None and target_segment != current_segment:
-                owner_id = segment_owners.get(target_segment)
-                if owner_id is not None and owner_id != robot.id:
-                    owner_robot = robots_by_id.get(owner_id)
-                    if owner_robot is not None and self._robot_motion_priority_key(owner_robot) <= priority_by_id[robot.id]:
-                        blocked.add(robot.id)
-                        wait_edges[robot.id] = owner_id
-                        self._maybe_assign_hotspot_yield_path(
-                            robot,
-                            conflict_cells=[next_cell, owner_robot.cell],
-                            yield_paths=yield_paths,
-                            yield_reasons=yield_reasons,
-                        )
-                        continue
+                owner_robot = self._hotspot_traffic_ahead(robot, next_cell, hotspot_traffic.get(target_segment, []))
+                if owner_robot is not None:
+                    blocked.add(robot.id)
+                    wait_edges[robot.id] = owner_robot.id
+                    self._maybe_assign_hotspot_yield_path(
+                        robot,
+                        conflict_cells=[next_cell, owner_robot.cell],
+                        yield_paths=yield_paths,
+                        yield_reasons=yield_reasons,
+                    )
+                    continue
 
             reserved_owner_id = choke_reservations.get(target_key)
             if reserved_owner_id is not None and reserved_owner_id != robot.id:
                 owner_robot = robots_by_id.get(reserved_owner_id)
-                if owner_robot is not None and self._robot_motion_priority_key(owner_robot) <= priority_by_id[robot.id]:
+                if (
+                    owner_robot is not None
+                    and self._robot_motion_priority_key(owner_robot) <= priority_by_id[robot.id]
+                    and not self._robot_is_ahead_of(robot, owner_robot)
+                ):
                     blocked.add(robot.id)
                     wait_edges[robot.id] = reserved_owner_id
                     self._maybe_assign_hotspot_yield_path(
@@ -2904,6 +2983,11 @@ class WarehouseSimulation:
             yield_paths=yield_paths,
             yield_reasons=yield_reasons,
         )
+        self._hold_followers_of_blocked_robots(
+            ready_moves=ready_moves,
+            occupied_now=occupied_now,
+            blocked=blocked,
+        )
 
         for robot, next_cell in ready_moves:
             if robot.id in blocked:
@@ -2953,6 +3037,32 @@ class WarehouseSimulation:
             )
             robot.battery_status = self._battery_status_for_level(robot.battery_level)
 
+    def _hold_followers_of_blocked_robots(
+        self,
+        *,
+        ready_moves: list[tuple[RobotRecord, dict]],
+        occupied_now: dict[tuple[int, int], int],
+        blocked: set[int],
+    ) -> None:
+        """Stop a robot from entering a cell whose occupant was itself just told to wait.
+
+        A line of robots moves together only if the front one moves, so each hold is passed
+        back along the line until nothing changes.
+        """
+        moving = {robot.id for robot, _ in ready_moves}
+        changed = True
+        while changed:
+            changed = False
+            for robot, next_cell in ready_moves:
+                if robot.id in blocked:
+                    continue
+                occupant_id = occupied_now.get((next_cell["col"], next_cell["row"]))
+                if occupant_id is None or occupant_id == robot.id:
+                    continue
+                if occupant_id in blocked or occupant_id not in moving:
+                    blocked.add(robot.id)
+                    changed = True
+
     def _robot_tick(self, robot: RobotRecord) -> None:
         if self._arcade_held(robot):
             return
@@ -2993,7 +3103,7 @@ class WarehouseSimulation:
                 robot.state = "TO_DROPOFF"
                 robot.path = [dict(robot.cell)]
                 robot.planned_path = list(robot.path)
-                self._request_replan()
+                self._request_replan(urgent=True)
             return
 
         if robot.state == "TO_DROPOFF":
@@ -3021,10 +3131,10 @@ class WarehouseSimulation:
         package = self.packages.get(task.package_id)
         if package is None:
             return
-        if task.type in {"STAGE", "CROSS_DOCK"}:
+        if task.type == "STAGE":
             if package.id in self.inbound_queue:
                 self.inbound_queue.remove(package.id)
-        elif task.type == "STORE":
+        elif task.type in {"STORE", "CROSS_DOCK"}:
             if package.id in self.stow_ready_queue:
                 self.stow_ready_queue.remove(package.id)
             self._remove_package_from_bin_queue(package.id)
@@ -3035,7 +3145,7 @@ class WarehouseSimulation:
             self._clear_slot(task.source_slot_id)
         package.location = "ROBOT"
         package.robot_id = robot.id
-        if task.type == "STORE" and not package.pickup_confirmed:
+        if task.type in {"STORE", "CROSS_DOCK"} and not package.pickup_confirmed:
             package.pickup_confirmed = True
             self._push_event(
                 "info",
@@ -3199,11 +3309,20 @@ class WarehouseSimulation:
             robot.planned_path = list(robot.path)
         self._push_event("warning", "fleet", f"R{robot.id} entered {fault} mode")
 
+    def _free_recovery_cell(self, robot: RobotRecord) -> dict:
+        """Free maintenance bay, then the robot's own charger, then where it already stands."""
+        bays = self._maintenance_area()["serviceCells"]
+        first = robot.id % len(bays)
+        for cell in [*bays[first:], *bays[:first], robot.home_cell]:
+            if not self._occupied_by_other(robot.id, cell):
+                return dict(cell)
+        return dict(robot.cell)
+
     def _recover_robots(self) -> None:
         for robot in self.robots:
             if robot.health_status in {"degraded", "offline", "maintenance", "stuck"} and robot.recovery_tick >= 0 and self.current_tick >= robot.recovery_tick:
                 if robot.health_status in {"offline", "stuck"}:
-                    robot.cell = dict(self._maintenance_area()["serviceCells"][robot.id % len(self._maintenance_area()["serviceCells"])])
+                    robot.cell = self._free_recovery_cell(robot)
                     robot.path = [dict(robot.cell)]
                     robot.planned_path = list(robot.path)
                 robot.battery_level = max(robot.battery_level, 65.0)
@@ -3258,7 +3377,9 @@ class WarehouseSimulation:
 
             target = charge_cell or queue_cell
             if target and not robot.task_id and robot.state not in {"OFFLINE", "MAINTENANCE"}:
-                if not self._corridor_manager().charge_approach_admitted(self, robot, target):
+                # Once admitted, a robot keeps its turn. Otherwise it stops halfway each time a
+                # robot with less charge asks for the same column.
+                if robot.state != "TO_CHARGE" and not self._corridor_manager().charge_approach_admitted(self, robot, target):
                     hold = self._corridor_manager().charge_hold_cell(self, robot, target)
                     if hold is not None and robot.cell != hold:
                         hold_path = self._route_avoiding_stationary_robots(robot, hold)
@@ -3266,7 +3387,10 @@ class WarehouseSimulation:
                             robot.path = hold_path
                             robot.planned_path = list(hold_path)
                     continue
-                next_path = self._route_avoiding_stationary_robots(robot, target)
+                # Keep a route that already leads to the charger. The fleet planner maintains it, and
+                # replacing it every tick would restart the current move and the robot would never leave.
+                on_route = robot.state == "TO_CHARGE" and len(robot.path) > 1 and robot.path[-1] == target
+                next_path = robot.path if on_route else self._route_avoiding_stationary_robots(robot, target)
                 if next_path:
                     path_changed = robot.path != next_path or robot.planned_path != next_path or robot.state != "TO_CHARGE"
                     if robot.state != "TO_CHARGE":
@@ -3302,7 +3426,9 @@ class WarehouseSimulation:
             return robot.charging_assignment or robot.charging_queue_assignment or dict(robot.cell)
         task = self._get_task(robot.task_id)
         if task is None:
-            return dict(robot.cell)
+            # An idle robot may be clearing a lane or driving to park. Without this the next
+            # replan would send it to where it stands and cancel the move.
+            return dict(robot.path[-1]) if robot.state == "IDLE" and robot.path else dict(robot.cell)
         if robot.state == "PICKING":
             return dict(robot.cell)
         if robot.state == "DROPPING":
@@ -3708,7 +3834,7 @@ class WarehouseSimulation:
 
     # ── Slot / rack helpers ───────────────────────────────────────────────────
 
-    def _find_storage_slot(self, item_type: str) -> Optional[dict]:
+    def _find_storage_slot(self, item_type: str, pickup_cell: Optional[dict] = None) -> Optional[dict]:
         profile = self._profile_for_item(item_type)
         best: Optional[tuple[tuple[float, str, int], dict]] = None
         for rack in [*self.primary_racks, *self.buffer_racks]:
@@ -3717,7 +3843,7 @@ class WarehouseSimulation:
             for slot in rack["slots"]:
                 if slot["packageId"] or slot["reserved"]:
                     continue
-                score = self._storage_slot_score(item_type, rack, slot, profile)
+                score = self._storage_slot_score(item_type, rack, slot, profile, pickup_cell)
                 ranking = (round(score, 3), rack["id"], slot["index"])
                 if best is None or ranking < best[0]:
                     best = (ranking, slot)
@@ -3784,7 +3910,14 @@ class WarehouseSimulation:
                 return slot
         return None
 
-    def _storage_slot_score(self, item_type: str, rack: dict, slot: dict, profile: dict[str, Any]) -> float:
+    def _storage_slot_score(
+        self,
+        item_type: str,
+        rack: dict,
+        slot: dict,
+        profile: dict[str, Any],
+        pickup_cell: Optional[dict] = None,
+    ) -> float:
         class_penalties = {
             ("fast_pick", "fast_pick"): -6.0,
             ("fast_pick", "reserve"): -1.8,
@@ -3796,14 +3929,41 @@ class WarehouseSimulation:
         target_class = profile["targetLocationClass"]
         location_class = rack["locationClass"]
         score = class_penalties.get((target_class, location_class), 4.0)
-        score += self._rack_pick_distance(rack) * 0.24
-        score += self._rack_stow_distance(rack) * 0.08
+        if pickup_cell is None:
+            score += self._rack_pick_distance(rack) * 0.24
+            score += self._rack_stow_distance(rack) * 0.08
+        else:
+            # An item is carried twice: from its bin to the slot, then on to the outbound band.
+            score += self._slot_carry_steps(slot, pickup_cell) * SLOT_CARRY_STEP_WEIGHT
         score += self._rack_congestion_penalty(rack) * 0.9
         score -= min(3.0, profile["replenishmentPressure"] * (1.2 if location_class == "fast_pick" else 0.2))
         score -= 0.9 if rack.get("homeItemType") == item_type else 0.0
         score -= self._rack_affinity_bonus(item_type, rack, profile) * 0.35
         score += rack["stockLevel"] * (0.12 if location_class == "fast_pick" else 0.05)
         return score
+
+    def _slot_carry_steps(self, slot: dict, pickup_cell: dict) -> int:
+        """Shortest drive, along the one-way lanes, from the bin to the slot and on to the outbound band."""
+        start = cell_key(pickup_cell)
+        return min(
+            (
+                self._route_steps_to(access).get(start, UNREACHABLE_STEPS) + self._route_steps_to_outbound(access)
+                for access in slot["accessCells"]
+            ),
+            default=UNREACHABLE_STEPS,
+        )
+
+    def _route_steps_to(self, goal: dict) -> dict[tuple[int, int], int]:
+        key = cell_key(goal)
+        if key not in self._route_steps_cache:
+            self._route_steps_cache[key] = _steps_to_goal(goal, self._support_safe_navigability(), self._one_way_aisles_cache)
+        return self._route_steps_cache[key]
+
+    def _route_steps_to_outbound(self, cell: dict) -> int:
+        return min(
+            (self._route_steps_to(placement).get(cell_key(cell), UNREACHABLE_STEPS) for placement in self.outbound_placement_cells),
+            default=UNREACHABLE_STEPS,
+        )
 
     def _retrieval_slot_score(self, rack: dict) -> float:
         class_bias = {"fast_pick": -2.0, "reserve": 0.0, "overflow": 1.5}.get(rack["locationClass"], 3.0)
@@ -4702,7 +4862,7 @@ class WarehouseSimulation:
 
     def _retrieve_urgency_key(self, task: TaskRecord) -> tuple[int, int, int, int]:
         """Lower tuple sorts first: rush → near-SLA → active wave → docked target → FIFO."""
-        if task.type != "RETRIEVE" or not task.order_id:
+        if task.type not in {"RETRIEVE", "CROSS_DOCK"} or not task.order_id:
             return (9, 9, 9, 9)
         order = self.orders.get(task.order_id)
         if order is None:
@@ -5227,7 +5387,8 @@ class WarehouseSimulation:
         key = (next_cell["col"], next_cell["row"])
         goal = self._goal_for_robot(robot)
         goal_key = (goal["col"], goal["row"]) if goal else None
-        if goal_key == key:
+        has_job = bool(robot.task_id) or robot.state != "IDLE"
+        if goal_key == key and has_job:
             return False
         return key in self._worker_cells()
 
@@ -5500,7 +5661,9 @@ class WarehouseSimulation:
             ]
             # Prioritise lines whose item type is currently in stock so that
             # limited worker slots are not monopolised by stockout lines.
-            queued_lines.sort(key=lambda ol: (0 if self._find_item_slot(ol[1].item_type) else 1))
+            queued_lines.sort(
+                key=lambda ol: 0 if self._find_item_slot(ol[1].item_type) or self._cross_dock_package(ol[1].item_type) else 1
+            )
             for (order, line), worker in zip(queued_lines, open_slots):
                 line.target_dock_id = dock_id
                 line.target_worker_id = worker.id

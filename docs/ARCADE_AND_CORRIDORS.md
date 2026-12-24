@@ -9,7 +9,7 @@ Narrow corridors are built from the existing layout:
 | Kind | Source | Capacity N |
 | --- | --- | --- |
 | One-way transfer aisles | `oneWayAisles` rows 5, 6, 12, 13 split into 3-cell rack-bay segments | **1 per segment** |
-| Outbound right wall | choke cells on cols 33–34 | 8 (hotspot ownership still applies) |
+| Outbound right wall | choke cells on cols 33–34 | 8 (a robot waits only for higher-priority traffic within two cells, so several can drop off side by side) |
 | Support / charge approach | choke cells row ≥ 23 | 4 |
 
 `CorridorReservationManager` (`corridor_reservation_v1`) is a collaborator of `TrafficManagementService`. It does not replace the WCS.
@@ -17,7 +17,10 @@ Narrow corridors are built from the existing layout:
 Rules:
 
 - At most **N=1** robot may occupy a narrow one-way **segment** (3 cells). The loser is routed to a **lay-by** (adjacent navigable cell or home), not left sitting in the spine. The full transfer lane is not a single token so following traffic can still move.
-- Idle robots in live lanes (one-way aisles or choke points) evacuate to a lay-by while work is pending; otherwise they park home.
+- Two robots that each hold the segment the other needs may trade places on the same tick, since neither could go first.
+- A robot that is ahead of a reservation's owner does not wait for it. The owner has to drive through that robot's cell first.
+- When a robot is told to wait, the robots directly behind it wait too, so two robots never share a cell.
+- Idle robots in live lanes (one-way aisles or choke points), or on the goal or next few cells of a working robot, move to a lay-by while work is pending; otherwise they park home.
 - Charging is staggered: at most **N=1** robot may approach each charge column (12 / 15 / 18) at a time. Assignments still use dedicated home pads.
 - Human-held (arcade) robots occupy the corridor they stand in and cannot be evicted by WCS.
 

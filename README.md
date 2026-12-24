@@ -18,6 +18,28 @@ Truck → receive → label/scan → bins → robot put-away → racks
          (+ battery charging, robot faults and recovery)
 ```
 
+### Result: finding what held the fleet back
+
+At twice the normal order volume the same 12 robots now ship **40% more packages**, and on a normal day 88% of orders leave on time instead of 80%. No robots were added and none were made faster.
+
+| Average of several random seeds, 10 simulated minutes each | Before | After |
+|---|---|---|
+| Normal day: orders on time | 79.6% | **88.2%** |
+| Double volume: packages shipped | 72 | **101** |
+| Double volume: orders on time | 16% | **45%** |
+| Robots taken out of service, normal day | 28.5 | **9.2** |
+| Robots overlapping another robot, counted every tick, normal day | 558 | **0** |
+
+The cause was right of way, not robot count. A robot could be told to wait for a cell that was reserved by the robot *behind* it, so neither moved until both were declared stuck and taken out of service. The fixes:
+
+- A reservation no longer holds back a robot that is ahead of the one that made it.
+- A robot waits when the robot in front of it is told to wait, instead of driving into the same cell.
+- Several robots can drop off side by side at the outbound wall, which used to serve one at a time.
+- Idle robots move out of the way, and idle outbound robots help with put-away.
+- Put-away counts the real driving distance, and an order for an item that is out of rack stock is served straight from the inbound bin.
+
+Normal day uses 8 seeds and double volume uses 4. None of them were used while tuning. In the other seven scenarios (4 seeds each, shorter runs) the average on-time rate went up in six and stayed level in the robot fault burst. Most orders that are still late are waiting for an item that has not arrived at the warehouse yet.
+
 ### What I built (portfolio highlights)
 
 - **Python simulation authority** with a thin React shell — browser never owns sim truth; frame/dashboard polling + RAF canvas rendering  
@@ -84,7 +106,7 @@ Battery charging, random robot faults, and recovery run alongside the main flow.
 
 ### Fleet — 12 robots
 
-Four inbound, four flex, and four outbound robots, each with explicit battery and health state: `ok`, `low_battery`, `charging`, `blocked`, `degraded`, `offline`, `stuck`. Faulted robots recover automatically. Robots move slower when loaded, turning, degraded, or in the charging and maintenance areas.
+Four inbound, four flex, and four outbound robots, each with explicit battery and health state. The roles are preferences: flex robots do both kinds of work, and outbound robots help with put-away when no order is waiting, keeping two in reserve. Health is one of `ok`, `low_battery`, `charging`, `blocked`, `degraded`, `offline`, `stuck`. Faulted robots recover automatically. Robots move slower when loaded, turning, degraded, or in the charging and maintenance areas.
 
 ### Workers — 8 people
 
@@ -92,11 +114,13 @@ Four receiving and four shipping workers move packages between the docks and con
 
 ### Storage
 
-Each put-away scores every free slot by distance to the outbound and stow areas, local congestion, how full the rack is, and whether nearby racks hold items often ordered with it. Demand velocity, a short-term forecast, and stockout risk are recalculated on a fixed cadence and shown on the dashboard.
+Each put-away scores every free slot by the driving distance from the bin to the slot and on to the outbound wall, local congestion, how full the rack is, and whether nearby racks hold items often ordered with it. Demand velocity, a short-term forecast, and stockout risk are recalculated on a fixed cadence and shown on the dashboard.
+
+**Cross-docking.** When an order needs an item that is out of rack stock but waiting in an inbound bin, a robot takes it straight to the outbound conveyor instead of storing it first.
 
 ### Traffic management
 
-One-way transfer lanes, choke-point reservations, **exclusive corridor tokens (one robot per 3-cell aisle segment)**, congestion-weighted routing, and a decaying congestion heatmap.
+One-way transfer lanes, choke-point reservations with right of way for the robot in front, **exclusive corridor tokens (one robot per 3-cell aisle segment)**, congestion-weighted routing, and a decaying congestion heatmap.
 
 **Path planning is prioritized space-time A\*.** Robots are planned one at a time in task-priority order. Each path reserves its cells and moves over time, and every later robot plans around those reservations. This is fast and simple, but it isn't optimal or complete: a low-priority robot can be left without a path and has to wait for a later replan. The planner looks 96–140 time steps ahead, depending on the policy, and replans as tasks and blockages change.
 

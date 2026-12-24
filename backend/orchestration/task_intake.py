@@ -140,7 +140,6 @@ class TaskGenerationService:
     service_id = "task_generation_v1"
 
     def generate(self, simulation: WarehouseSimulation) -> None:
-        simulation._generate_cross_dock_tasks()
         simulation._generate_stage_tasks()
         simulation._generate_retrieve_tasks()
         simulation._generate_store_tasks()
