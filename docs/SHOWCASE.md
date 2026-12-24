@@ -23,6 +23,6 @@ Start the app with `make run` (or `.\run.ps1` on Windows) and open `http://local
 | 5 | Press **Pause** | Robots that are held up carry a label with the reason, such as `waiting corridor` or `yielding`. |
 | 6 | **Compare policies** in the operations console | Two policies on the same scenario and seed for two simulated minutes each. It takes about 15 seconds. |
 | 7 | **Pre-run** a few minutes, then drag the timeline | Simulates ahead as fast as possible and plays the result back. |
-| 8 | Pick another scenario and restart | Eight presets, from a normal day to a robot fault burst. |
+| 8 | Pick another scenario or number of robots and restart | Eight presets, from a normal day to a robot fault burst, with 4 to 24 robots. |
 
 The same data is available over HTTP: `GET /health`, `GET /frame`, `GET /dashboard` (includes `influences[]`), `GET /compare` and `POST /robots/{id}/take`.

@@ -41,6 +41,7 @@ export const OperationsConsole = memo(function OperationsConsole({
   const [selectedScenarioId, setSelectedScenarioId] = useState(status.scenarioId ?? scenarioCatalog.defaultScenarioId);
   const [selectedPolicyId, setSelectedPolicyId] = useState(status.policyId ?? scenarioCatalog.defaultPolicyId);
   const [seed, setSeed] = useState(String(status.seed ?? 1337));
+  const [fleetSize, setFleetSize] = useState(status.fleetSize ?? 12);
   const [prerunMinutes, setPrerunMinutes] = useState('5');
   const [comparisonBaselinePolicyId, setComparisonBaselinePolicyId] = useState('balanced');
   const [comparisonCandidatePolicyId, setComparisonCandidatePolicyId] = useState('throughput');
@@ -53,6 +54,11 @@ export const OperationsConsole = memo(function OperationsConsole({
     setSelectedPolicyId(status.policyId ?? scenarioCatalog.defaultPolicyId);
   }, [status.policyId, scenarioCatalog.defaultPolicyId]);
 
+  useEffect(() => {
+    setFleetSize(status.fleetSize);
+  }, [status.fleetSize]);
+
+  const fleetRange = scenarioCatalog.fleetSize ?? { min: 4, max: 24, default: 12 };
   const dockUtilizationEntries = Object.entries(analyticsSummary?.dockUtilization ?? {});
   const workflowRates = Object.entries(RATE_LABELS)
     .map(([stage, label]) => [label, Number(analyticsSummary?.workflowThroughputPerHour?.[stage] ?? 0)]);
@@ -98,15 +104,27 @@ export const OperationsConsole = memo(function OperationsConsole({
             <span>Seed (the same seed repeats the same run)</span>
             <input value={seed} onChange={(event) => setSeed(event.target.value)} inputMode="numeric" />
           </label>
+          <label className="ops-field">
+            <span>Robots: <strong>{fleetSize}</strong>{fleetSize === status.fleetSize ? '' : ` (now ${status.fleetSize})`}</span>
+            <input
+              type="range"
+              min={fleetRange.min}
+              max={fleetRange.max}
+              step="1"
+              value={fleetSize}
+              onChange={(event) => setFleetSize(Number(event.target.value))}
+            />
+          </label>
+          <p className="small-note">Orders stay the same whatever the fleet size, and are sized for {fleetRange.default} robots.</p>
           <div className="ops-actions">
             <button
               className="secondary-button"
               type="button"
               onClick={() => {
-                void onApplyScenario({ scenarioId: selectedScenarioId, seed });
+                void onApplyScenario({ scenarioId: selectedScenarioId, seed, fleetSize });
               }}
             >
-              Restart with this scenario
+              Restart with these settings
             </button>
           </div>
           <label className="ops-field">
@@ -213,6 +231,7 @@ export const OperationsConsole = memo(function OperationsConsole({
                 void onRunComparison({
                   scenarioId: selectedScenarioId,
                   seed,
+                  fleetSize,
                   baselinePolicyId: comparisonBaselinePolicyId,
                   candidatePolicyId: comparisonCandidatePolicyId,
                 });
@@ -252,10 +271,10 @@ export const OperationsConsole = memo(function OperationsConsole({
                 primaryRacks={primaryRacks}
                 bufferRacks={bufferRacks}
               />
-              <p className="small-note">Same scenario and seed for both. The maps show where the robots ended up. One seed is one sample, so try a few before you pick a policy.</p>
+              <p className="small-note">Same scenario, seed and {comparison.fleetSize} robots for both. The maps show where the robots ended up. One seed is one sample, so try a few before you pick a policy.</p>
             </div>
           ) : (
-            <p className="small-note">Runs the chosen scenario and seed for two simulated minutes under each policy. It takes about 15 seconds and doesn't touch the live run.</p>
+            <p className="small-note">Runs the chosen scenario, seed and number of robots for two simulated minutes under each policy. It takes about 15 seconds and doesn't touch the live run.</p>
           )}
         </section>
       </div>

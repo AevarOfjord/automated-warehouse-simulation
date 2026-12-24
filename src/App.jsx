@@ -22,7 +22,7 @@ const InfoBar = memo(function InfoBar({ dashboard, status }) {
     ['Packages received', metrics.inboundReceived],
     ['Packages shipped', metrics.outboundCompleted],
     ['Orders on time', metrics.ordersDue > 0 ? `${metrics.onTimeCompletionRate.toFixed(0)}%` : '–'],
-    ['Robots on a task', metrics.robotsActive],
+    ['Robots on a task', `${metrics.robotsActive} of ${status.fleetSize}`],
     ['Robots charging', health.charging ?? 0],
     ['Blocked or faulted', needsAttention],
     ['Backend', status.connection],
@@ -64,7 +64,7 @@ export default function App() {
         <div>
           <h1>Automated Warehouse</h1>
           <p className="hero-copy">
-            Twelve robots receive, store and ship packages under one control system. Click a robot to drive it yourself.
+            A fleet of robots receives, stores and ships packages under one control system. Click a robot to drive it yourself.
           </p>
         </div>
         <SpeedControl
@@ -108,8 +108,8 @@ export default function App() {
           controlSummary={dashboardState.controlSummary}
           analyticsSummary={dashboardState.analyticsSummary}
           workers={dashboardState.workers}
-          onApplyScenario={({ scenarioId, seed }) => {
-            void store.applyScenario({ scenarioId, seed });
+          onApplyScenario={(request) => {
+            void store.applyScenario(request);
           }}
           onSetPolicy={(policyId) => {
             void store.setPolicy(policyId);

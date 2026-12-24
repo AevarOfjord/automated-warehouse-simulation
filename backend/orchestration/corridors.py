@@ -15,7 +15,6 @@ ONE_WAY_SEGMENT_WIDTH = 3
 CHARGE_COLUMN_APPROACH_LIMIT = 1
 # How far ahead of a working robot an idle robot has to clear the way.
 WANTED_PATH_CELLS = 6
-CHARGE_COLUMNS = (12, 15, 18)
 
 
 def _cell_tuple(cell: dict) -> tuple[int, int]:
@@ -75,6 +74,7 @@ class CorridorReservationManager:
         self.corridors: list[Corridor] = []
         self._by_cell: dict[tuple[int, int], Corridor] = {}
         self._exclusive_cells: set[tuple[int, int]] = set()
+        self.charge_columns: frozenset[int] = frozenset()
 
     def rebuild(self, simulation: WarehouseSimulation) -> None:
         warehouse = simulation.warehouse
@@ -82,6 +82,7 @@ class CorridorReservationManager:
         height = len(navigability)
         width = len(navigability[0]) if height else 0
         corridors: list[Corridor] = []
+        self.charge_columns = frozenset(cell["col"] for cell in warehouse["chargingArea"]["serviceCells"])
 
         for aisle in warehouse.get("oneWayAisles", []):
             col = aisle["colStart"]
@@ -457,7 +458,7 @@ class CorridorReservationManager:
         if target is None or robot.cell == target:
             return True
         col = target["col"]
-        if col not in CHARGE_COLUMNS:
+        if col not in self.charge_columns:
             return True
         approaching = []
         for other in simulation.robots:

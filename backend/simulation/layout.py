@@ -167,23 +167,17 @@ SHIPPING_DOCKS = [
 TRUCK_DOCKS = RECEIVING_DOCKS + SHIPPING_DOCKS
 
 # ---------------------------------------------------------------------------
-# Charging / home cells — 12 dedicated spots in three vertical stacks.
+# Charging / home cells — one dedicated spot per robot, in vertical stacks of four.
+# The first three stacks serve the default fleet. Larger fleets open the other three.
 # ---------------------------------------------------------------------------
 
-CHARGE_HOME_CELLS = [
-    {"col": 12, "row": 26},
-    {"col": 12, "row": 25},
-    {"col": 12, "row": 24},
-    {"col": 12, "row": 23},
-    {"col": 15, "row": 26},
-    {"col": 15, "row": 25},
-    {"col": 15, "row": 24},
-    {"col": 15, "row": 23},
-    {"col": 18, "row": 26},
-    {"col": 18, "row": 25},
-    {"col": 18, "row": 24},
-    {"col": 18, "row": 23},
-]
+DEFAULT_FLEET_SIZE = 12
+MIN_FLEET_SIZE = 4
+_CHARGE_STACK_COLS = (12, 15, 18, 21, 24, 10)
+_CHARGE_STACK_ROWS = (26, 25, 24, 23)
+ALL_CHARGE_HOME_CELLS = [{"col": col, "row": row} for col in _CHARGE_STACK_COLS for row in _CHARGE_STACK_ROWS]
+MAX_FLEET_SIZE = len(ALL_CHARGE_HOME_CELLS)
+CHARGE_HOME_CELLS = ALL_CHARGE_HOME_CELLS[:DEFAULT_FLEET_SIZE]
 
 CHARGING_AREA = {
     "label": "Charging",
@@ -448,7 +442,23 @@ def build_buffer_racks() -> list[dict]:
     return []
 
 
-def build_warehouse() -> dict:
+def _choke_points_for(home_cells: list[dict]) -> list[dict]:
+    """The fixed choke points, plus the lane beside each charging stack that a larger fleet opens."""
+    extra_homes = home_cells[DEFAULT_FLEET_SIZE:]
+    navigability = build_navigability_grid()
+    choke_points = [cell for cell in CHOKE_POINTS if cell not in extra_homes]
+    for home in extra_homes:
+        lane_cell = {"col": home["col"] - 1, "row": home["row"]}
+        if navigability[lane_cell["row"]][lane_cell["col"]] and lane_cell not in choke_points:
+            choke_points.append(lane_cell)
+    return deepcopy(choke_points)
+
+
+def build_warehouse(fleet_size: int = DEFAULT_FLEET_SIZE) -> dict:
+    """The floor for a fleet of this size. Only the charging spots and the lanes beside them differ."""
+    if not MIN_FLEET_SIZE <= fleet_size <= MAX_FLEET_SIZE:
+        raise ValueError(f"fleet size must be between {MIN_FLEET_SIZE} and {MAX_FLEET_SIZE}, got {fleet_size}")
+    home_cells = ALL_CHARGE_HOME_CELLS[:fleet_size]
     return {
         "width": GRID_WIDTH,
         "height": GRID_HEIGHT,
@@ -459,11 +469,11 @@ def build_warehouse() -> dict:
         "receivingDocks": deepcopy(RECEIVING_DOCKS),
         "shippingDocks": deepcopy(SHIPPING_DOCKS),
         "receivingStaging": deepcopy(RECEIVING_STAGING),
-        "chargingArea": deepcopy(CHARGING_AREA),
+        "chargingArea": {**CHARGING_AREA, "cells": deepcopy(home_cells), "serviceCells": deepcopy(home_cells), "queueCells": []},
         "maintenanceArea": deepcopy(MAINTENANCE_AREA),
         "oneWayAisles": deepcopy(ONE_WAY_AISLES),
-        "chokePoints": deepcopy(CHOKE_POINTS),
-        "parkingSpots": deepcopy(PARKING_SPOTS),
+        "chokePoints": _choke_points_for(home_cells),
+        "parkingSpots": deepcopy(home_cells),
         "storageLocationClasses": [{"id": "reserve", "label": "Reserve"}],
         "slowZones": deepcopy(SLOW_ZONES),
         "conveyors": [deepcopy(STRAIGHT_INBOUND_CONVEYOR), deepcopy(LOOP_CONVEYOR), deepcopy(OUTBOUND_CONVEYOR)],

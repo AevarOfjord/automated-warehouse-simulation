@@ -151,6 +151,7 @@ class WarehouseControlSystem:
             "currentScenarioId": simulation.scenario_profile.id,
             "currentScenarioLabel": simulation.scenario_profile.label,
             "currentPolicyId": simulation.policy_bundle.id,
+            "currentFleetSize": simulation.fleet_size,
             "currentPolicyLabel": simulation.policy_bundle.label,
             "dispatchPolicyId": simulation.policy_bundle.dispatch_policy_id,
             "slottingPolicyId": simulation.policy_bundle.slotting_policy_id,

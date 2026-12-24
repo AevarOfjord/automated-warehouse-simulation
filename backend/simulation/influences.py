@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any, Optional
 
-from backend.orchestration.corridors import CHARGE_COLUMN_APPROACH_LIMIT, CHARGE_COLUMNS
+from backend.orchestration.corridors import CHARGE_COLUMN_APPROACH_LIMIT
 
 if TYPE_CHECKING:
     from backend.simulation.engine import WarehouseSimulation
@@ -202,7 +202,7 @@ def _charge_stagger_influences(sim: "WarehouseSimulation") -> list[dict[str, Any
         if target is None or robot.cell == target or robot.state == "CHARGING":
             continue
         col = target["col"]
-        if col not in CHARGE_COLUMNS:
+        if col not in manager.charge_columns:
             continue
         if robot.state not in {"TO_CHARGE", "IDLE"} and not sim._robot_needs_charge(robot):
             continue
@@ -331,6 +331,7 @@ def compact_compare_frame(sim: "WarehouseSimulation") -> dict[str, Any]:
                 "id": robot.id,
                 "color": robot.color,
                 "cell": dict(robot.cell),
+                "homeCell": dict(robot.home_cell),
                 "state": robot.state,
                 "pixelPos": pixel,
                 "targetPixelPos": pixel,
