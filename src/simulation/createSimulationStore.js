@@ -1,5 +1,6 @@
 import { SIMULATION } from '../constants.js';
 import { createPlaceholderDashboard } from './staticWarehouse.js';
+import { racksFromOccupancy } from './racksFromOccupancy.js';
 
 // Optional chaining: Node unit tests load this module without Vite's import.meta.env.
 const DEFAULT_BASE_URL = import.meta.env?.VITE_API_URL ?? 'http://127.0.0.1:8000';
@@ -122,26 +123,6 @@ function createReplayEntry(frameSnapshot, dashboardSnapshot, healthSnapshot, sta
     status: statusSnapshot,
     tick: frameSnapshot.currentTick ?? dashboardSnapshot.currentTick ?? 0,
   };
-}
-
-// A frame only carries one character per slot: the item type, or "_" when the slot is empty.
-function racksFromOccupancy(racks, frameRacks = []) {
-  const byId = new Map(frameRacks.map((rack) => [rack.id, rack]));
-  return racks.map((rack) => {
-    const { occupancy, stockLevel, itemType } = byId.get(rack.id) ?? {};
-    if (typeof occupancy !== 'string') {
-      return rack;
-    }
-    return {
-      ...rack,
-      itemType,
-      stockLevel,
-      slots: rack.slots.map((slot, index) => {
-        const stored = occupancy[index] ?? '_';
-        return stored === '_' ? { ...slot, packageId: null } : { ...slot, itemType: stored, packageId: `${rack.id}-${index}` };
-      }),
-    };
-  });
 }
 
 // A pre-run records frames, not dashboards. Fill in what a frame knows so the clock,
@@ -273,6 +254,7 @@ export function createSimulationStore() {
     notice: '',
   };
   let replayHistory = [];
+  let replayStep = null;
 
   let frameTimer = null;
   let dashboardTimer = null;
@@ -462,10 +444,25 @@ export function createSimulationStore() {
     }, delayMs);
   }
 
+  // While playing, the map glides from the entry before instead of jumping ten times a second.
+  function playbackStep(from, to) {
+    const now = nowMs();
+    return {
+      entry: to,
+      frame: {
+        ...to.frame,
+        previousSnapshot: from.frame.currentSnapshot,
+        previousReceivedAtMs: now - REPLAY_STEP_MS,
+        currentReceivedAtMs: now,
+      },
+    };
+  }
+
   function scheduleReplayStep() {
     clearReplayTimer();
     replayTimer = setTimeout(() => {
       const nextIndex = Math.min(runtimeStatus.replayIndex + 1, replayHistory.length - 1);
+      replayStep = playbackStep(replayHistory[runtimeStatus.replayIndex], replayHistory[nextIndex]);
       if (nextIndex >= replayHistory.length - 1) {
         setStatus({ replayIndex: nextIndex, replayPlaying: false });
         clearReplayTimer();
@@ -848,7 +845,8 @@ export function createSimulationStore() {
     },
 
     getFrame() {
-      return currentReplayEntry()?.frame ?? frameState;
+      const entry = currentReplayEntry();
+      return (entry && replayStep?.entry === entry ? replayStep.frame : entry?.frame) ?? frameState;
     },
 
     getDashboard() {

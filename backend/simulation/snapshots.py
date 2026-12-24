@@ -30,7 +30,7 @@ def build_frame_snapshot(sim: "WarehouseSimulation") -> dict[str, Any]:
         "dockModes": sim._dock_mode_snapshot(),
         "robots": [sim._robot_snapshot(robot, path_cells=LIVE_PATH_CELLS) for robot in sim.robots],
         "workers": [sim._worker_snapshot(worker) for worker in sim.workers],
-        "inboundQueue": [sim._package_queue_item(package_id) for package_id in sim.inbound_queue],
+        "inboundQueue": [sim._dock_queue_item(package_id) for package_id in sim.inbound_queue],
         "inboundFlow": sim._inbound_flow_snapshot(),
         "outboundFlow": sim._outbound_flow_snapshot(),
         "stagedInbound": [
@@ -68,7 +68,7 @@ def build_dashboard_snapshot(sim: "WarehouseSimulation") -> dict[str, Any]:
         "primaryRacks": [sim._rack_snapshot(rack) for rack in sim.primary_racks],
         "bufferRacks": [sim._rack_snapshot(rack) for rack in sim.buffer_racks],
         "inboundQueue": [
-            sim._package_queue_item(package_id)
+            sim._dock_queue_item(package_id)
             for package_id in sim.inbound_queue
             if package_id in sim.packages
         ],

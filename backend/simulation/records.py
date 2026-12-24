@@ -141,6 +141,9 @@ class RobotRecord:
     carrying_package_id: str = ""
     action_timer: int = 0
     move_timer: int = 0
+    # Where the map draws the robot: it glides through these cell centres to the cell the robot holds.
+    drawn_at: Optional[tuple[float, float]] = None
+    drawn_route: list[dict] = field(default_factory=list)
     total_distance_traveled: int = 0
     tasks_completed: int = 0
     busy_ticks: int = 0

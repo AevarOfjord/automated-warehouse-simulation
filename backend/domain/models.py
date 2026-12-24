@@ -206,6 +206,10 @@ class QueuePackageModel(BaseModel):
     itemType: str
 
 
+class DockQueuePackageModel(QueuePackageModel):
+    cell: Optional[CellModel] = None
+
+
 class QueuePackageCellModel(BaseModel):
     id: str
     itemType: str
@@ -748,7 +752,7 @@ class FrameResponse(BaseModel):
     dockModes: dict[str, Literal["idle", "delivery", "pickup"]]
     robots: list[RobotModel]
     workers: list[WorkerModel]
-    inboundQueue: list[QueuePackageModel]
+    inboundQueue: list[DockQueuePackageModel]
     inboundFlow: InboundFlowModel
     outboundFlow: OutboundFlowModel
     stagedInbound: list[QueuePackageModel]
@@ -772,7 +776,7 @@ class DashboardResponse(BaseModel):
     warehouse: WarehouseModel
     primaryRacks: list[RackModel]
     bufferRacks: list[RackModel]
-    inboundQueue: list[QueuePackageModel]
+    inboundQueue: list[DockQueuePackageModel]
     inboundFlow: InboundFlowModel
     outboundFlow: OutboundFlowModel
     stagedInbound: list[QueuePackageModel]
