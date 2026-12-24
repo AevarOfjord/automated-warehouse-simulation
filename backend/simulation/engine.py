@@ -1265,6 +1265,7 @@ class WarehouseSimulation:
             self._update_history()
             self._prune_done_tasks()
 
+        self._advance_drawn_robots()
         self._update_metrics()
 
     # ── Task generation ──────────────────────────────────────────────────────
@@ -3335,7 +3336,8 @@ class WarehouseSimulation:
                     self._request_replan(urgent=True)
                 elif robot.state in {"OFFLINE", "MAINTENANCE"}:
                     robot.state = "IDLE"
-                self._push_event("success", "recovery", f"R{robot.id} recovered and is dispatchable again")
+                moved = " was taken to the maintenance bay, repaired and" if robot.cell in self._maintenance_area()["serviceCells"] else ""
+                self._push_event("success", "recovery", f"R{robot.id}{moved} is dispatchable again")
 
     def _dispatch_charging_and_maintenance(self) -> None:
         charging_candidates = [
@@ -4885,6 +4887,10 @@ class WarehouseSimulation:
         package = self.packages[package_id]
         return {"id": package.id, "itemType": package.item_type}
 
+    def _dock_queue_item(self, package_id: str) -> dict:
+        """An unloaded package with the dock cell a worker takes it from, or no cell while it is still in the truck."""
+        return {**self._package_queue_item(package_id), "cell": self._truck_delivery_cell_for_package(package_id)}
+
     def _package_location_snapshot(self) -> dict[str, dict[str, Any]]:
         locations: dict[str, dict[str, Any]] = {}
         for package_id, package in self.packages.items():
@@ -5143,17 +5149,69 @@ class WarehouseSimulation:
             "degraded": robot.health_status == "degraded",
         }
 
+    def _advance_drawn_robots(self) -> None:
+        """Glide each drawn robot towards the cell it holds.
+
+        The move timer can't be drawn directly: it is preset after a wait, and it runs while the next
+        cell is still taken. Following held cells keeps robots off racks and out of each other.
+        """
+        for robot in self.robots:
+            heading = self._drawn_heading(robot)
+            pixel = self._cell_to_pixel(heading)
+            if robot.drawn_at is None:
+                robot.drawn_at = (pixel["x"], pixel["y"])
+                continue
+            last = robot.drawn_route[-1] if robot.drawn_route else None
+            last_pixel = self._cell_to_pixel(last) if last else {"x": robot.drawn_at[0], "y": robot.drawn_at[1]}
+            step = abs(pixel["x"] - last_pixel["x"]) + abs(pixel["y"] - last_pixel["y"])
+            if step > CELL_SIZE * 1.01 and self._arcade_held(robot):
+                # The operator changed direction before the robot left its cell, so it turns back first.
+                robot.drawn_route = [dict(robot.cell), dict(heading)]
+            elif step > CELL_SIZE * 1.01:
+                # Not a drive: a recovered robot was moved to the maintenance bay.
+                robot.drawn_at = (pixel["x"], pixel["y"])
+                robot.drawn_route = []
+                continue
+            elif step > 0:
+                robot.drawn_route.append(dict(heading))
+            if not robot.drawn_route:
+                continue
+
+            x, y = robot.drawn_at
+            points = [self._cell_to_pixel(cell) for cell in robot.drawn_route]
+            remaining = 0.0
+            from_x, from_y = x, y
+            for point in points:
+                remaining += abs(point["x"] - from_x) + abs(point["y"] - from_y)
+                from_x, from_y = point["x"], point["y"]
+            # A robot sent on right after a wait covers cells faster than its normal pace.
+            pace = CELL_SIZE / self._ticks_per_cell_for_robot(robot)
+            budget = pace * max(1.0, remaining / CELL_SIZE)
+            for point in points:
+                distance = abs(point["x"] - x) + abs(point["y"] - y)
+                if distance > budget + 1e-6:
+                    share = budget / distance
+                    x += (point["x"] - x) * share
+                    y += (point["y"] - y) * share
+                    break
+                x, y = point["x"], point["y"]
+                budget -= distance
+                robot.drawn_route.pop(0)
+            robot.drawn_at = (x, y)
+
+    def _drawn_heading(self, robot: RobotRecord) -> dict:
+        """The held cell, or for a robot driven by hand the next cell too, so a key press shows at once."""
+        if self._arcade_held(robot) and robot.arcade_command and len(robot.path) > 1:
+            if not self._occupied_by_other(robot.id, robot.path[1]):
+                return robot.path[1]
+        return robot.cell
+
     def _robot_snapshot(self, robot: RobotRecord, *, path_cells: int = VISIBLE_PATH_CELLS) -> dict:
         path = robot.planned_path or [dict(robot.cell)]
-        current = robot.cell
-        target = path[1] if len(path) > 1 else current
-        progress = robot.move_timer / self._ticks_per_cell_for_robot(robot) if len(path) > 1 else 0.0
-        pixel = self._cell_to_pixel(current)
-        target_pixel = self._cell_to_pixel(target)
-        position = {
-            "x": round(pixel["x"] + (target_pixel["x"] - pixel["x"]) * progress, 2),
-            "y": round(pixel["y"] + (target_pixel["y"] - pixel["y"]) * progress, 2),
-        }
+        target_pixel = self._cell_to_pixel(robot.cell)
+        position = target_pixel
+        if robot.drawn_at is not None:
+            position = {"x": round(robot.drawn_at[0], 2), "y": round(robot.drawn_at[1], 2)}
         carrying = None
         if robot.carrying_package_id:
             package = self.packages.get(robot.carrying_package_id)

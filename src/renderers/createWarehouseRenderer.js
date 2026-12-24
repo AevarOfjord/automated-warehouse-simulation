@@ -1,5 +1,7 @@
 import { EVENTS, GRID, ROBOT, SIMULATION } from '../constants.js';
 import { COLORS, ITEM_COLORS, darken, withAlpha } from '../utils/colors.js';
+import { racksFromOccupancy } from '../simulation/racksFromOccupancy.js';
+import { beltRoute } from './beltRoutes.js';
 
 const FRAME_BUDGET_MS = 1000 / 60;
 const AXIS_MARGIN = 20;
@@ -7,7 +9,15 @@ const PLAYFIELD_WIDTH = GRID.WIDTH * GRID.CELL_SIZE;
 const PLAYFIELD_HEIGHT = GRID.HEIGHT * GRID.CELL_SIZE;
 const OUTBOUND_PACKAGE_PIXELS_PER_SECOND = (GRID.CELL_SIZE * EVENTS.TICK_RATE * 0.5) / ROBOT.TICKS_PER_CELL;
 const INBOUND_PACKAGE_PIXELS_PER_SECOND = OUTBOUND_PACKAGE_PIXELS_PER_SECOND * 2;
-const PACKAGE_CENTER_SNAP_PIXELS = 0.75;
+// A package this far behind the simulation speeds up. It stays on the belt instead of cutting a corner.
+const PACKAGE_CATCH_UP_PIXELS = GRID.CELL_SIZE * 1.5;
+// A larger step is a restart or a jump on the replay timeline, not movement.
+const MAX_ANIMATED_TICK_STEP = 40;
+const MAX_INTERPOLATED_PIXELS = GRID.CELL_SIZE * 2;
+// A robot that recovers from a fault is moved to the maintenance bay in one step. It fades in there.
+const ROBOT_MOVED_PIXELS = GRID.CELL_SIZE * 4;
+const ROBOT_FADE_MS = 700;
+const HANDOFF_PIXELS_PER_SECOND = GRID.CELL_SIZE * 6;
 const WORKER_CYCLE_MS = 950;
 const PACKAGE_TRANSITION_GRACE_MS = 220;
 const LOCATION_CLASS_COLORS = {
@@ -523,27 +533,24 @@ function orderedDockCells(truckDocks, dockModes, key, mode) {
   return queueCells;
 }
 
-function drawDockQueue(ctx, items, truckDocks, dockModes) {
-  const queueCells = orderedDockCells(truckDocks, dockModes, 'handoffCells', 'delivery');
-  items.slice(0, queueCells.length).forEach((item, index) => {
-    const queueCell = queueCells[index];
-    const cellX = queueCell.col * GRID.CELL_SIZE;
-    const cellY = queueCell.row * GRID.CELL_SIZE;
-    const boxSize = 12;
-    const x = cellX + (GRID.CELL_SIZE - boxSize) / 2;
-    const y = cellY + (GRID.CELL_SIZE - boxSize) / 2;
-
-    ctx.fillStyle = ITEM_COLORS[item.itemType];
-    ctx.fillRect(x, y, boxSize, boxSize);
-    ctx.strokeStyle = withAlpha('#000000', 0.25);
-    ctx.strokeRect(x, y, boxSize, boxSize);
-  });
+// Packages without a cell are still in the truck.
+function drawDockQueue(ctx, items) {
+  for (const item of items) {
+    if (item.cell) {
+      drawPackageMarker(ctx, item, item.itemType, { inset: 6 });
+    }
+  }
 }
 
 function drawOutboundOrders(ctx, orders, truckDocks, dockModes) {
-  const queueCells = orderedDockCells(truckDocks, dockModes, 'handoffCells', 'pickup');
-  orders.slice(0, queueCells.length).forEach((order, index) => {
-    const queueCell = queueCells[index];
+  const openCells = new Map(truckDocks
+    .filter((dock) => dockModes[dock.id] === 'pickup')
+    .map((dock) => [dock.id, [...dock.handoffCells]]));
+  orders.forEach((order) => {
+    const queueCell = openCells.get(order.targetDockId)?.shift();
+    if (!queueCell) {
+      return;
+    }
     const centerX = queueCell.col * GRID.CELL_SIZE + GRID.CELL_SIZE / 2;
     const centerY = queueCell.row * GRID.CELL_SIZE + GRID.CELL_SIZE / 2;
 
@@ -731,10 +738,7 @@ function drawWorkers(ctx, workers = []) {
       drawPackageMarker(
         ctx,
         {
-          pixelPos: {
-            x: x + Math.cos(facingAngle) * 12,
-            y: y + Math.sin(facingAngle) * 12,
-          },
+          pixelPos: worker.packagePixelPos ?? carriedPackagePixelPos(worker),
         },
         worker.carryingPackage.itemType,
         { inset: 7 },
@@ -887,6 +891,8 @@ function drawRobots(ctx, robots) {
           : COLORS.outbound;
 
     ctx.save();
+    ctx.globalAlpha = robot.opacity ?? 1;
+    ctx.save();
     ctx.shadowColor = withAlpha(robot.color, 0.35);
     ctx.shadowBlur = 14;
     ctx.beginPath();
@@ -905,10 +911,11 @@ function drawRobots(ctx, robots) {
     ctx.fillText(`R${robot.id}`, x, y + 1);
 
     if (robot.carryingPackage) {
+      const box = robot.packagePixelPos ?? { x, y: y - 14 };
       ctx.fillStyle = ITEM_COLORS[robot.carryingPackage.itemType];
-      ctx.fillRect(x - 6, y - 20, 12, 12);
+      ctx.fillRect(box.x - 6, box.y - 6, 12, 12);
       ctx.strokeStyle = withAlpha('#000000', 0.25);
-      ctx.strokeRect(x - 6, y - 20, 12, 12);
+      ctx.strokeRect(box.x - 6, box.y - 6, 12, 12);
     }
 
     if (robot.task?.type === 'REPLENISH') {
@@ -925,6 +932,7 @@ function drawRobots(ctx, robots) {
     ctx.fillRect(x - 10, y + 13, 20, 4);
     ctx.fillStyle = batteryLevel <= 20 ? COLORS.outbound : batteryLevel <= 35 ? COLORS.highlight : COLORS.inbound;
     ctx.fillRect(x - 10, y + 13, Math.max(2, (20 * batteryLevel) / 100), 4);
+    ctx.restore();
   }
 }
 
@@ -942,23 +950,71 @@ function extractPositions(snapshot) {
   return positions;
 }
 
-function animatePackages(entries, motionMap, deltaSeconds, pixelsPerSecond = OUTBOUND_PACKAGE_PIXELS_PER_SECOND) {
-  const maxDistance = pixelsPerSecond * deltaSeconds;
+function moveAlongRoute(position, route, pixels) {
+  let current = position;
+  let left = pixels;
+  while (route.length && left > 0) {
+    const next = cellCenter(route[0]);
+    const distance = Math.hypot(next.x - current.x, next.y - current.y);
+    current = moveToward(current, next, left);
+    if (distance > left) {
+      break;
+    }
+    left -= distance;
+    route.shift();
+  }
+  return current;
+}
+
+function routeLength(position, route) {
+  let length = 0;
+  let from = position;
+  for (const cell of route) {
+    const to = cellCenter(cell);
+    length += Math.hypot(to.x - from.x, to.y - from.y);
+    from = to;
+  }
+  return length;
+}
+
+// motionMap holds, per package, the drawn position, the last cell the simulation reported
+// and the cells still to pass on the way there.
+function animatePackages(entries, warehouse, motionMap, deltaSeconds, pixelsPerSecond) {
   return entries.map((entry) => {
-    const target = cellCenter(entry.cell);
-    const previous = motionMap.get(entry.id) ?? target;
-    const moved = maxDistance > 0
-      ? moveToward(previous, target, maxDistance)
-      : previous;
-    const pixelPos = Math.hypot(target.x - moved.x, target.y - moved.y) <= PACKAGE_CENTER_SNAP_PIXELS
-      ? target
-      : moved;
-    motionMap.set(entry.id, pixelPos);
+    const known = motionMap.get(entry.id);
+    let pixelPos = known ? { x: known.x, y: known.y } : cellCenter(entry.cell);
+    const route = known?.route ?? [];
+    if (known && (!known.cell || cellKey(known.cell) !== cellKey(entry.cell))) {
+      route.push(...beltRoute(warehouse, known.cell, entry.cell));
+    }
+    const catchUp = Math.max(1, routeLength(pixelPos, route) / PACKAGE_CATCH_UP_PIXELS);
+    pixelPos = moveAlongRoute(pixelPos, route, pixelsPerSecond * catchUp * deltaSeconds);
+    motionMap.set(entry.id, { ...pixelPos, cell: entry.cell, route });
     return {
       ...entry,
       pixelPos,
     };
   });
+}
+
+// Packages move at the pace of the simulation, whatever speed or replay step is chosen.
+function trackPace(renderStateRef, tick, timestamp) {
+  const last = renderStateRef.pace;
+  if (!last) {
+    renderStateRef.pace = { tick, timestamp, factor: 1 };
+    return { factor: 1, jumped: false };
+  }
+  const ticks = tick - last.tick;
+  if (!ticks) {
+    return { factor: last.factor, jumped: false };
+  }
+  const jumped = ticks < 0 || ticks > MAX_ANIMATED_TICK_STEP;
+  const seconds = (timestamp - last.timestamp) / 1000;
+  // After a pause the elapsed time says nothing about the speed.
+  const measured = !jumped && seconds > 0 && seconds < 1 ? ticks / seconds / EVENTS.TICK_RATE : last.factor;
+  const factor = last.factor + (measured - last.factor) * 0.3;
+  renderStateRef.pace = { tick, timestamp, factor };
+  return { factor, jumped };
 }
 
 function carriedPackagePixelPos(worker) {
@@ -970,24 +1026,90 @@ function carriedPackagePixelPos(worker) {
   };
 }
 
-function animateInboundFlow(inboundFlow, warehouse, motionMap, visiblePackageIds, deltaSeconds) {
+// Snapshots arrive unevenly. When one comes early, drive on from the drawn position instead of skipping ahead.
+function glideRobots(renderState, renderStateRef, deltaSeconds) {
+  const motion = renderStateRef.robotMotion ?? new Map();
+  renderStateRef.robotMotion = motion;
+  return renderState.robots.map((robot) => {
+    const goal = renderState.snapshotPositions?.get(robot.id);
+    const known = motion.get(robot.id);
+    if (!goal) {
+      return robot;
+    }
+    const jumped = known && Math.abs(goal.x - known.goal.x) + Math.abs(goal.y - known.goal.y) > MAX_INTERPOLATED_PIXELS;
+    if (!known || jumped) {
+      const { x, y } = robot.pixelPos;
+      // First sight is already part of the way to its goal.
+      const route = [cornerBetween({ x, y }, goal), goal].filter(Boolean);
+      motion.set(robot.id, { x, y, goal, route, snapshotId: renderState.snapshotId });
+      return robot;
+    }
+    if (known.snapshotId !== renderState.snapshotId) {
+      known.route.push(...[cornerBetween(known.goal, goal), goal].filter(Boolean));
+      known.goal = goal;
+      known.snapshotId = renderState.snapshotId;
+    }
+    let left = 0;
+    let from = known;
+    for (const point of known.route) {
+      left += Math.hypot(point.x - from.x, point.y - from.y);
+      from = point;
+    }
+    const deltaMs = deltaSeconds * 1000;
+    let budget = left * Math.min(1, deltaMs / Math.max(1, renderState.msToNextSnapshot + deltaMs));
+    let position = { x: known.x, y: known.y };
+    while (known.route.length) {
+      const [next] = known.route;
+      const distance = Math.hypot(next.x - position.x, next.y - position.y);
+      if (distance > budget + 0.01) {
+        position = moveToward(position, next, budget);
+        break;
+      }
+      position = { x: next.x, y: next.y };
+      budget -= distance;
+      known.route.shift();
+    }
+    known.x = position.x;
+    known.y = position.y;
+    return { ...robot, pixelPos: position };
+  });
+}
+
+function fadeInMovedRobots(robots, renderStateRef, timestamp) {
+  const seen = renderStateRef.robotSightings ?? new Map();
+  renderStateRef.robotSightings = seen;
+  return robots.map((robot) => {
+    const last = seen.get(robot.id);
+    const { x, y } = robot.pixelPos;
+    const moved = last && Math.hypot(x - last.x, y - last.y) > ROBOT_MOVED_PIXELS;
+    const movedAt = moved ? timestamp : last?.movedAt;
+    seen.set(robot.id, { x, y, movedAt });
+    return movedAt === undefined || timestamp - movedAt >= ROBOT_FADE_MS
+      ? robot
+      : { ...robot, opacity: (timestamp - movedAt) / ROBOT_FADE_MS };
+  });
+}
+
+function animateInboundFlow(inboundFlow, warehouse, motionMap, visiblePackageIds, deltaSeconds, pace) {
   if (!inboundFlow || !warehouse) {
     return inboundFlow;
   }
 
   const straightConveyor = animatePackages(
     inboundFlow.straightConveyor ?? [],
+    warehouse,
     motionMap,
     deltaSeconds,
-    INBOUND_PACKAGE_PIXELS_PER_SECOND,
+    INBOUND_PACKAGE_PIXELS_PER_SECOND * pace,
   );
   straightConveyor.forEach((pkg) => visiblePackageIds.add(pkg.id));
 
   const loopConveyor = animatePackages(
     inboundFlow.loopConveyor ?? [],
+    warehouse,
     motionMap,
     deltaSeconds,
-    INBOUND_PACKAGE_PIXELS_PER_SECOND,
+    INBOUND_PACKAGE_PIXELS_PER_SECOND * pace,
   );
   loopConveyor.forEach((pkg) => visiblePackageIds.add(pkg.id));
 
@@ -1000,7 +1122,13 @@ function animateInboundFlow(inboundFlow, warehouse, motionMap, visiblePackageIds
           ...item,
           cell: (binDef?.cells ?? [])[Math.max(0, (binDef?.cells ?? []).length - 1 - index)],
         }));
-    const animatedSlots = animatePackages(occupiedSlots, motionMap, deltaSeconds, INBOUND_PACKAGE_PIXELS_PER_SECOND);
+    const animatedSlots = animatePackages(
+      occupiedSlots,
+      warehouse,
+      motionMap,
+      deltaSeconds,
+      INBOUND_PACKAGE_PIXELS_PER_SECOND * pace,
+    );
     animatedSlots.forEach((pkg) => visiblePackageIds.add(pkg.id));
     return {
       ...runtimeBin,
@@ -1016,13 +1144,14 @@ function animateInboundFlow(inboundFlow, warehouse, motionMap, visiblePackageIds
   };
 }
 
-function animateOutboundFlow(outboundFlow, motionMap, visiblePackageIds, deltaSeconds) {
+function animateOutboundFlow(outboundFlow, warehouse, motionMap, visiblePackageIds, deltaSeconds, pace) {
   if (!outboundFlow) {
     return outboundFlow;
   }
 
-  const placementBand = animatePackages(outboundFlow.placementBand ?? [], motionMap, deltaSeconds);
-  const conveyor = animatePackages(outboundFlow.conveyor ?? [], motionMap, deltaSeconds);
+  const pixelsPerSecond = OUTBOUND_PACKAGE_PIXELS_PER_SECOND * pace;
+  const placementBand = animatePackages(outboundFlow.placementBand ?? [], warehouse, motionMap, deltaSeconds, pixelsPerSecond);
+  const conveyor = animatePackages(outboundFlow.conveyor ?? [], warehouse, motionMap, deltaSeconds, pixelsPerSecond);
   placementBand.forEach((pkg) => visiblePackageIds.add(pkg.id));
   conveyor.forEach((pkg) => visiblePackageIds.add(pkg.id));
 
@@ -1211,6 +1340,11 @@ function buildAnimatedRenderState(renderState, renderStateRef, timestamp) {
   renderStateRef.packageMotion = motionMap;
   const packageRegistry = renderStateRef.packageRegistry ?? new Map();
   renderStateRef.packageRegistry = packageRegistry;
+  const { factor: pace, jumped } = trackPace(renderStateRef, renderState.currentTick ?? 0, timestamp);
+  if (jumped) {
+    motionMap.clear();
+    packageRegistry.clear();
+  }
   const visiblePackageIds = new Set();
   const markVisiblePackage = (pkg) => {
     if (!pkg?.id) {
@@ -1223,8 +1357,25 @@ function buildAnimatedRenderState(renderState, renderStateRef, timestamp) {
     });
   };
 
-  const inboundFlow = animateInboundFlow(renderState.inboundFlow, renderState.warehouse, motionMap, visiblePackageIds, deltaSeconds);
-  const outboundFlow = animateOutboundFlow(renderState.outboundFlow, motionMap, visiblePackageIds, deltaSeconds);
+  const inboundFlow = animateInboundFlow(renderState.inboundFlow, renderState.warehouse, motionMap, visiblePackageIds, deltaSeconds, pace);
+  const outboundFlow = animateOutboundFlow(renderState.outboundFlow, renderState.warehouse, motionMap, visiblePackageIds, deltaSeconds, pace);
+  const inboundQueue = animatePackages(
+    (renderState.inboundQueue ?? []).filter((pkg) => pkg.cell),
+    renderState.warehouse,
+    motionMap,
+    deltaSeconds,
+    INBOUND_PACKAGE_PIXELS_PER_SECOND * pace,
+  );
+  inboundQueue.forEach(markVisiblePackage);
+  // A package that is picked up slides onto its carrier, then moves with it.
+  const handOver = (id, target) => {
+    const known = motionMap.get(id);
+    const pixelPos = known && !known.carried
+      ? moveToward(known, target, HANDOFF_PIXELS_PER_SECOND * Math.max(1, pace) * deltaSeconds)
+      : target;
+    motionMap.set(id, { ...pixelPos, carried: pixelPos.x === target.x && pixelPos.y === target.y });
+    return pixelPos;
+  };
   const workers = animateWorkers(renderState.workers, { ...renderState, inboundFlow, outboundFlow }, timestamp);
 
   for (const pkg of inboundFlow?.straightConveyor ?? []) {
@@ -1249,10 +1400,21 @@ function buildAnimatedRenderState(renderState, renderStateRef, timestamp) {
     if (!pkg?.id || !pkg?.itemType) {
       continue;
     }
-    const pixelPos = carriedPackagePixelPos(worker);
-    motionMap.set(pkg.id, pixelPos);
-    markVisiblePackage({ id: pkg.id, itemType: pkg.itemType, pixelPos });
+    worker.packagePixelPos = handOver(pkg.id, carriedPackagePixelPos(worker));
+    markVisiblePackage(pkg);
   }
+  const robots = fadeInMovedRobots(
+    glideRobots(renderState, renderStateRef, deltaSeconds),
+    renderStateRef,
+    timestamp,
+  ).map((robot) => {
+    const pkg = robot.carryingPackage;
+    if (!pkg?.id) {
+      return robot;
+    }
+    markVisiblePackage(pkg);
+    return { ...robot, packagePixelPos: handOver(pkg.id, { x: robot.pixelPos.x, y: robot.pixelPos.y - 14 }) };
+  });
 
   const transientPackages = [];
   for (const [packageId, info] of Array.from(packageRegistry.entries())) {
@@ -1264,7 +1426,7 @@ function buildAnimatedRenderState(renderState, renderStateRef, timestamp) {
       transientPackages.push({
         id: packageId,
         itemType: info.itemType,
-        pixelPos,
+        pixelPos: { x: pixelPos.x, y: pixelPos.y },
       });
       continue;
     }
@@ -1276,8 +1438,10 @@ function buildAnimatedRenderState(renderState, renderStateRef, timestamp) {
     ...renderState,
     inboundFlow,
     outboundFlow,
+    inboundQueue,
     transientPackages,
     workers,
+    robots,
   };
 }
 
@@ -1312,12 +1476,13 @@ export function drawDynamicScene(ctx, state, { reducedQuality = false, paused = 
   ctx.clearRect(0, 0, GRID.CANVAS_WIDTH, GRID.CANVAS_HEIGHT);
   ctx.save();
   ctx.translate(AXIS_MARGIN, AXIS_MARGIN);
-  drawDockQueue(ctx, state.inboundQueue, state.warehouse.truckDocks, state.dockModes ?? {});
+  drawDockQueue(ctx, state.inboundQueue);
   drawStagedInbound(ctx, state.stagedInbound ?? [], state.warehouse.receivingStaging);
+  // One slow draw switches quality for the next frame, so skipping packages here made them blink.
+  drawInboundFlow(ctx, state.inboundFlow, state.warehouse);
+  drawOutboundFlow(ctx, state.outboundFlow);
+  drawTransientPackages(ctx, state.transientPackages ?? []);
   if (!reducedQuality) {
-    drawInboundFlow(ctx, state.inboundFlow, state.warehouse);
-    drawOutboundFlow(ctx, state.outboundFlow);
-    drawTransientPackages(ctx, state.transientPackages ?? []);
     drawCorridors(ctx, state.corridors ?? []);
   }
   drawOutboundOrders(ctx, state.outboundQueue, state.warehouse.truckDocks, state.dockModes ?? {});
@@ -1333,6 +1498,35 @@ export function drawDynamicScene(ctx, state, { reducedQuality = false, paused = 
   ctx.restore();
 }
 
+function onCentreLine(value) {
+  return Math.abs((value / GRID.CELL_SIZE) % 1 - 0.5) < 0.01;
+}
+
+// Robots drive along rows and columns. When one turned between two snapshots, go through the corner.
+function cornerBetween(from, to) {
+  if (Math.abs(to.x - from.x) < 0.01 || Math.abs(to.y - from.y) < 0.01) {
+    return null;
+  }
+  return onCentreLine(from.y) && onCentreLine(to.x) ? { x: to.x, y: from.y } : { x: from.x, y: to.y };
+}
+
+function interpolateDrive(from, to, alpha) {
+  const dx = Math.abs(to.x - from.x);
+  const dy = Math.abs(to.y - from.y);
+  if (dx + dy > MAX_INTERPOLATED_PIXELS) {
+    return to;
+  }
+  const corner = cornerBetween(from, to);
+  if (!corner) {
+    return interpolatePoint(from, to, alpha);
+  }
+  const first = Math.hypot(corner.x - from.x, corner.y - from.y);
+  const travelled = alpha * (dx + dy);
+  return travelled <= first
+    ? interpolatePoint(from, corner, travelled / first)
+    : interpolatePoint(corner, to, (travelled - first) / (dx + dy - first));
+}
+
 export function interpolateRobots(previousSnapshot, currentSnapshot, alpha) {
   if (!previousSnapshot || previousSnapshot.snapshotId === 0 || previousSnapshot.robots.length !== currentSnapshot.robots.length) {
     return currentSnapshot.robots;
@@ -1341,15 +1535,24 @@ export function interpolateRobots(previousSnapshot, currentSnapshot, alpha) {
   const fromPositions = extractPositions(previousSnapshot);
   return currentSnapshot.robots.map((robot) => {
     const fromPos = fromPositions.get(robot.id);
-    if (!fromPos) {
-      return robot;
+    return fromPos ? { ...robot, pixelPos: interpolateDrive(fromPos, robot.pixelPos, alpha) } : robot;
+  });
+}
+
+function interpolateWorkers(previousWorkers = [], workers, alpha) {
+  const previousById = new Map(previousWorkers.map((worker) => [worker.id, worker]));
+  return workers.map((worker) => {
+    const previous = previousById.get(worker.id);
+    if (!previous?.pixelPos || !worker.pixelPos) {
+      return worker;
     }
+    const sameAction = previous.currentAction === worker.currentAction && previous.actionProgress <= worker.actionProgress;
     return {
-      ...robot,
-      pixelPos: {
-        x: Number((fromPos.x + (robot.pixelPos.x - fromPos.x) * alpha).toFixed(2)),
-        y: Number((fromPos.y + (robot.pixelPos.y - fromPos.y) * alpha).toFixed(2)),
-      },
+      ...worker,
+      pixelPos: interpolateDrive(previous.pixelPos, worker.pixelPos, alpha),
+      actionProgress: sameAction
+        ? previous.actionProgress + (worker.actionProgress - previous.actionProgress) * alpha
+        : worker.actionProgress,
     };
   });
 }
@@ -1373,6 +1576,21 @@ function mergeLiveCorridors(liveCorridors, layoutCorridors) {
   });
 }
 
+const racksByFrameRacks = new WeakMap();
+
+function currentRacks(racks, frameRacks) {
+  if (!frameRacks?.length) {
+    return racks;
+  }
+  const known = racksByFrameRacks.get(frameRacks);
+  if (known?.racks === racks) {
+    return known.merged;
+  }
+  const merged = racksFromOccupancy(racks, frameRacks);
+  racksByFrameRacks.set(frameRacks, { racks, merged });
+  return merged;
+}
+
 export function selectInterpolatedRenderState(frameState, dashboardState, timestamp) {
 
   const currentSnapshot = frameState.currentSnapshot;
@@ -1386,21 +1604,29 @@ export function selectInterpolatedRenderState(frameState, dashboardState, timest
   const alpha = Math.min(1, Math.max(0, elapsed / Math.max(1, pollInterval)));
 
   return {
+    snapshotId: currentSnapshot.snapshotId,
+    msToNextSnapshot: Math.max(0, pollInterval - elapsed),
+    snapshotPositions: extractPositions(currentSnapshot),
     currentTick: currentSnapshot.currentTick,
     simulationSeconds: currentSnapshot.simulationSeconds,
     dockModes: currentSnapshot.dockModes ?? dashboardState.dockModes ?? {},
     warehouse: dashboardState.warehouse,
     inboundFlow: currentSnapshot.inboundFlow ?? dashboardState.inboundFlow ?? null,
     outboundFlow: currentSnapshot.outboundFlow ?? dashboardState.outboundFlow ?? null,
-    primaryRacks: dashboardState.primaryRacks,
-    bufferRacks: dashboardState.bufferRacks,
+    // The dashboard is polled far less often, so a stored package would show in its rack too late.
+    primaryRacks: currentRacks(dashboardState.primaryRacks, currentSnapshot.primaryRacks),
+    bufferRacks: currentRacks(dashboardState.bufferRacks, currentSnapshot.bufferRacks),
     congestionHeatmap: dashboardState.congestionHeatmap ?? [],
     safetySummary: currentSnapshot.safetySummary ?? dashboardState.safetySummary ?? {},
     inboundQueue: currentSnapshot.inboundQueue,
     stagedInbound: currentSnapshot.stagedInbound ?? dashboardState.stagedInbound ?? [],
     outboundQueue: currentSnapshot.outboundQueue,
     robots: interpolateRobots(previousSnapshot, currentSnapshot, alpha),
-    workers: currentSnapshot.workers ?? dashboardState.workers ?? [],
+    workers: interpolateWorkers(
+      previousSnapshot?.workers,
+      currentSnapshot.workers ?? dashboardState.workers ?? [],
+      alpha,
+    ),
     corridors: mergeLiveCorridors(
       currentSnapshot.corridors,
       dashboardState.trafficSummary?.corridors,
@@ -1460,9 +1686,7 @@ export function renderRendererFrame({
   rawRenderState.selectedRobotId = overlay.selectedRobotId ?? null;
   rawRenderState.hoverRobotIds = overlay.hoverRobotIds ?? [];
   rawRenderState.paused = Boolean(overlay.paused);
-  const renderState = reducedQuality
-    ? rawRenderState
-    : buildAnimatedRenderState(rawRenderState, renderStateRef, timestamp);
+  const renderState = buildAnimatedRenderState(rawRenderState, renderStateRef, timestamp);
   renderState.selectedRobotId = rawRenderState.selectedRobotId;
   renderState.hoverRobotIds = rawRenderState.hoverRobotIds;
   renderState.paused = rawRenderState.paused;

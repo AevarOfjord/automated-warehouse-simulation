@@ -243,26 +243,19 @@ function withGlobals(overrides, callback) {
   }
 }
 
-test('interpolateRobots blends robot positions between snapshots', () => {
-  const previousSnapshot = {
-    snapshotId: 1,
-    dockModes: { 'RECV-1': 'delivery' },
-    robots: [createRobot(0, 12, 12)],
-    workers: [],
-    safetySummary: { slowZoneLoad: 0 },
-  };
-  const currentSnapshot = {
-    snapshotId: 2,
-    dockModes: { 'RECV-1': 'delivery' },
-    robots: [createRobot(0, 36, 24)],
-    workers: [],
-    safetySummary: { slowZoneLoad: 1 },
-  };
+test('interpolateRobots drives through corners and never across racks', () => {
+  const between = (from, to, alpha) => interpolateRobots(
+    { snapshotId: 1, robots: [createRobot(0, ...from)] },
+    { snapshotId: 2, robots: [createRobot(0, ...to)] },
+    alpha,
+  )[0].pixelPos;
 
-  assert.deepEqual(interpolateRobots(previousSnapshot, currentSnapshot, 0.5)[0].pixelPos, {
-    x: 24,
-    y: 18,
-  });
+  assert.deepEqual(between([12, 12], [36, 12], 0.5), { x: 24, y: 12 });
+  // Turned at (36, 12): first along the row, then down the column.
+  assert.deepEqual(between([24, 12], [36, 24], 0.25), { x: 30, y: 12 });
+  assert.deepEqual(between([24, 12], [36, 24], 0.75), { x: 36, y: 18 });
+  // Moved to the maintenance bay: no drive across the map.
+  assert.deepEqual(between([12, 12], [564, 636], 0.5), { x: 564, y: 636 });
 });
 
 test('selectInterpolatedRenderState uses snapshot timing for interpolation', () => {
@@ -492,7 +485,7 @@ test('renderRendererFrame smooths conveyor package motion and animates workers',
 });
 
 
-test('drawDynamicScene skips corridor fill and package lerp when quality is reduced', () => {
+test('drawDynamicScene skips corridor fill but keeps packages when quality is reduced', () => {
   const counts = { fillRect: 0 };
   const ctx = createCanvas().getContext();
   const originalFillRect = ctx.fillRect;
@@ -523,7 +516,7 @@ test('drawDynamicScene skips corridor fill and package lerp when quality is redu
   const full = counts.fillRect;
   counts.fillRect = 0;
   drawDynamicScene(ctx, state, { reducedQuality: true });
-  assert.ok(full > counts.fillRect);
+  assert.equal(full - counts.fillRect, state.corridors[0].cells.length);
 });
 
 
@@ -564,4 +557,190 @@ test('why-stopped badges skip when lastDrawMs is high unless paused', () => {
   texts.length = 0;
   drawDynamicScene(ctx, state, { reducedQuality: true, paused: true });
   assert.ok(texts.includes('waiting corridor'));
+});
+
+// Plays belt cells at the given speed the way the app does (a frame per 100 ms, drawn at 60 fps)
+// and returns every position the package was drawn at.
+function playBelt(cells, { flow, ticksPerCell, speed }) {
+  const range = (count, cellAt) => Array.from({ length: count }, (_, index) => cellAt(index));
+  const dashboardState = createDashboardState();
+  dashboardState.warehouse = {
+    ...dashboardState.warehouse,
+    conveyors: [
+      { id: 'IN', label: 'In', type: 'straight', loopEntryCell: { col: 0, row: 5 }, cells: [{ col: 0, row: 6 }, { col: 0, row: 7 }, { col: 1, row: 7 }, { col: 2, row: 7 }] },
+      {
+        id: 'LOOP',
+        label: 'Loop',
+        type: 'loop',
+        cells: [
+          ...range(5, (index) => ({ col: 0, row: 5 - index })),
+          ...range(3, (index) => ({ col: index, row: 0 })),
+          ...range(6, (index) => ({ col: 3, row: index })),
+          { col: 2, row: 5 },
+          { col: 1, row: 5 },
+        ],
+      },
+      { id: 'OUT', label: 'Out', type: 'outbound', placementCells: [{ col: 34, row: 0 }], cells: [...range(4, (row) => ({ col: 35, row })), ...range(5, (index) => ({ col: 30 + index, row: 3 }))] },
+    ],
+    bins: [{ id: 'BIN-1', label: 'Bin 1', cells: [{ col: 4, row: 2 }, { col: 5, row: 2 }], conveyorFace: { col: 3, row: 2 } }],
+  };
+  const renderStateRef = {};
+  const stats = createRendererStats();
+  const ticksPerSecond = 10 * speed;
+  const drawn = [];
+  const endMs = ((cells.length * ticksPerCell) / ticksPerSecond) * 1000 + 1000;
+  for (let ms = 0; ms <= endMs; ms += 1000 / 60) {
+    const tick = Math.floor(((Math.floor(ms / 100) * 100) / 1000) * ticksPerSecond);
+    const target = cells[Math.min(cells.length - 1, Math.floor(tick / ticksPerCell))];
+    const snapshot = {
+      snapshotId: tick + 1,
+      robots: [],
+      workers: [],
+      currentTick: tick,
+      inboundQueue: [],
+      outboundQueue: [],
+      inboundFlow: { straightConveyor: [], loopConveyor: [], bins: [] },
+      outboundFlow: { placementBand: [], conveyor: [] },
+    };
+    snapshot[flow[0]][flow[1]] = [{ id: 'PKG-1', itemType: 'A', cell: target }];
+    stats.lastDrawMs = 0;
+    const state = renderRendererFrame({
+      backgroundCanvas: createCanvas(),
+      foregroundCanvas: createCanvas(),
+      frameState: { previousSnapshot: snapshot, currentSnapshot: snapshot, previousReceivedAtMs: 0, currentReceivedAtMs: 0 },
+      dashboardState,
+      timestamp: ms,
+      stats,
+      renderStateRef,
+      dpr: 1,
+    });
+    const { x, y } = state[flow[0]][flow[1]][0].pixelPos;
+    drawn.push({ x, y, target });
+  }
+  return drawn;
+}
+
+function assertOnBelt(drawn, cells) {
+  const belt = new Set(cells.map((cell) => `${cell.col},${cell.row}`));
+  for (const { x, y, target } of drawn) {
+    const onCentreLine = Math.abs(((x - 12) % 24)) < 0.05 || Math.abs(((y - 12) % 24)) < 0.05;
+    assert.ok(onCentreLine && belt.has(`${Math.floor(x / 24)},${Math.floor(y / 24)}`), `(${x}, ${y}) is off the belt`);
+    const lag = Math.abs(x - (target.col * 24 + 12)) + Math.abs(y - (target.row * 24 + 12));
+    assert.ok(lag <= 24 * 3, `(${x}, ${y}) trails ${JSON.stringify(target)}`);
+  }
+  const last = drawn[drawn.length - 1];
+  assert.deepEqual([last.x, last.y], [last.target.col * 24 + 12, last.target.row * 24 + 12]);
+}
+
+test('packages follow the inbound belt, the loop and the bin lane at every speed', () => {
+  const cells = [
+    { col: 2, row: 7 }, { col: 1, row: 7 }, { col: 0, row: 7 }, { col: 0, row: 6 },
+    ...[5, 4, 3, 2, 1, 0].map((row) => ({ col: 0, row })),
+    { col: 1, row: 0 }, { col: 2, row: 0 }, { col: 3, row: 0 }, { col: 3, row: 1 }, { col: 3, row: 2 },
+  ];
+  // The simulation drops a package straight into the far end of a bin.
+  const reported = [...cells, { col: 5, row: 2 }];
+  for (const speed of [0.5, 1, 2, 4]) {
+    assertOnBelt(
+      playBelt(reported, { flow: ['inboundFlow', 'loopConveyor'], ticksPerCell: 5, speed }),
+      [...cells, { col: 4, row: 2 }, { col: 5, row: 2 }],
+    );
+  }
+});
+
+test('packages follow the corner of the outbound belt at every speed', () => {
+  const cells = [
+    { col: 34, row: 0 }, ...[0, 1, 2, 3].map((row) => ({ col: 35, row })),
+    ...[34, 33, 32, 31, 30].map((col) => ({ col, row: 3 })),
+  ];
+  for (const speed of [0.5, 1, 2, 4]) {
+    assertOnBelt(playBelt(cells, { flow: ['outboundFlow', 'conveyor'], ticksPerCell: 10, speed }), cells);
+  }
+});
+
+test('a picked up package slides onto its robot once, with no copy left behind', () => {
+  const dashboardState = createDashboardState();
+  const renderStateRef = {};
+  const stats = createRendererStats();
+  const binSlot = { id: 'PKG-3', itemType: 'C', cell: { col: 6, row: 7 } };
+  const draw = (tick, occupiedSlots, carryingPackage) => {
+    const snapshot = {
+      snapshotId: tick,
+      currentTick: tick,
+      robots: [{ ...createRobot(0, 7 * 24 + 12, 7 * 24 + 12), carryingPackage }],
+      workers: [],
+      inboundQueue: [],
+      outboundQueue: [],
+      inboundFlow: { straightConveyor: [], loopConveyor: [], bins: [{ id: 'BIN-1', occupiedSlots }] },
+      outboundFlow: { placementBand: [], conveyor: [] },
+    };
+    return renderRendererFrame({
+      backgroundCanvas: createCanvas(),
+      foregroundCanvas: createCanvas(),
+      frameState: { previousSnapshot: snapshot, currentSnapshot: snapshot, previousReceivedAtMs: 0, currentReceivedAtMs: 0 },
+      dashboardState,
+      timestamp: tick * 100,
+      stats,
+      renderStateRef,
+      dpr: 1,
+    });
+  };
+
+  draw(1, [binSlot], null);
+  const lifted = draw(2, [], { id: 'PKG-3', itemType: 'C' });
+  assert.deepEqual(lifted.transientPackages, []);
+  assert.ok(lifted.robots[0].packagePixelPos.x > 6 * 24 + 12 && lifted.robots[0].packagePixelPos.x < 7 * 24 + 12);
+  const settled = draw(12, [], { id: 'PKG-3', itemType: 'C' });
+  assert.deepEqual(settled.robots[0].packagePixelPos, { x: 7 * 24 + 12, y: 7 * 24 - 2 });
+});
+
+test('racks show the stock of the current frame, not of the last dashboard poll', () => {
+  const dashboardState = createDashboardState();
+  const rack = { id: 'R1', colStart: 13, colEnd: 13, rowStart: 0, rowEnd: 4, stockLevel: 0, slots: [{ index: 0, packageId: null }] };
+  dashboardState.primaryRacks = [rack];
+  const snapshot = { snapshotId: 2, robots: [], workers: [], primaryRacks: [{ id: rack.id, itemType: 'A', stockLevel: 1, occupancy: 'A' }] };
+  const frame = { previousSnapshot: snapshot, currentSnapshot: snapshot, previousReceivedAtMs: 0, currentReceivedAtMs: 0 };
+  const [shown] = selectInterpolatedRenderState(frame, dashboardState, 0).primaryRacks;
+  assert.equal(shown.colEnd, rack.colEnd);
+  assert.equal(shown.stockLevel, 1);
+  assert.ok(shown.slots[0].packageId);
+});
+
+test('robots never skip ahead when a snapshot arrives early', () => {
+  const dashboardState = createDashboardState();
+  const renderStateRef = {};
+  const stats = createRendererStats();
+  // A robot at 4x speed, with uneven gaps between the snapshots.
+  const arrivals = [0, 100, 200, 340, 400, 500, 560, 700, 800];
+  const snapshots = arrivals.map((_, index) => {
+    const travelled = index * 19.2;
+    // Turns on a cell centre, as the simulation does.
+    const robot = createRobot(0, 12 + Math.min(72, travelled), 12 + Math.max(0, travelled - 72));
+    return { snapshotId: index + 1, currentTick: index * 4, robots: [robot], workers: [], inboundQueue: [], outboundQueue: [] };
+  });
+  let last = null;
+  for (let ms = 110; ms <= 1000; ms += 16) {
+    const index = arrivals.findLastIndex((arrival) => arrival <= ms);
+    const { pixelPos } = renderRendererFrame({
+      backgroundCanvas: createCanvas(),
+      foregroundCanvas: createCanvas(),
+      frameState: {
+        previousSnapshot: snapshots[index - 1],
+        currentSnapshot: snapshots[index],
+        previousReceivedAtMs: arrivals[index - 1],
+        currentReceivedAtMs: arrivals[index],
+      },
+      dashboardState,
+      timestamp: ms,
+      stats,
+      renderStateRef,
+      dpr: 1,
+    }).robots[0];
+    assert.ok(Math.abs(pixelPos.y - 12) < 0.02 || Math.abs(pixelPos.x - 84) < 0.02, `cut the corner at ${JSON.stringify(pixelPos)}`);
+    if (last) {
+      assert.ok(Math.hypot(pixelPos.x - last.x, pixelPos.y - last.y) < 12, `skipped to ${JSON.stringify(pixelPos)}`);
+    }
+    last = pixelPos;
+  }
+  assert.deepEqual(last, snapshots.at(-1).robots[0].pixelPos);
 });
