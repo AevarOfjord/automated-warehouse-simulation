@@ -13,6 +13,8 @@ if TYPE_CHECKING:
 NARROW_ONE_WAY_CAPACITY = 1
 ONE_WAY_SEGMENT_WIDTH = 3
 CHARGE_COLUMN_APPROACH_LIMIT = 1
+# How far ahead of a working robot an idle robot has to clear the way.
+WANTED_PATH_CELLS = 6
 CHARGE_COLUMNS = (12, 15, 18)
 
 
@@ -335,10 +337,12 @@ class CorridorReservationManager:
                 continue
             entering.setdefault(corridor.id, []).append((robot, next_cell))
 
+        next_cells = {robot.id: next_cell for robot, next_cell in ready_moves}
         corridors_by_id = {corridor.id: corridor for corridor in self.corridors}
         for corridor_id, contenders in entering.items():
             corridor = corridors_by_id[corridor_id]
-            occupant_ids = {robot.id for robot in self.occupants(simulation, corridor)}
+            occupants = self.occupants(simulation, corridor)
+            occupant_ids = {robot.id for robot in occupants}
             free_slots = max(0, corridor.capacity - len(occupant_ids))
             owner = self.owner_id(simulation, corridor)
 
@@ -347,10 +351,13 @@ class CorridorReservationManager:
                 return (0 if self._arcade(robot) else 1, simulation._robot_motion_priority_key(robot))
 
             winners = 0
-            for robot, _next_cell in sorted(contenders, key=rank):
+            for robot, next_cell in sorted(contenders, key=rank):
                 if self._arcade(robot) or robot.id in occupant_ids:
                     continue
                 if winners < free_slots:
+                    winners += 1
+                    continue
+                if winners == 0 and self._can_trade_segments(robot, next_cell, occupants, next_cells):
                     winners += 1
                     continue
                 blocked.add(robot.id)
@@ -359,6 +366,39 @@ class CorridorReservationManager:
                 if self.assign_wait_path(simulation, robot, corridor):
                     yield_paths[robot.id] = list(robot.path)
                 yield_reasons[robot.id] = f"waiting for corridor {corridor.id}"
+
+    def _can_trade_segments(
+        self,
+        robot: RobotRecord,
+        next_cell: dict,
+        occupants: list[RobotRecord],
+        next_cells: dict[int, dict],
+    ) -> bool:
+        """True when the only occupant is entering this robot's segment on the same tick.
+
+        Each holds the token the other needs, so neither could ever move first. Both segments
+        still hold one robot afterwards. A head-on swap of the same two cells is not a trade.
+        """
+        held = self.exclusive_at(robot.cell)
+        if held is None or len(occupants) != 1:
+            return False
+        other = occupants[0]
+        other_next = next_cells.get(other.id)
+        if other_next is None or self._arcade(other) or self.exclusive_at(other_next) is not held:
+            return False
+        return next_cell != other.cell and other_next != robot.cell
+
+    def _cells_wanted_by_working_robots(self, simulation: WarehouseSimulation) -> set[tuple[int, int]]:
+        """Goals of working robots and the next few cells they will drive through."""
+        wanted: set[tuple[int, int]] = set()
+        for robot in simulation.robots:
+            if robot.state not in {"TO_PICKUP", "TO_DROPOFF", "TO_CHARGE"}:
+                continue
+            wanted.update(_cell_tuple(cell) for cell in robot.path[1 : WANTED_PATH_CELLS + 1])
+            goal = simulation._goal_for_robot(robot)
+            if goal is not None:
+                wanted.add(_cell_tuple(goal))
+        return wanted
 
     def evacuate_idle(self, simulation: WarehouseSimulation) -> None:
         if not simulation._has_pending_robot_work():
@@ -375,13 +415,21 @@ class CorridorReservationManager:
             )
         ]
         choke_points = simulation._choke_point_set
+        wanted_cells = self._cells_wanted_by_working_robots(simulation)
         for robot in sorted(idle_robots, key=lambda entry: entry.id):
             key = _cell_tuple(robot.cell)
             corridor = self.exclusive_at(robot.cell)
             on_live_lane = corridor is not None or key in choke_points
-            if not on_live_lane:
+            in_the_way = key in wanted_cells
+            if len(robot.path) > 1 or not (on_live_lane or in_the_way):
                 continue
             next_path: list[dict] = [dict(robot.cell)]
+            if in_the_way and not on_live_lane:
+                next_path = simulation._best_hotspot_refuge_path(
+                    robot,
+                    max_distance=5,
+                    blocked_cells=[_as_cell(*cell) for cell in wanted_cells],
+                )
             if corridor is not None:
                 next_path = self._lay_by_path(simulation, robot, corridor)
             if len(next_path) <= 1:

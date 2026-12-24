@@ -241,7 +241,7 @@ def _sla_influences(sim: "WarehouseSimulation") -> list[dict[str, Any]]:
     records: list[dict[str, Any]] = []
     for robot in sim.robots:
         task = sim._get_task(robot.task_id)
-        if task is None or task.type != "RETRIEVE" or not task.order_id:
+        if task is None or task.type not in {"RETRIEVE", "CROSS_DOCK"} or not task.order_id:
             continue
         order = sim.orders.get(task.order_id)
         if order is None:
