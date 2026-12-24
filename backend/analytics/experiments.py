@@ -6,15 +6,16 @@ from typing import Any
 
 from backend.analytics.benchmarking import benchmark_simulation
 from backend.simulation.engine import WarehouseSimulation
+from backend.simulation.layout import DEFAULT_FLEET_SIZE
 
 
 ARTIFACT_VERSION = 1
 DEFAULT_ARTIFACTS_DIR = Path(__file__).resolve().parents[2] / "artifacts" / "runs"
 
 
-def build_artifact_id(*, scenario_id: str, policy_id: str, seed: int, warmup_ticks: int, measured_steps: int, ticks_per_step: int) -> str:
+def build_artifact_id(*, scenario_id: str, policy_id: str, fleet_size: int, seed: int, warmup_ticks: int, measured_steps: int, ticks_per_step: int) -> str:
     return (
-        f"{scenario_id}__{policy_id}__seed-{seed}"
+        f"{scenario_id}__{policy_id}__robots-{fleet_size}__seed-{seed}"
         f"__warmup-{warmup_ticks}__steps-{measured_steps}__tps-{ticks_per_step}"
     )
 
@@ -24,6 +25,7 @@ def generate_run_artifact(
     seed: int = 1337,
     scenario_id: str = "normal_day",
     policy_id: str = "balanced",
+    fleet_size: int = DEFAULT_FLEET_SIZE,
     warmup_ticks: int = 50,
     measured_steps: int = 200,
     ticks_per_step: int = 1,
@@ -32,6 +34,7 @@ def generate_run_artifact(
         seed=seed,
         scenario_id=scenario_id,
         policy_id=policy_id,
+        fleet_size=fleet_size,
         warmup_ticks=warmup_ticks,
         measured_steps=measured_steps,
         ticks_per_step=ticks_per_step,
@@ -41,7 +44,7 @@ def generate_run_artifact(
     scenario_snapshot: dict[str, Any] = {}
     policy_snapshot: dict[str, Any] = {}
     try:
-        simulation.reset(seed=seed, scenario_id=scenario_id, policy_id=policy_id)
+        simulation.reset(seed=seed, scenario_id=scenario_id, policy_id=policy_id, fleet_size=fleet_size)
         if warmup_ticks > 0:
             simulation.step(warmup_ticks)
         if measured_steps > 0 and ticks_per_step > 0:
@@ -55,6 +58,7 @@ def generate_run_artifact(
     artifact_id = build_artifact_id(
         scenario_id=scenario_id,
         policy_id=policy_id,
+        fleet_size=fleet_size,
         seed=seed,
         warmup_ticks=warmup_ticks,
         measured_steps=measured_steps,
@@ -68,6 +72,7 @@ def generate_run_artifact(
         "scenario": scenario_snapshot,
         "policy": policy_snapshot,
         "runConfig": {
+            "fleetSize": fleet_size,
             "warmupTicks": warmup_ticks,
             "measuredSteps": measured_steps,
             "ticksPerStep": ticks_per_step,

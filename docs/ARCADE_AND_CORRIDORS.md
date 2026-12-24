@@ -21,7 +21,7 @@ Rules:
 - A robot that is ahead of a reservation's owner does not wait for it. The owner has to drive through that robot's cell first.
 - When a robot is told to wait, the robots directly behind it wait too, so two robots never share a cell.
 - Idle robots in live lanes (one-way aisles or choke points), or on the goal or next few cells of a working robot, move to a lay-by while work is pending; otherwise they park home.
-- Charging is staggered: at most **N=1** robot may approach each charge column (12 / 15 / 18) at a time. Assignments still use dedicated home pads.
+- Charging is staggered: at most **N=1** robot may approach each charge column at a time (12 / 15 / 18, plus 21 / 24 / 10 for more than 12 robots). Assignments still use dedicated home pads.
 - Human-held (arcade) robots occupy the corridor they stand in and cannot be evicted by WCS.
 
 ### How corridors show up

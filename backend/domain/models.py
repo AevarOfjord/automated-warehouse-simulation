@@ -562,6 +562,7 @@ class ControlSummaryModel(BaseModel):
     currentScenarioLabel: str = ""
     currentPolicyId: str = ""
     currentPolicyLabel: str = ""
+    currentFleetSize: int = 0
     dispatchPolicyId: str = ""
     slottingPolicyId: str = ""
     trafficPolicyId: str = ""
@@ -921,9 +922,16 @@ class PolicyPresetModel(BaseModel):
     tuning: dict[str, Any] = Field(default_factory=dict)
 
 
+class FleetSizeRangeModel(BaseModel):
+    min: int
+    max: int
+    default: int
+
+
 class ScenarioCatalogResponse(BaseModel):
     defaultScenarioId: str
     defaultPolicyId: str
+    fleetSize: FleetSizeRangeModel
     scenarios: list[ScenarioPresetModel] = Field(default_factory=list)
     policies: list[PolicyPresetModel] = Field(default_factory=list)
 
@@ -938,6 +946,7 @@ class ComparisonMetricDeltaModel(BaseModel):
 class ScenarioComparisonResponse(BaseModel):
     scenarioId: str
     seed: int
+    fleetSize: int
     baselinePolicyId: str
     candidatePolicyId: str
     baselineReport: dict

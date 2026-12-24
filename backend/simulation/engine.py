@@ -10,7 +10,7 @@ from backend.simulation.arcade import ArcadeController, ArcadeError
 
 logger = logging.getLogger(__name__)
 from .layout import (
-    CELL_SIZE, PARKING_SPOTS, GRID_HEIGHT, GRID_WIDTH,
+    CELL_SIZE, DEFAULT_FLEET_SIZE, GRID_HEIGHT, GRID_WIDTH,
     RECEIVING_STATION, STOW_STATION, PICK_STATION, PACK_STATION, SHIPPING_STATION,
     EXCEPTION_STATION,
     build_buffer_racks, build_navigability_grid, build_primary_racks, build_warehouse,
@@ -63,6 +63,18 @@ ROBOT_COLORS = [
     "#a34258",
     "#2f6ec8",
     "#8e5d2a",
+    "#8a2d10",
+    "#0b5d43",
+    "#23206e",
+    "#6d1c48",
+    "#063f52",
+    "#7a4509",
+    "#0e4560",
+    "#472a70",
+    "#14522a",
+    "#5f1f2e",
+    "#143c82",
+    "#523312",
 ]
 POPULARITY = {"A": 40, "B": 90, "C": 40, "D": 91, "E": 83, "F": 85, "G": 73, "H": 10, "I": 7, "J": 55}
 INVENTORY_STATES = ("received", "staged", "stored", "reserved", "picked", "packed", "shipped", "awaiting_inspection")
@@ -161,7 +173,9 @@ class WarehouseSimulation:
         seed: int = 1337,
         scenario_id: str = "normal_day",
         policy_id: str = "balanced",
+        fleet_size: int = DEFAULT_FLEET_SIZE,
     ) -> None:
+        warehouse = build_warehouse(fleet_size)  # rejects a size the floor has no chargers for
         snapshot_counter = getattr(self, "snapshot_counter", 0)
         self.seed = seed
         self.scenario_id = scenario_id
@@ -169,7 +183,7 @@ class WarehouseSimulation:
         self.scenario_profile = scenario_profile(scenario_id)
         self.policy_bundle = policy_bundle(policy_id)
         self.generator = random.Random(seed)
-        self.warehouse = build_warehouse()
+        self.warehouse = warehouse
         self.navigability = build_navigability_grid()
         self.primary_racks = build_primary_racks()
         self.buffer_racks = build_buffer_racks()
@@ -193,7 +207,7 @@ class WarehouseSimulation:
         self.degraded_throughput_unhealthy_threshold = self.scenario_profile.degraded_throughput_unhealthy_threshold
         self.fault_pause_unhealthy_threshold = self.scenario_profile.fault_pause_unhealthy_threshold
         self.task_deadline_buffer_ticks = self.scenario_profile.task_deadline_buffer_ticks
-        self.max_tasks_in_flight = self.policy_bundle.max_tasks_in_flight
+        self.max_tasks_in_flight = self._task_limit_for_fleet(fleet_size)
         self.replan_min_interval_ticks = self.policy_bundle.replan_min_interval_ticks
         self.storage_policy_interval_ticks = self.policy_bundle.storage_policy_interval_ticks
         self.dock_approach_limit = min(self.scenario_profile.dock_approach_limit, self.policy_bundle.dock_approach_limit)
@@ -315,8 +329,8 @@ class WarehouseSimulation:
         self.waiting_outbound: list[OrderRecord] = []
         self.tasks: list[TaskRecord] = []
         self.robots = [
-            RobotRecord(index, ROBOT_COLORS[index], dict(PARKING_SPOTS[index]), dict(PARKING_SPOTS[index]))
-            for index in range(len(PARKING_SPOTS))
+            RobotRecord(index, ROBOT_COLORS[index], dict(home), dict(home))
+            for index, home in enumerate(self.warehouse["parkingSpots"])
         ]
         self._assign_dispatch_roles()
         self.stations = self._build_stations()
@@ -445,7 +459,7 @@ class WarehouseSimulation:
     def set_policy(self, policy_id: str) -> None:
         self.policy_id = policy_id
         self.policy_bundle = policy_bundle(policy_id)
-        self.max_tasks_in_flight = self.policy_bundle.max_tasks_in_flight
+        self.max_tasks_in_flight = self._task_limit_for_fleet(self.fleet_size)
         self.replan_min_interval_ticks = self.policy_bundle.replan_min_interval_ticks
         self.storage_policy_interval_ticks = self.policy_bundle.storage_policy_interval_ticks
         self.dock_approach_limit = min(self.scenario_profile.dock_approach_limit, self.policy_bundle.dock_approach_limit)
@@ -525,11 +539,21 @@ class WarehouseSimulation:
                 robot = self.robots[robot_id]
                 self._set_robot_health(robot, "degraded", "scenario_degraded", DEGRADED_RECOVERY_TICKS)
 
+    @property
+    def fleet_size(self) -> int:
+        return len(self.robots)
+
+    def _task_limit_for_fleet(self, fleet_size: int) -> int:
+        """Policies state their task limit for the default fleet. It grows and shrinks with the fleet."""
+        return max(1, round(self.policy_bundle.max_tasks_in_flight * fleet_size / DEFAULT_FLEET_SIZE))
+
     def _assign_dispatch_roles(self) -> None:
+        """The first third prefers inbound work, the last third outbound, and the rest do both."""
+        third = self.fleet_size // 3
         for robot in self.robots:
-            if robot.id <= 3:
+            if robot.id < third:
                 robot.dispatch_role = "inbound"
-            elif robot.id >= 8:
+            elif robot.id >= self.fleet_size - third:
                 robot.dispatch_role = "outbound"
             else:
                 robot.dispatch_role = "flex"

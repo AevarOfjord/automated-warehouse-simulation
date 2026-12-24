@@ -24,8 +24,14 @@ function paint(background, foreground, warehouse, lastFrame, racks) {
     health: robot.health ?? { status: 'ok', blockedTicks: 0 },
     ...robot,
   }));
+  // The compared runs can have another fleet size than the live one, so draw their own chargers.
+  const chargers = robots.map((robot) => robot.homeCell);
   const state = {
-    warehouse,
+    warehouse: {
+      ...warehouse,
+      chargingArea: { ...warehouse.chargingArea, cells: chargers, serviceCells: chargers },
+      parkingSpots: chargers,
+    },
     primaryRacks: emptied(racks.primaryRacks),
     bufferRacks: emptied(racks.bufferRacks),
     dockModes: lastFrame.dockModes ?? {},

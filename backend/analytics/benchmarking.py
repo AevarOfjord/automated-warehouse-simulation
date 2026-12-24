@@ -10,6 +10,7 @@ from typing import Any, Optional
 logger = logging.getLogger(__name__)
 
 from backend.simulation.engine import WarehouseSimulation
+from backend.simulation.layout import DEFAULT_FLEET_SIZE
 
 
 def _json_size(payload: dict[str, Any]) -> int:
@@ -33,14 +34,15 @@ def benchmark_simulation(
     seed: int = 1337,
     scenario_id: str = "normal_day",
     policy_id: str = "balanced",
+    fleet_size: int = DEFAULT_FLEET_SIZE,
     warmup_ticks: int = 50,
     measured_steps: int = 200,
     ticks_per_step: int = 1,
 ) -> dict[str, Any]:
     simulation = WarehouseSimulation()
     try:
-        logger.info("Benchmark starting – seed=%s scenario=%s policy=%s warmup=%d steps=%d", seed, scenario_id, policy_id, warmup_ticks, measured_steps)
-        simulation.reset(seed=seed, scenario_id=scenario_id, policy_id=policy_id)
+        logger.info("Benchmark starting – seed=%s scenario=%s policy=%s robots=%d warmup=%d steps=%d", seed, scenario_id, policy_id, fleet_size, warmup_ticks, measured_steps)
+        simulation.reset(seed=seed, scenario_id=scenario_id, policy_id=policy_id, fleet_size=fleet_size)
 
         if warmup_ticks > 0:
             simulation.step(warmup_ticks)
@@ -94,6 +96,7 @@ def benchmark_simulation(
             "seed": seed,
             "scenarioId": scenario_id,
             "policyId": policy_id,
+            "fleetSize": fleet_size,
             "mode": "automated",
             "warmupTicks": warmup_ticks,
             "measuredSteps": measured_steps,

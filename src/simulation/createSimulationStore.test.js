@@ -748,3 +748,25 @@ test('createSimulationStore reports a failed pre-run', async () => {
     assert.match(store.getStatus().notice, /Pre-run failed/);
   });
 });
+
+test('createSimulationStore restarts with the chosen fleet size and drops a selected robot that is gone', async () => {
+  const withRobots = (snapshotId, ids) => ({ ...createFrame(snapshotId), robots: ids.map((id) => createRobotSnapshot(id)) });
+  const dashboard = createDashboard();
+  const customFetch = createRouteFetch({
+    frameQueue: [withRobots(1, [0, 1, 2, 3, 4])],
+    dashboard: { ...dashboard, controlSummary: { ...dashboard.controlSummary, currentFleetSize: 5 } },
+    controls: { '/reset?scenario=normal_day&seed=42&robots=4': withRobots(2, [0, 1, 2, 3]) },
+  });
+
+  await withFetch(customFetch, async () => {
+    const store = createSimulationStore();
+    await store.refresh();
+    assert.equal(store.getStatus().fleetSize, 5);
+    store.selectRobot(4);
+    await store.applyScenario({ scenarioId: 'normal_day', seed: 42, fleetSize: 4 });
+    assert.equal(store.getFrame().currentSnapshot.robots.length, 4);
+    assert.equal(store.getHud().selectedRobotId, null);
+    store.selectRobot(3);
+    assert.equal(store.getHud().selectedRobotId, 3);
+  });
+});

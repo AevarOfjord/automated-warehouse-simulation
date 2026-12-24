@@ -26,32 +26,11 @@ export const EVENTS = {
   DEPOSIT_DURATION_TICKS: 10,
 };
 
-export const FLEET = {
-  ROBOT_COUNT: 12,
-  REPLAN_ON_CONFLICT: true,
-  MAX_TASKS_IN_FLIGHT: 18,
-  ASSIGNMENT_INTERVAL_TICKS: 5,
-};
-
 export const ROBOT = {
   TICKS_PER_CELL: 5,
   PICKUP_DURATION_TICKS: EVENTS.PICKUP_DURATION_TICKS,
   DEPOSIT_DURATION_TICKS: EVENTS.DEPOSIT_DURATION_TICKS,
   PIXEL_LERP_SPEED: 0.25,
-  HOME_CELLS: [
-    { col: 12, row: 26 },
-    { col: 12, row: 25 },
-    { col: 12, row: 24 },
-    { col: 12, row: 23 },
-    { col: 15, row: 26 },
-    { col: 15, row: 25 },
-    { col: 15, row: 24 },
-    { col: 15, row: 23 },
-    { col: 18, row: 26 },
-    { col: 18, row: 25 },
-    { col: 18, row: 24 },
-    { col: 18, row: 23 },
-  ],
 };
 
 export const REPLENISHMENT = {

@@ -43,13 +43,13 @@ function MiniLineChart({ points = [] }) {
 
 function MiniBarChart({ bars = [] }) {
   return (
-    <div className="mini-bars" aria-hidden="true">
+    <div className={`mini-bars${bars.length > 12 ? ' dense' : ''}`} aria-hidden="true">
       {bars.map((bar) => (
         <div key={bar.name} className="mini-bar-column">
           <div className="mini-bar-track">
             <div className="mini-bar-fill" style={{ height: `${Math.max(4, bar.utilization)}%` }} />
           </div>
-          <span>{bar.name}</span>
+          <span>{bars.length > 12 ? bar.name.slice(1) : bar.name}</span>
         </div>
       ))}
     </div>

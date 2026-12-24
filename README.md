@@ -1,11 +1,11 @@
 # Automated Warehouse Simulation
 
-**A warehouse robot control simulation with a live operator console.** A Python control system runs 12 robots through receiving, storage, and shipping: it assigns their work, plans their paths, manages traffic and charging, and recovers from faults.
+**A warehouse robot control simulation with a live operator console.** A Python control system runs a fleet of 4 to 24 robots through receiving, storage, and shipping: it assigns their work, plans their paths, manages traffic and charging, and recovers from faults.
 
 | | |
 |---|---|
 | **Stack** | Python 3.11 · FastAPI · React 18 · Vite · Canvas · pytest · GitHub Actions |
-| **Scale** | 36×27 grid · 12 AMRs · 8 dock workers · 18 racks · receive→store→ship flow |
+| **Scale** | 36×27 grid · 4 to 24 AMRs (12 by default) · 8 dock workers · 18 racks · receive→store→ship flow |
 | **Repo** | [github.com/AevarOfjord/automated-warehouse-simulation](https://github.com/AevarOfjord/automated-warehouse-simulation) |
 
 ![Demo: robots at work, a robot driven by hand, and a paused robot explaining why it waits](docs/assets/demo.gif)
@@ -56,6 +56,22 @@ The **Joint planning** policy plans all moving robots together with conflict-bas
 Waiting is in robot-ticks. The seeds were not used while building or tuning the planner.
 
 **It only pays off when the floor is busy.** To see how much any planner could gain, I also ran the same seeds with robots that drive straight through each other. That shipped no more on a normal day and 4% more at double volume, with 43.4% on time. Joint planning does as well as that, so with 12 robots on this floor there is little left for a planner to win. In shorter runs of the other seven scenarios (6 seeds each), the on-time rate rose clearly in one, low stock (78% to 85%), and stayed within the noise in the rest. Balanced is still the default: it does as well on a normal day and plans faster.
+
+### Result: how many robots, and when planning together matters
+
+The fleet can be any size from 4 to 24 robots. I ran both planners on several fleet sizes and three order volumes, with the same 16 seeds and 10 simulated minutes each.
+
+| Orders on time, one by one → together | 12 robots | 16 robots | 20 robots | 24 robots |
+|---|---|---|---|---|
+| Normal volume | 84% → 83% | 86% → 89% | not run | 88% → 89% |
+| Double volume | 44% → 48% | 78% → 79% | 80% → 80% | 78% → 79% |
+| Triple volume | 13% → 15% | 21% → 25% | 43% → **64%** | 63% → **74%** |
+
+- **More robots help until the orders run out.** At double volume, going from 12 to 16 robots takes on-time orders from 44% to 78%, and more robots than that add nothing. On a normal day 8 robots do about as well as 24.
+- **Planning together matters when a large fleet is also busy.** At triple volume with 20 robots it ships 166 packages instead of 154 and cuts waiting almost in half. With 24 robots, 0.3 robots per run get declared stuck instead of 6.9.
+- **Everywhere else it changes little.** Robots always wait less, but at normal and double volume the on-time differences are small and mostly within the noise. A large fleet alone is not enough, because robots without work don't get in each other's way.
+
+Here, double and triple volume multiply trucks, orders and shipping waves. The double volume in the section above kept the normal number of waves, so orders arrived in larger batches and its on-time rates are lower. Repeat the study with `python scripts/fleet_study.py --seeds 301-316 --volumes 1,2,3`.
 
 ### What I built (portfolio highlights)
 
@@ -118,12 +134,12 @@ Battery charging, random robot faults, and recovery run alongside the main flow.
 - **2 receiving docks + 2 shipping docks** — shared truck-facing bays at the bottom edge
 - **Inbound flow** — straight conveyor → label gate → scan gate → loop conveyor → 18 inbound bins
 - **Outbound flow** — placement column → outbound conveyor → checkout gate → shipping workers
-- **Charging** — 12 dedicated home/charge cells in three vertical stacks
+- **Charging** — one home/charge cell per robot, in vertical stacks of four. The default fleet uses three stacks, and larger fleets open up to three more
 - **Maintenance** — 2-spot bay near charging, where offline or stuck robots return to service
 
-### Fleet — 12 robots
+### Fleet — 4 to 24 robots
 
-Four inbound, four flex, and four outbound robots, each with explicit battery and health state. The roles are preferences: flex robots do both kinds of work, and outbound robots help with put-away when no order is waiting, keeping two in reserve. Health is one of `ok`, `low_battery`, `charging`, `blocked`, `degraded`, `offline`, `stuck`. Faulted robots recover automatically. Robots move slower when loaded, turning, degraded, or in the charging and maintenance areas.
+The default is 12. Pick another size in the console, or pass `robots` to the API, and the run restarts with it. A third of the robots prefer inbound work, a third outbound, and the rest are flex. Each has explicit battery and health state, and its own charger. The limit on tasks in progress grows with the fleet. The orders, workers and conveyors stay the same. The roles are preferences: flex robots do both kinds of work, and outbound robots help with put-away when no order is waiting, keeping two in reserve. Health is one of `ok`, `low_battery`, `charging`, `blocked`, `degraded`, `offline`, `stuck`. Faulted robots recover automatically. Robots move slower when loaded, turning, degraded, or in the charging and maintenance areas.
 
 ### Workers — 8 people
 
@@ -184,6 +200,7 @@ Some parts exist in the code but don't run in the current layout:
 ### Analytics and operations console
 
 - **Replay** of the last 25 seconds, and a fast **pre-run** of up to 30 simulated minutes, both with a timeline you can scrub
+- **Fleet size** from 4 to 24 robots
 - **Seeded scenario presets** (normal day, inbound surge, outbound cutoff rush, low stock, blocked aisle, charger congestion, worker breaks, robot fault burst). Order volume is sized for 12 robots; the cutoff rush and low stock presets are stress cases that are expected to run late.
 - **Before/after policy comparison** — same scenario and seed, two policies
 - **Dock use, dock worker and fleet** dashboards
@@ -230,6 +247,7 @@ make front         # frontend only (backend must be running)
 make test          # pytest + frontend unit tests
 make bench         # structured JSON benchmark reports
 make experiment    # save a run artifact to artifacts/runs/
+python scripts/fleet_study.py --help   # compare policies across fleet sizes and seeds
 ```
 
 ---
@@ -242,7 +260,7 @@ make experiment    # save a run artifact to artifacts/runs/
 | `GET /frame` | Robot positions, rack stock, queue snapshots |
 | `GET /dashboard` | Full operational dashboard, including typed `influences[]` |
 | `GET /orchestration/snapshot` | WCS control state |
-| `GET /reset?scenario&seed&policy` | Reset with config |
+| `GET /reset?scenario&seed&policy&robots` | Reset with config |
 | `GET /pause` / `/resume` | Simulation control |
 | `GET /speed?value` | Live speed multiplier (0.5×–4×; use pre-run for fast-forward) |
 | `GET /policy?value` | Swap the active policy bundle |

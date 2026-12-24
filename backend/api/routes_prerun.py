@@ -12,6 +12,7 @@ from fastapi import APIRouter, HTTPException, Query
 from backend.api.live_runtime import live_runtime
 from backend.api.state import prerun, simulation
 from backend.simulation.influences import build_influences
+from backend.simulation.layout import MAX_FLEET_SIZE, MIN_FLEET_SIZE
 
 logger = logging.getLogger(__name__)
 
@@ -33,6 +34,7 @@ def prerun_start(
     scenario: Optional[str] = Query(default=None),
     seed: Optional[int] = Query(default=None, ge=1, le=1_000_000),
     policy: Optional[str] = Query(default=None),
+    robots: Optional[int] = Query(default=None, ge=MIN_FLEET_SIZE, le=MAX_FLEET_SIZE),
 ) -> dict:
     """Run the simulation headlessly at max speed and buffer up to MAX_PRERUN_FRAMES frames.
 
@@ -45,6 +47,7 @@ def prerun_start(
     resolved_seed = seed or simulation.seed
     resolved_scenario = scenario or simulation.scenario_id
     resolved_policy = policy or simulation.policy_id
+    resolved_robots = robots or simulation.fleet_size
     total_ticks = int(minutes * 60 * 10)  # 10 ticks per simulated second
     ticks_per_frame = math.ceil(total_ticks / MAX_PRERUN_FRAMES)
 
@@ -52,16 +55,22 @@ def prerun_start(
     prerun.ready = False
     prerun.frames = []
     logger.info(
-        "Pre-run starting – scenario=%s seed=%s policy=%s minutes=%.1f ticks=%d",
+        "Pre-run starting – scenario=%s seed=%s policy=%s robots=%s minutes=%.1f ticks=%d",
         resolved_scenario,
         resolved_seed,
         resolved_policy,
+        resolved_robots,
         minutes,
         total_ticks,
     )
     try:
         with live_runtime.exclusive():
-            simulation.reset(seed=resolved_seed, scenario_id=resolved_scenario, policy_id=resolved_policy)
+            simulation.reset(
+                seed=resolved_seed,
+                scenario_id=resolved_scenario,
+                policy_id=resolved_policy,
+                fleet_size=resolved_robots,
+            )
             simulation.paused = True
             frames: list[dict] = []
             decisions: list[dict] = []
@@ -88,6 +97,7 @@ def prerun_start(
             "scenarioId": resolved_scenario,
             "seed": resolved_seed,
             "policyId": resolved_policy,
+            "fleetSize": resolved_robots,
         }
     finally:
         prerun.active = False

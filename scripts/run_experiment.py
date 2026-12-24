@@ -11,6 +11,7 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from backend.analytics.experiments import generate_run_artifact, write_run_artifact
+from backend.simulation.layout import DEFAULT_FLEET_SIZE
 
 
 def parse_args() -> argparse.Namespace:
@@ -18,6 +19,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--seed", type=int, default=1337)
     parser.add_argument("--scenario", type=str, default="normal_day")
     parser.add_argument("--policy", type=str, default="balanced")
+    parser.add_argument("--robots", type=int, default=DEFAULT_FLEET_SIZE)
     parser.add_argument("--warmup", type=int, default=50)
     parser.add_argument("--steps", type=int, default=200)
     parser.add_argument("--ticks-per-step", type=int, default=1)
@@ -31,6 +33,7 @@ def main() -> None:
         seed=args.seed,
         scenario_id=args.scenario,
         policy_id=args.policy,
+        fleet_size=args.robots,
         warmup_ticks=args.warmup,
         measured_steps=args.steps,
         ticks_per_step=args.ticks_per_step,

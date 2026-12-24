@@ -24,6 +24,7 @@ from backend.domain.models import (
 from backend.domain.policies import policy_bundle
 from backend.domain.scenarios import scenario_catalog_snapshot, scenario_profile
 from backend.orchestration.snapshot import build_orchestration_snapshot
+from backend.simulation.layout import DEFAULT_FLEET_SIZE, MAX_FLEET_SIZE, MIN_FLEET_SIZE
 
 logger = logging.getLogger(__name__)
 router = APIRouter(tags=["simulation"])
@@ -54,13 +55,23 @@ def reset(
     seed: Optional[int] = Query(default=None, ge=1, le=1_000_000),
     scenario: Optional[str] = Query(default=None),
     policy: Optional[str] = Query(default=None),
+    robots: Optional[int] = Query(default=None, ge=MIN_FLEET_SIZE, le=MAX_FLEET_SIZE),
 ) -> dict:
     resolved_seed = seed or simulation.seed
     resolved_scenario = scenario or simulation.scenario_id
     resolved_policy = policy or simulation.policy_id
-    logger.info("Reset requested – seed=%s scenario=%s policy=%s", resolved_seed, resolved_scenario, resolved_policy)
+    resolved_robots = robots or simulation.fleet_size
+    logger.info(
+        "Reset requested – seed=%s scenario=%s policy=%s robots=%s",
+        resolved_seed, resolved_scenario, resolved_policy, resolved_robots,
+    )
     return live_runtime.mutate_frame(
-        lambda: simulation.reset(seed=resolved_seed, scenario_id=resolved_scenario, policy_id=resolved_policy)
+        lambda: simulation.reset(
+            seed=resolved_seed,
+            scenario_id=resolved_scenario,
+            policy_id=resolved_policy,
+            fleet_size=resolved_robots,
+        )
     )
 
 
@@ -105,22 +116,24 @@ def compare(
     seed: int = Query(default=1337, ge=1, le=1_000_000),
     baseline_policy: str = Query(default="balanced"),
     candidate_policy: str = Query(default="throughput"),
+    robots: int = Query(default=DEFAULT_FLEET_SIZE, ge=MIN_FLEET_SIZE, le=MAX_FLEET_SIZE),
 ) -> dict:
     scenario_id = scenario_profile(scenario).id
     baseline_id = policy_bundle(baseline_policy).id
     candidate_id = policy_bundle(candidate_policy).id
     logger.info(
-        "Compare started – scenario=%s seed=%s baseline=%s candidate=%s",
+        "Compare started – scenario=%s seed=%s baseline=%s candidate=%s robots=%s",
         scenario_id,
         seed,
         baseline_id,
         candidate_id,
+        robots,
     )
     baseline = benchmark_simulation(
-        seed=seed, scenario_id=scenario_id, policy_id=baseline_id, **COMPARE_WINDOW
+        seed=seed, scenario_id=scenario_id, policy_id=baseline_id, fleet_size=robots, **COMPARE_WINDOW
     )
     candidate = benchmark_simulation(
-        seed=seed, scenario_id=scenario_id, policy_id=candidate_id, **COMPARE_WINDOW
+        seed=seed, scenario_id=scenario_id, policy_id=candidate_id, fleet_size=robots, **COMPARE_WINDOW
     )
     logger.info("Compare finished – scenario=%s seed=%s", scenario_id, seed)
 
@@ -134,6 +147,7 @@ def compare(
     return {
         "scenarioId": scenario_id,
         "seed": seed,
+        "fleetSize": robots,
         "baselinePolicyId": baseline_id,
         "candidatePolicyId": candidate_id,
         "baselineReport": baseline,
@@ -154,6 +168,7 @@ def compare(
 def experiment(
     scenario: str = Query(default="normal_day"),
     policy: str = Query(default="balanced"),
+    robots: int = Query(default=DEFAULT_FLEET_SIZE, ge=MIN_FLEET_SIZE, le=MAX_FLEET_SIZE),
     seed: int = Query(default=1337, ge=1, le=1_000_000),
     warmup: int = Query(default=50, ge=0, le=10_000),
     steps: int = Query(default=200, ge=1, le=20_000),
@@ -162,9 +177,10 @@ def experiment(
     scenario_id = scenario_profile(scenario).id
     policy_id = policy_bundle(policy).id
     logger.info(
-        "Experiment started – scenario=%s policy=%s seed=%s warmup=%s steps=%s",
+        "Experiment started – scenario=%s policy=%s robots=%s seed=%s warmup=%s steps=%s",
         scenario_id,
         policy_id,
+        robots,
         seed,
         warmup,
         steps,
@@ -173,6 +189,7 @@ def experiment(
         seed=seed,
         scenario_id=scenario_id,
         policy_id=policy_id,
+        fleet_size=robots,
         warmup_ticks=warmup,
         measured_steps=steps,
         ticks_per_step=ticks_per_step,

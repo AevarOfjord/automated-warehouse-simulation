@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 
 from backend.domain.policies import DEFAULT_POLICY_ID, policy_catalog_snapshot
+from backend.simulation.layout import DEFAULT_FLEET_SIZE, MAX_FLEET_SIZE, MIN_FLEET_SIZE
 
 
 CATALOG_PATH = Path(__file__).resolve().parents[2] / "config" / "scenarios" / "catalog.json"
@@ -122,6 +123,7 @@ def scenario_catalog_snapshot() -> dict:
     return {
         "defaultScenarioId": DEFAULT_SCENARIO_ID,
         "defaultPolicyId": DEFAULT_POLICY_ID,
+        "fleetSize": {"min": MIN_FLEET_SIZE, "max": MAX_FLEET_SIZE, "default": DEFAULT_FLEET_SIZE},
         "scenarios": [profile.as_dict() for profile in SCENARIO_PROFILES.values()],
         "policies": policy_catalog_snapshot()["policies"],
     }

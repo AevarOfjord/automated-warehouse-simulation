@@ -221,6 +221,7 @@ export function createSimulationStore() {
     scenarioCatalog: {
       defaultScenarioId: 'normal_day',
       defaultPolicyId: 'balanced',
+      fleetSize: { min: 4, max: 24, default: 12 },
       scenarios: [{
         id: 'normal_day',
         label: 'Normal day',
@@ -249,6 +250,7 @@ export function createSimulationStore() {
     scenarioId: 'normal_day',
     policyId: 'balanced',
     seed: 1337,
+    fleetSize: 12,
     comparison: null,
     comparisonInFlight: false,
     notice: '',
@@ -309,8 +311,11 @@ export function createSimulationStore() {
   }
 
   function syncHud() {
-    const nextId = currentFrameSnapshot().arcadeHeldRobotId ?? null;
-    const selectedRobotId = hud.selectedRobotId ?? nextId;
+    const { arcadeHeldRobotId, robots = [] } = currentFrameSnapshot();
+    const nextId = arcadeHeldRobotId ?? null;
+    // A restart with fewer robots can take the selected one away.
+    const stillThere = robots.length === 0 || robots.some((robot) => robot.id === hud.selectedRobotId);
+    const selectedRobotId = (stillThere ? hud.selectedRobotId : null) ?? nextId;
     if (nextId === hud.arcadeHeldRobotId && selectedRobotId === hud.selectedRobotId) {
       return;
     }
@@ -374,6 +379,7 @@ export function createSimulationStore() {
       setStatus({
         scenarioId: snapshot.controlSummary.currentScenarioId ?? runtimeStatus.scenarioId,
         policyId: snapshot.controlSummary.currentPolicyId ?? runtimeStatus.policyId,
+        fleetSize: snapshot.controlSummary.currentFleetSize || runtimeStatus.fleetSize,
       });
     }
     dashboardListeners.notify();
@@ -631,11 +637,11 @@ export function createSimulationStore() {
     return sendControl(`/speed?value=${speed}`, { speed });
   }
 
-  function applyScenario({ scenarioId, seed }) {
+  function applyScenario({ scenarioId, seed, fleetSize = runtimeStatus.fleetSize }) {
     const nextSeed = Number(seed) || runtimeStatus.seed || 1337;
     exitReplay();
-    setStatus({ scenarioId, seed: nextSeed });
-    return sendControl(`/reset?scenario=${encodeURIComponent(scenarioId)}&seed=${nextSeed}`, {
+    setStatus({ scenarioId, seed: nextSeed, fleetSize });
+    return sendControl(`/reset?scenario=${encodeURIComponent(scenarioId)}&seed=${nextSeed}&robots=${fleetSize}`, {
       paused: false,
       refreshDashboardAfter: true,
     });
@@ -646,14 +652,14 @@ export function createSimulationStore() {
     return sendControl(`/policy?value=${encodeURIComponent(policyId)}`, { refreshDashboardAfter: true });
   }
 
-  async function runComparison({ scenarioId, seed, baselinePolicyId, candidatePolicyId }) {
+  async function runComparison({ scenarioId, seed, fleetSize = runtimeStatus.fleetSize, baselinePolicyId, candidatePolicyId }) {
     if (comparisonInFlight) {
       return comparisonInFlight;
     }
     setStatus({ comparisonInFlight: true, notice: '' });
     comparisonInFlight = fetchJson(
       baseUrl,
-      `/compare?scenario=${encodeURIComponent(scenarioId)}&seed=${Number(seed) || 1337}&baseline_policy=${encodeURIComponent(baselinePolicyId)}&candidate_policy=${encodeURIComponent(candidatePolicyId)}`,
+      `/compare?scenario=${encodeURIComponent(scenarioId)}&seed=${Number(seed) || 1337}&robots=${fleetSize}&baseline_policy=${encodeURIComponent(baselinePolicyId)}&candidate_policy=${encodeURIComponent(candidatePolicyId)}`,
     )
       .then((comparison) => {
         setStatus({ comparison, comparisonInFlight: false });

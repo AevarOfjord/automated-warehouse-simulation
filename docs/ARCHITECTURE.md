@@ -43,7 +43,7 @@ Simulation state is never owned by React. The store applies ordered snapshots fr
 - Frontend `createStaticWarehouse()` (or extracted static bootstrap) is a **bootstrap placeholder** until the first `/dashboard` response arrives. It must stay aligned with `layout.py`, not invent a second layout truth.
 - Navigability is built by `build_navigability_grid()` in `layout.py`.
 
-Current baseline layout: **36 × 27** grid, **18 racks**, **12 robots**, **2 receiving + 2 shipping docks**, **18 inbound bins**, outbound placement band at **col 34, rows 0–16**.
+Current baseline layout: **36 × 27** grid, **18 racks**, **12 robots by default (4 to 24, set per run)**, **2 receiving + 2 shipping docks**, **18 inbound bins**, outbound placement band at **col 34, rows 0–16**.
 
 ## Tick loop
 
