@@ -7,7 +7,10 @@
 #include <cstdint>
 #include <functional>
 #include <iostream>
+#include <iterator>
 #include <limits>
+#include <map>
+#include <memory>
 #include <optional>
 #include <queue>
 #include <sstream>
@@ -29,6 +32,10 @@ constexpr double TURN_COST = 0.12;
 constexpr double ROUTE_DEVIATION_COST = 0.16;
 constexpr double DYNAMIC_CONGESTION_MULTIPLIER = 0.28;
 constexpr int MAX_WAIT_STREAK = 3;
+// Steps a robot is assumed to stay on the last cell of its path, to pick up or drop off there.
+constexpr int GOAL_HOLD_STEPS = 22;
+// Joint planning: what an unresolved collision adds to the cost of a set of routes.
+constexpr double COLLISION_COST = 2.0;
 
 struct Cell {
   int col {};
@@ -107,6 +114,11 @@ struct PlanInput {
   std::unordered_map<int, std::vector<Cell>> preferred_paths;
   std::vector<ActiveRobot> active;
   std::unordered_map<int, Cell> goals;
+  // Used by the joint planner only.
+  int conflict_window {};
+  int max_expansions {};
+  std::vector<ActiveRobot> adjustable;
+  std::unordered_map<Cell, int, CellHash> segment_of;
 };
 
 struct PlanOutput {
@@ -114,6 +126,8 @@ struct PlanOutput {
   std::unordered_map<int, std::vector<Cell>> committed_paths;
   int conflicts_resolved {};
   int total_nodes {};
+  int expansions {};
+  bool solved {};
 };
 
 double distance(const Cell& a, const Cell& b) {
@@ -259,10 +273,18 @@ std::vector<int> next_free_goal_steps(const Cell& goal, const CellTimeSet& block
   return next_free;
 }
 
+// Distances to one goal. They do not depend on other robots, so repeated searches can share them.
+struct GoalMap {
+  std::vector<std::vector<int>> steps;
+  std::vector<std::vector<double>> costs;
+  GoalMap(const Cell& goal, const PlanInput& input) : steps(steps_to_goal(goal, input)), costs(cost_to_goal(goal, input)) {}
+};
+
 std::vector<Cell> a_star(
     const Cell& start,
     const Cell& goal,
     const PlanInput& input,
+    const GoalMap& goal_map,
     const CellTimeSet& blocked_cells,
     const EdgeTimeSet& blocked_edges,
     const std::vector<Cell>* preferred_path,
@@ -285,8 +307,8 @@ std::vector<Cell> a_star(
   // Lower bound on the remaining cost: the larger of the cheapest route through current traffic and
   // the moves still needed plus the wait until the goal is free.
   // Negative means the goal cannot be reached inside the planning window from here.
-  const auto steps = steps_to_goal(goal, input);
-  const auto route_costs = cost_to_goal(goal, input);
+  const auto& steps = goal_map.steps;
+  const auto& route_costs = goal_map.costs;
   const auto next_free = next_free_goal_steps(goal, blocked_cells, max_horizon);
   const auto remaining_cost = [&](const Cell& cell, int t) -> double {
     const int moves = steps[cell.row][cell.col];
@@ -409,9 +431,16 @@ void reserve_path(
   }
   if (!path.empty()) {
     const auto& final = path.back();
-    for (int hold = static_cast<int>(path.size()); hold < static_cast<int>(path.size()) + 22; ++hold) {
+    for (int hold = static_cast<int>(path.size()); hold < static_cast<int>(path.size()) + GOAL_HOLD_STEPS; ++hold) {
       reservations[{final.col, final.row, hold}] = robot_id;
     }
+  }
+}
+
+void commit_paths(const PlanInput& input, PlanOutput& output) {
+  for (const auto& [robot_id, path] : output.paths) {
+    const int commit_len = std::max(1, input.commit_horizon + 1);
+    output.committed_paths[robot_id] = std::vector<Cell>(path.begin(), path.begin() + std::min<int>(commit_len, path.size()));
   }
 }
 
@@ -454,7 +483,8 @@ PlanOutput prioritized_plan(const PlanInput& input) {
 
     const auto preferred_it = input.preferred_paths.find(robot.id);
     const std::vector<Cell>* preferred = preferred_it == input.preferred_paths.end() ? nullptr : &preferred_it->second;
-    auto path = a_star(robot.cell, input.goals.at(robot.id), input, blocked_cells, blocked_edges, preferred, input.planning_window);
+    const Cell goal = input.goals.at(robot.id);
+    auto path = a_star(robot.cell, goal, input, GoalMap(goal, input), blocked_cells, blocked_edges, preferred, input.planning_window);
     if (path.size() == 1 && !(robot.cell == input.goals.at(robot.id))) {
       output.conflicts_resolved += 1;
     }
@@ -463,13 +493,347 @@ PlanOutput prioritized_plan(const PlanInput& input) {
     output.paths[robot.id] = path;
   }
 
-  for (const auto& [robot_id, path] : output.paths) {
-    const int commit_len = std::max(1, input.commit_horizon + 1);
-    output.committed_paths[robot_id] = std::vector<Cell>(path.begin(), path.begin() + std::min<int>(commit_len, path.size()));
-  }
-
+  commit_paths(input, output);
   return output;
 }
+
+// ── Joint planning by conflict-based search. Mirrors backend/simulation/joint_planning.py ──────────
+
+double path_cost(const std::vector<Cell>& path, const std::vector<Cell>* preferred, const PlanInput& input) {
+  double cost = 0.0;
+  int heading_dc = 0;
+  int heading_dr = 0;
+  int wait_streak = 0;
+  for (std::size_t t = 1; t < path.size(); ++t) {
+    const int dc = path[t].col - path[t - 1].col;
+    const int dr = path[t].row - path[t - 1].row;
+    if (dc == 0 && dr == 0) {
+      wait_streak = std::min(MAX_WAIT_STREAK, wait_streak + 1);
+      cost += WAIT_COST + WAIT_STREAK_PENALTY * (wait_streak - 1);
+    } else {
+      wait_streak = 0;
+      cost += STRAIGHT_MOVE_COST;
+      if ((heading_dc != 0 || heading_dr != 0) && (dc != heading_dc || dr != heading_dr)) {
+        cost += TURN_COST;
+      }
+    }
+    heading_dc = dc;
+    heading_dr = dr;
+    if (preferred != nullptr && t < preferred->size() && !((*preferred)[t] == path[t])) {
+      cost += ROUTE_DEVIATION_COST;
+    }
+    cost += congestion_cost_at(path[t], input);
+  }
+  return cost;
+}
+
+// Cells and moves one robot may not use.
+struct Avoid {
+  int robot_id {};
+  std::vector<std::tuple<int, int, int>> cells;
+  std::vector<std::tuple<int, int, int, int, int>> moves;
+};
+
+struct Conflict {
+  int step {};
+  Avoid first;
+  Avoid second;
+};
+
+Avoid keep_out(int robot_id, const std::vector<Cell>& cells, int first, int last) {
+  Avoid avoid {robot_id, {}, {}};
+  for (const auto& cell : cells) {
+    for (int t = first; t <= last; ++t) {
+      avoid.cells.push_back({cell.col, cell.row, t});
+    }
+  }
+  return avoid;
+}
+
+// Where a robot is at step t. It holds its last cell for a while, then no longer counts.
+std::optional<Cell> cell_at(const std::vector<Cell>& path, int t) {
+  const int length = static_cast<int>(path.size());
+  if (t < length) {
+    return path[static_cast<std::size_t>(t)];
+  }
+  if (t < length + GOAL_HOLD_STEPS) {
+    return path.back();
+  }
+  return std::nullopt;
+}
+
+class JointPlanner {
+ public:
+  explicit JointPlanner(const PlanInput& input) : input_(input), preferred_(input.preferred_paths) {
+    for (const auto& robot : input.adjustable) {
+      preferred_[robot.id] = input.fixed_paths.at(robot.id);
+      robots_[robot.id] = robot.cell;
+    }
+    for (const auto& robot : input.active) {
+      robots_[robot.id] = robot.cell;
+    }
+    for (const auto& [robot_id, _] : robots_) {
+      goal_maps_.emplace(robot_id, GoalMap(input.goals.at(robot_id), input));
+    }
+    for (const auto& [cell, segment] : input.segment_of) {
+      segment_cells_[segment].push_back(cell);
+    }
+    hold_immovable_robots();
+  }
+
+  PlanOutput solve() {
+    PlanOutput output;
+    for (const auto& [robot_id, path] : input_.fixed_paths) {
+      if (robots_.count(robot_id) == 0) {
+        output.paths[robot_id] = path;
+      }
+    }
+
+    auto root = std::make_shared<Node>();
+    for (const auto& robot : input_.adjustable) {
+      const auto& path = input_.fixed_paths.at(robot.id);
+      const auto replacement = hits_immovable(path) ? route(robot.id, {}) : std::nullopt;
+      root->paths[robot.id] = replacement.value_or(path);
+    }
+    for (const auto& robot : input_.active) {
+      root->paths[robot.id] = route(robot.id, {}).value_or(std::vector<Cell> {robot.cell});
+    }
+    for (const auto& [robot_id, path] : root->paths) {
+      root->costs[robot_id] = cost_of(robot_id, path);
+    }
+    find_conflicts(*root);
+
+    using NodePtr = std::shared_ptr<const Node>;
+    const auto later = [](const NodePtr& lhs, const NodePtr& rhs) {
+      return std::tie(lhs->cost, lhs->conflicts, lhs->order) > std::tie(rhs->cost, rhs->conflicts, rhs->order);
+    };
+    std::priority_queue<NodePtr, std::vector<NodePtr>, decltype(later)> frontier(later);
+    frontier.push(root);
+    NodePtr best = root;
+    int order = 0;
+    while (!frontier.empty()) {
+      const NodePtr node = frontier.top();
+      frontier.pop();
+      if (!node->conflict) {
+        best = node;
+        output.solved = true;
+        break;
+      }
+      if (node->conflicts < best->conflicts) {
+        best = node;
+      }
+      if (output.expansions >= input_.max_expansions) {
+        break;
+      }
+      output.expansions += 1;
+      for (const Avoid* avoid : {&node->conflict->first, &node->conflict->second}) {
+        auto child = std::make_shared<Node>(*node);
+        auto& avoids = child->avoid[avoid->robot_id];
+        avoids.push_back(*avoid);
+        const auto path = route(avoid->robot_id, avoids);
+        if (!path) {
+          continue;
+        }
+        child->paths[avoid->robot_id] = *path;
+        child->costs[avoid->robot_id] = cost_of(avoid->robot_id, *path);
+        child->depth += 1;
+        child->order = ++order;
+        find_conflicts(*child);
+        frontier.push(child);
+      }
+    }
+
+    for (const auto& [robot_id, path] : best->paths) {
+      output.paths[robot_id] = path;
+    }
+    for (const auto& [_, path] : output.paths) {
+      output.total_nodes += static_cast<int>(path.size());
+    }
+    output.conflicts_resolved = best->depth;
+    commit_paths(input_, output);
+    return output;
+  }
+
+ private:
+  // Ordered maps keep every loop over robots, and so the result, the same on each run.
+  struct Node {
+    std::map<int, std::vector<Cell>> paths;
+    std::map<int, double> costs;
+    std::map<int, std::vector<Avoid>> avoid;
+    std::optional<Conflict> conflict;
+    double cost {};
+    int conflicts {};
+    int depth {};
+    int order {};
+  };
+
+  int segment_at(const std::optional<Cell>& cell) const {
+    if (!cell) {
+      return -1;
+    }
+    const auto it = input_.segment_of.find(*cell);
+    return it == input_.segment_of.end() ? -1 : it->second;
+  }
+
+  void hold_immovable_robots() {
+    for (const auto& [robot_id, path] : input_.fixed_paths) {
+      if (robots_.count(robot_id) > 0 || path.empty()) {
+        continue;
+      }
+      const int length = static_cast<int>(path.size());
+      for (int t = 0; t < length + GOAL_HOLD_STEPS; ++t) {
+        const Cell cell = *cell_at(path, t);
+        const int segment = segment_at(cell);
+        for (const auto& blocked : segment < 0 ? std::vector<Cell> {cell} : segment_cells_.at(segment)) {
+          held_cells_.insert({blocked.col, blocked.row, t});
+        }
+        if (t > 0 && t < length) {
+          const Cell& previous = path[static_cast<std::size_t>(t) - 1];
+          held_moves_.insert({cell.col, cell.row, previous.col, previous.row, t});
+        }
+      }
+    }
+  }
+
+  bool hits_immovable(const std::vector<Cell>& path) const {
+    const int last = std::min(static_cast<int>(path.size()), input_.conflict_window + 1);
+    for (int t = 1; t < last; ++t) {
+      const Cell& from = path[static_cast<std::size_t>(t) - 1];
+      const Cell& to = path[static_cast<std::size_t>(t)];
+      if (held_cells_.count({to.col, to.row, t}) > 0 || held_moves_.count({from.col, from.row, to.col, to.row, t}) > 0) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  const std::vector<Cell>* preferred(int robot_id) const {
+    const auto it = preferred_.find(robot_id);
+    return it == preferred_.end() || it->second.empty() ? nullptr : &it->second;
+  }
+
+  double cost_of(int robot_id, const std::vector<Cell>& path) const {
+    return path_cost(path, preferred(robot_id), input_);
+  }
+
+  std::optional<std::vector<Cell>> route(int robot_id, const std::vector<Avoid>& avoids) const {
+    const Cell& start = robots_.at(robot_id);
+    const Cell& goal = input_.goals.at(robot_id);
+    CellTimeSet blocked_cells = held_cells_;
+    EdgeTimeSet blocked_moves = held_moves_;
+    for (const auto& avoid : avoids) {
+      for (const auto& entry : avoid.cells) {
+        if (entry == std::tuple<int, int, int> {start.col, start.row, 0}) {
+          return std::nullopt;
+        }
+        blocked_cells.insert(entry);
+      }
+      blocked_moves.insert(avoid.moves.begin(), avoid.moves.end());
+    }
+    auto path = a_star(start, goal, input_, goal_maps_.at(robot_id), blocked_cells, blocked_moves, preferred(robot_id),
+                       input_.planning_window);
+    if (!(path.back() == goal)) {
+      return std::nullopt;
+    }
+    return path;
+  }
+
+  // First and last step of the visit to a segment that includes step t.
+  std::pair<int, int> stay_in(const std::vector<Cell>& path, int segment, int t) const {
+    int first = t;
+    int last = t;
+    while (first > 0 && segment_at(cell_at(path, first - 1)) == segment) {
+      --first;
+    }
+    while (segment_at(cell_at(path, last + 1)) == segment) {
+      ++last;
+    }
+    return {first, last};
+  }
+
+  bool is_padded(const Cell& cell) const {
+    return input_.choke_points.count(cell) > 0 || input_.buffered_cells.count(cell) > 0;
+  }
+
+  std::optional<Conflict> find_conflict(
+      int first_id, const std::vector<Cell>& first, int second_id, const std::vector<Cell>& second) const {
+    Cell a_before = first.front();
+    Cell b_before = second.front();
+    const int a_end = static_cast<int>(first.size()) - 1;
+    const int b_end = static_cast<int>(second.size()) - 1;
+    // Two robots that already share a segment cannot undo that; one of them has to drive out first.
+    int shared_segment = segment_at(a_before) == segment_at(b_before) ? segment_at(a_before) : -1;
+    for (int t = 1; t <= input_.conflict_window; ++t) {
+      const auto a_now = cell_at(first, t);
+      const auto b_now = cell_at(second, t);
+      if (!a_now || !b_now) {
+        return std::nullopt;
+      }
+      const Cell a = *a_now;
+      const Cell b = *b_now;
+      if (a == b) {
+        // A robot that has arrived stays there, so the other has to keep out for the whole stay.
+        const int a_until = t >= b_end ? b_end + GOAL_HOLD_STEPS : t;
+        const int b_until = t >= a_end ? a_end + GOAL_HOLD_STEPS : t;
+        return Conflict {
+            t, keep_out(first_id, {a}, std::min(t, a_end), a_until), keep_out(second_id, {b}, std::min(t, b_end), b_until)};
+      }
+      if (a == b_before && b == a_before) {
+        return Conflict {
+            t,
+            Avoid {first_id, {}, {{a_before.col, a_before.row, a.col, a.row, t}}},
+            Avoid {second_id, {}, {{b_before.col, b_before.row, b.col, b.row, t}}}};
+      }
+      const int segment = segment_at(a);
+      if (segment < 0 || segment != segment_at(b)) {
+        shared_segment = -1;
+      } else if (segment != shared_segment) {
+        const auto [a_in, a_out] = stay_in(first, segment, t);
+        const auto [b_in, b_out] = stay_in(second, segment, t);
+        const auto& cells = segment_cells_.at(segment);
+        return Conflict {t, keep_out(first_id, cells, b_in, b_out), keep_out(second_id, cells, a_in, a_out)};
+      }
+      for (const auto& [shared, was_there] : {std::pair<Cell, Cell> {a, b_before}, std::pair<Cell, Cell> {b, a_before}}) {
+        if (shared == was_there && is_padded(shared)) {
+          return Conflict {t, keep_out(first_id, {shared}, t - 1, t), keep_out(second_id, {shared}, t - 1, t)};
+        }
+      }
+      a_before = a;
+      b_before = b;
+    }
+    return std::nullopt;
+  }
+
+  void find_conflicts(Node& node) const {
+    node.conflicts = 0;
+    node.conflict.reset();
+    node.cost = 0.0;
+    for (const auto& [_, cost] : node.costs) {
+      node.cost += cost;
+    }
+    for (auto first = node.paths.begin(); first != node.paths.end(); ++first) {
+      for (auto second = std::next(first); second != node.paths.end(); ++second) {
+        auto found = find_conflict(first->first, first->second, second->first, second->second);
+        if (!found) {
+          continue;
+        }
+        node.conflicts += 1;
+        node.cost += COLLISION_COST;
+        if (!node.conflict || found->step < node.conflict->step) {
+          node.conflict = std::move(found);
+        }
+      }
+    }
+  }
+
+  const PlanInput& input_;
+  std::unordered_map<int, std::vector<Cell>> preferred_;
+  std::map<int, Cell> robots_;
+  std::unordered_map<int, GoalMap> goal_maps_;
+  std::unordered_map<int, std::vector<Cell>> segment_cells_;
+  CellTimeSet held_cells_;
+  EdgeTimeSet held_moves_;
+};
 
 int parse_count(const std::string& line, const std::string& label) {
   std::istringstream stream(line);
@@ -482,7 +846,7 @@ int parse_count(const std::string& line, const std::string& label) {
   return count;
 }
 
-PlanInput read_plan_input(std::istream& in) {
+PlanInput read_plan_input(std::istream& in, bool joint) {
   PlanInput input;
   input.navigability.clear();
 
@@ -574,6 +938,27 @@ PlanInput read_plan_input(std::istream& in) {
     input.goals[robot_id] = goal;
   });
 
+  if (joint) {
+    std::getline(in, line); // SEARCH
+    {
+      std::istringstream stream(line);
+      std::string token;
+      stream >> token >> input.conflict_window >> input.max_expansions;
+    }
+    read_cells("ADJUSTABLE", [&](std::istringstream& stream) {
+      ActiveRobot robot;
+      stream >> robot.id >> robot.cell.col >> robot.cell.row >> robot.priority;
+      input.adjustable.push_back(robot);
+    });
+    int segment = 0;
+    read_cells("SEGMENTS", [&](std::istringstream& stream) {
+      for (const auto& cell : parse_path_tokens(stream)) {
+        input.segment_of[cell] = segment;
+      }
+      segment += 1;
+    });
+  }
+
   std::getline(in, line);
   if (line != "END") {
     throw std::runtime_error("missing END marker");
@@ -581,10 +966,13 @@ PlanInput read_plan_input(std::istream& in) {
   return input;
 }
 
-void write_plan_output(const PlanOutput& output, std::ostream& out) {
+void write_plan_output(const PlanOutput& output, std::ostream& out, bool joint) {
   out << "OK\n";
   out << "CONFLICTS " << output.conflicts_resolved << "\n";
   out << "NODES " << output.total_nodes << "\n";
+  if (joint) {
+    out << "SEARCH " << (output.solved ? 1 : 0) << " " << output.expansions << "\n";
+  }
   out << "PATHS " << output.paths.size() << "\n";
   std::vector<int> ids;
   ids.reserve(output.paths.size());
@@ -616,12 +1004,13 @@ std::string solve_payload(const std::string& payload) {
   std::istringstream input_stream(payload);
   std::string command;
   std::getline(input_stream, command);
-  if (command != "PLAN") {
+  const bool joint = command == "JOINT";
+  if (command != "PLAN" && !joint) {
     throw std::runtime_error("unsupported command: " + command);
   }
-  const PlanInput input = read_plan_input(input_stream);
+  const PlanInput input = read_plan_input(input_stream, joint);
   std::ostringstream output_stream;
-  write_plan_output(prioritized_plan(input), output_stream);
+  write_plan_output(joint ? JointPlanner(input).solve() : prioritized_plan(input), output_stream, joint);
   return output_stream.str();
 }
 
@@ -673,7 +1062,7 @@ int main() {
       if (command.empty()) {
         continue;
       }
-      if (command != "PLAN") {
+      if (command != "PLAN" && command != "JOINT") {
         std::cerr << "unsupported command: " << command << "\n";
         return 1;
       }
