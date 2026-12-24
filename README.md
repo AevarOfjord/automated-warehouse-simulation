@@ -40,11 +40,28 @@ The cause was right of way, not robot count. A robot could be told to wait for a
 
 Normal day uses 8 seeds and double volume uses 4. None of them were used while tuning. In the other seven scenarios (4 seeds each, shorter runs) the average on-time rate went up in six and stayed level in the robot fault burst. Most orders that are still late are waiting for an item that has not arrived at the warehouse yet.
 
+### Result: planning robots together instead of one by one
+
+The **Joint planning** policy plans all moving robots together with conflict-based search (CBS). It uses the same settings as **Balanced**, so comparing the two in the console shows what the planner alone changes.
+
+| Average of 16 random seeds, 10 simulated minutes each | One by one | Together |
+|---|---|---|
+| Normal day: orders on time | 84.1% | 83.3% (no real difference) |
+| Normal day: time robots spend waiting | 723 | **626** |
+| Double volume: orders on time | 36.2% | **43.4%** |
+| Double volume: packages shipped | 93.5 | **97.8** |
+| Double volume: time robots spend waiting | 889 | **607** |
+| Double volume: robots declared stuck | 1.6 | **0.4** |
+
+Waiting is in robot-ticks. The seeds were not used while building or tuning the planner.
+
+**It only pays off when the floor is busy.** To see how much any planner could gain, I also ran the same seeds with robots that drive straight through each other. That shipped no more on a normal day and 4% more at double volume, with 43.4% on time. Joint planning does as well as that, so with 12 robots on this floor there is little left for a planner to win. In shorter runs of the other seven scenarios (6 seeds each), the on-time rate rose clearly in one, low stock (78% to 85%), and stayed within the noise in the rest. Balanced is still the default: it does as well on a normal day and plans faster.
+
 ### What I built (portfolio highlights)
 
 - **Python simulation authority** with a thin React shell — browser never owns sim truth; frame/dashboard polling + RAF canvas rendering  
 - **WCS-style orchestration** — inventory truth, flow control, task generation, fleet dispatch, traffic management  
-- **Multi-robot operations** — roles (inbound/flex/outbound), battery/charging, blockage recovery, choke points, prioritized space-time A* planner (C++ with a Python fallback)  
+- **Multi-robot operations** — roles (inbound/flex/outbound), battery/charging, blockage recovery, choke points, prioritized space-time A* and conflict-based search planners (C++ with a Python fallback)  
 - **Ops tooling** — scenario presets, seeded policy A/B compare (metrics + static frames), replay/pre-run, influence tree, robot diagnostics  
 - **Engineering hygiene** — backend (pytest) and frontend (Node) test suites run in CI, modular extract of flows/API/docs ([architecture](docs/ARCHITECTURE.md))
 
@@ -122,9 +139,15 @@ Each put-away scores every free slot by the driving distance from the bin to the
 
 One-way transfer lanes, choke-point reservations with right of way for the robot in front, **exclusive corridor tokens (one robot per 3-cell aisle segment)**, congestion-weighted routing, and a decaying congestion heatmap.
 
-**Path planning is prioritized space-time A\*.** Robots are planned one at a time in task-priority order. Each path reserves its cells and moves over time, and every later robot plans around those reservations. This is fast and simple, but it isn't optimal or complete: a low-priority robot can be left without a path and has to wait for a later replan. The planner looks 96–140 time steps ahead, depending on the policy, and replans as tasks and blockages change.
+**By default, path planning is prioritized space-time A\*.** Robots are planned one at a time in task-priority order. Each path reserves its cells and moves over time, and every later robot plans around those reservations. This is fast and simple, but it isn't optimal or complete: a low-priority robot can be left without a path and has to wait for a later replan. The planner looks 96–140 time steps ahead, depending on the policy, and replans as tasks and blockages change.
 
-The planner is written in C++ and compiled on first run when a compiler is available. Otherwise an equivalent Python version runs, which is what to expect on Windows. CI tests the Python version.
+**The Joint planning policy uses conflict-based search instead.** Each robot starts on the route it would take alone. Where two routes collide, the search tries letting either robot give way and carries on from the most promising set of routes. Robots already on their way can give way too, which the default planner never asks of them. It also knows the one-robot-per-aisle-segment rule, which the default planner finds out about only when a robot is stopped at the entrance.
+
+Real robots drift from a plan, because loaded, turning, and degraded robots are slower. So the plan is carried out by its *order* rather than its clock: a robot enters a cell once everyone planned before it has left. If that ever takes too long, the normal right-of-way rules take over.
+
+Limits: it resolves collisions in the next 24 steps and gives up after 64 attempts (24 in Python), then uses the default planner for that replan. That happened in about 4% of replans in a check of the C++ version. Long waits for one robot in a narrow lane are its weak spot. Routes are good but not guaranteed to be the cheapest. A replan takes about 8 ms on average in C++, against 4 to 6 ms for the default planner. The Python version averages about 45 ms, with occasional pauses of up to a second.
+
+Both planners are written in C++ and compiled on first run when a compiler is available. Otherwise equivalent Python versions run, which is what to expect on Windows. CI tests the Python versions.
 
 See [docs/ARCADE_AND_CORRIDORS.md](docs/ARCADE_AND_CORRIDORS.md).
 
@@ -149,7 +172,7 @@ Control state is exposed at `GET /orchestration/snapshot` as a structured contra
 
 ### Policies
 
-Three policy bundles (`balanced`, `throughput`, `distance_efficient`) can be swapped while the simulation runs. A bundle changes how many tasks run at once, the minimum work reserved for storing and retrieving, how many items each shipping worker can have on the way, how often robots replan, and how far ahead they plan and reserve. Bundles also name a slotting and a station-scheduling policy, but those two are labels only for now: every bundle uses the same slotting and station logic.
+Four policy bundles (`balanced`, `joint_planning`, `throughput`, `distance_efficient`) can be swapped while the simulation runs. A bundle changes how many tasks run at once, the minimum work reserved for storing and retrieving, how many items each shipping worker can have on the way, how often robots replan, how far ahead they plan and reserve, and whether they are planned one by one or together. Bundles also name a slotting and a station-scheduling policy, but those two are labels only for now: every bundle uses the same slotting and station logic.
 
 ### Not active yet
 
@@ -186,8 +209,8 @@ WarehouseSimulation                 createSimulationStore
        station_scheduling           React panels
   └─ Path planner                     OperationsConsole + replay
        prioritized space-time A*      MetricsPanel
-       native C++ extension           RobotDiagnosticsPanel
-       Python fallback                RackStatusGrid + EventLog
+       or conflict-based search       RobotDiagnosticsPanel
+       C++, or Python as fallback     RackStatusGrid + EventLog
 ```
 
 The Python backend is the only simulation authority. The browser is a rendering and control shell — simulation state never lives in the frontend.
@@ -237,7 +260,7 @@ make experiment    # save a run artifact to artifacts/runs/
 | Layer | Technology |
 |---|---|
 | Simulation engine | Python 3.11, FastAPI, uvicorn |
-| Path planner | Prioritized space-time A* with cell and edge reservations; C++ extension, Python fallback |
+| Path planner | Prioritized space-time A* with cell and edge reservations, or conflict-based search; C++ extension, Python fallback |
 | Frontend framework | React 18, Vite |
 | Rendering | HTML5 Canvas, imperative RAF loop |
 | Tests | pytest (backend), Node built-in test runner (frontend) |
@@ -256,7 +279,7 @@ backend/
     records.py              Domain dataclasses
     inbound_flow.py / outbound_flow.py
     snapshots.py            Frame/dashboard builders
-    pathfinding.py / planner.py
+    pathfinding.py / joint_planning.py / planner.py
   orchestration/            WCS services
   domain/                   API models, scenarios, policies
   analytics/                Benchmarks and experiment artifacts

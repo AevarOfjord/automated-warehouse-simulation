@@ -43,6 +43,7 @@ class TrafficStrategy:
     commit_horizon: int
     segment_reservation_horizon: int
     choke_cell_reservation_horizon: int
+    joint_planning: bool = False
 
 
 TRAFFIC_STRATEGIES: dict[str, TrafficStrategy] = {
@@ -54,6 +55,17 @@ TRAFFIC_STRATEGIES: dict[str, TrafficStrategy] = {
         commit_horizon=12,
         segment_reservation_horizon=6,
         choke_cell_reservation_horizon=4,
+    ),
+    # The balanced numbers with the joint planner, so comparing the two shows what the planner does.
+    "traffic_joint_v1": TrafficStrategy(
+        id="traffic_joint_v1",
+        label="Jointly planned traffic",
+        planner_strategy_id="planner_conflict_based_v1",
+        planner_window=120,
+        commit_horizon=12,
+        segment_reservation_horizon=6,
+        choke_cell_reservation_horizon=4,
+        joint_planning=True,
     ),
     "traffic_throughput_v1": TrafficStrategy(
         id="traffic_throughput_v1",
@@ -92,6 +104,7 @@ class PlannerManager:
             config=PlannerConfig(
                 planning_window=strategy.planner_window,
                 commit_horizon=strategy.commit_horizon,
+                joint=strategy.joint_planning,
             ),
             strategy_id=strategy.planner_strategy_id,
         )

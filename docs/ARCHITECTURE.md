@@ -87,7 +87,7 @@ The control system is attached at reset: `WarehouseControlSystem.attach(simulati
 - Predictive flow control  
 - Task generation  
 - Fleet dispatch (workload + dispatcher + charge + recovery)  
-- Traffic management / planner manager  
+- Traffic management / planner manager (`joint_planning.py` plans robots together, `plan_order.py` keeps them in the planned order)  
 - Station scheduling  
 - Exception handling  
 

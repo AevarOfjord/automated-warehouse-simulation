@@ -17,6 +17,7 @@ from .layout import (
 )
 from .pathfinding import _steps_to_goal, cell_key
 from .planner import PlanPathsRequest, PlannerEnvironment, PlannerTrafficState
+from backend.orchestration.plan_order import PlannedOrder
 from backend.domain.policies import policy_bundle
 from backend.domain.scenarios import scenario_profile
 from .records import (
@@ -127,6 +128,8 @@ BATTERY_CHARGE_RATE = 1.25
 BATTERY_TASK_CHARGE_RESERVE = 4.0
 BLOCKED_THRESHOLD_TICKS = 8
 STUCK_THRESHOLD_TICKS = 18
+# Longest a robot lets others go first under a joint plan before that plan is dropped.
+PLANNED_WAIT_LIMIT_TICKS = 40
 DEGRADED_RECOVERY_TICKS = 120
 CHOKE_POINT_COST = 1.6
 HOTSPOT_CLEARANCE_CELLS = 2
@@ -417,6 +420,7 @@ class WarehouseSimulation:
         self._build_slot_index()
         self._build_traffic_index()
         self.control_system.reset_state()
+        self.planned_order = PlannedOrder()
         if hasattr(self, "planner"):
             self.planner.close()
         self.planner = self.control_system.build_planner()
@@ -759,6 +763,7 @@ class WarehouseSimulation:
             one_way_aisles=self._one_way_aisles_cache,
             choke_points=self._choke_point_set,
             buffered_cells=self._dock_buffer_cell_set,
+            exclusive_segments=self._corridor_manager().exclusive_segments(),
         )
 
     def _planner_environment_with_stationary_robot_blocks(
@@ -2722,7 +2727,8 @@ class WarehouseSimulation:
     # ── Path planning ────────────────────────────────────────────────────────
 
     def _replan_all_robots(self) -> None:
-        active = []
+        active: list[dict] = []
+        adjustable: list[dict] = []
         goals: dict[int, dict] = {}
         fixed_paths: dict[int, list[dict]] = {}
         preferred_paths: dict[int, list[dict]] = {}
@@ -2765,9 +2771,17 @@ class WarehouseSimulation:
             goal_key = (goal["col"], goal["row"])
             has_stable_goal = bool(robot.path) and robot.path[-1] == goal
             has_unique_goal = shared_goal_counts[goal_key] == 1
+            planner_entry = {
+                "id": robot.id,
+                "cell": dict(robot.cell),
+                "taskType": self._robot_task_type(robot),
+                "priorityRank": self._robot_motion_priority_rank(robot),
+            }
 
             if has_stable_goal and has_unique_goal and robot.blocked_ticks == 0:
                 fixed_paths[robot.id] = [dict(cell) for cell in robot.path]
+                if len(robot.path) > 1:
+                    adjustable.append(planner_entry)
                 continue
 
             if (
@@ -2780,14 +2794,7 @@ class WarehouseSimulation:
 
             if has_stable_goal:
                 preferred_paths[robot.id] = [dict(cell) for cell in robot.path]
-            active.append(
-                {
-                    "id": robot.id,
-                    "cell": dict(robot.cell),
-                    "taskType": self._robot_task_type(robot),
-                    "priorityRank": self._robot_motion_priority_rank(robot),
-                }
-            )
+            active.append(planner_entry)
 
         if not active and not fixed_paths:
             self.needs_replan = False
@@ -2798,17 +2805,23 @@ class WarehouseSimulation:
         support_allow_cells = [dict(robot.cell) for robot in self.robots]
         support_allow_cells.extend(dict(goal) for goal in goals.values())
 
+        environment = self._planner_environment(support_allow_cells)
         plan_result = self.planner.plan_paths(
             PlanPathsRequest(
                 active=active,
                 goals=goals,
                 fixed_paths=fixed_paths,
                 preferred_paths=preferred_paths,
-                environment=self._planner_environment(support_allow_cells),
+                environment=environment,
                 traffic=PlannerTrafficState(cell_cost_fn=cell_cost),
+                adjustable=adjustable,
             )
         )
         planned = plan_result.paths
+        if plan_result.ordered_steps:
+            self.planned_order.follow(planned, environment.exclusive_segments, plan_result.ordered_steps)
+        else:
+            self.planned_order.clear()
         self.metrics["cbsConflictsResolved"] += plan_result.conflicts_resolved
         self.metrics["totalReplans"] += 1
         self.metrics["avgNodesExpanded"] = (
@@ -2841,6 +2854,7 @@ class WarehouseSimulation:
 
     def _advance_robots(self) -> None:
         ready_moves: list[tuple[RobotRecord, dict]] = []
+        self.planned_order.skip_waits(self.robots)
         occupied_now = {(robot.cell["col"], robot.cell["row"]): robot.id for robot in self.robots}
 
         for robot in self.robots:
@@ -2858,6 +2872,18 @@ class WarehouseSimulation:
 
             self._robot_tick(robot)
 
+        letting_others_pass = self.planned_order.held_back([robot for robot, _ in ready_moves], self.robots)
+        if any(
+            robot.id in letting_others_pass
+            and robot.move_timer >= self._ticks_per_cell_for_robot(robot) + PLANNED_WAIT_LIMIT_TICKS
+            for robot in self.robots
+        ):
+            # Whoever should go first is not coming. Let the ordinary right-of-way rules sort it out.
+            self.planned_order.clear()
+            self._request_replan(urgent=True)
+            letting_others_pass = {}
+        self.wait_ticks += len(letting_others_pass)
+        ready_moves = [(robot, cell) for robot, cell in ready_moves if robot.id not in letting_others_pass]
         if not ready_moves:
             return
 
@@ -2880,6 +2906,8 @@ class WarehouseSimulation:
         # Read these after the gate: a robot it sent to wait no longer needs the cells it had reserved.
         choke_reservations = self._active_choke_reservation_map()
         hotspot_traffic = self._robots_travelling_in_hotspots()
+        # Robots on the same joint plan already know who goes first; the rules below are for the others.
+        in_planned_order = self.planned_order.followers(self.robots)
         target_winners: dict[tuple[int, int], int] = {}
         for target_key, count in target_counts.items():
             if count <= 1:
@@ -2896,7 +2924,10 @@ class WarehouseSimulation:
             current_segment = self._hotspot_segment_id(robot.cell)
             target_segment = self._hotspot_segment_id(next_cell)
             if target_segment is not None and target_segment != current_segment:
-                owner_robot = self._hotspot_traffic_ahead(robot, next_cell, hotspot_traffic.get(target_segment, []))
+                travellers = hotspot_traffic.get(target_segment, [])
+                if robot.id in in_planned_order:
+                    travellers = [entry for entry in travellers if entry[0].id not in in_planned_order]
+                owner_robot = self._hotspot_traffic_ahead(robot, next_cell, travellers)
                 if owner_robot is not None:
                     blocked.add(robot.id)
                     wait_edges[robot.id] = owner_robot.id
@@ -2913,6 +2944,7 @@ class WarehouseSimulation:
                 owner_robot = robots_by_id.get(reserved_owner_id)
                 if (
                     owner_robot is not None
+                    and not (robot.id in in_planned_order and owner_robot.id in in_planned_order)
                     and self._robot_motion_priority_key(owner_robot) <= priority_by_id[robot.id]
                     and not self._robot_is_ahead_of(robot, owner_robot)
                 ):

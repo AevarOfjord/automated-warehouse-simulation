@@ -182,6 +182,10 @@ class CorridorReservationManager:
             return corridor
         return None
 
+    def exclusive_segments(self) -> tuple[frozenset[tuple[int, int]], ...]:
+        """Cells of each aisle segment that holds one robot at a time."""
+        return tuple(frozenset(corridor.cell_set) for corridor in self.corridors if corridor.exclusive)
+
     def is_live_lane(self, cell: dict) -> bool:
         key = _cell_tuple(cell)
         if key in self._exclusive_cells:

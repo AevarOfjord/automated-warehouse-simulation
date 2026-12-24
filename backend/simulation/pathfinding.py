@@ -3,7 +3,7 @@ from __future__ import annotations
 from collections import deque
 from dataclasses import dataclass
 from heapq import heappop, heappush
-from typing import Optional
+from typing import AbstractSet as Set, Optional
 
 WAIT_COST = 0.82
 WAIT_STREAK_PENALTY = 0.32
@@ -12,6 +12,8 @@ TURN_COST = 0.12
 ROUTE_DEVIATION_COST = 0.16
 MAX_WAIT_STREAK = 3
 DYNAMIC_CONGESTION_MULTIPLIER = 0.28
+# Steps a robot is assumed to stay on the last cell of its path, to pick up or drop off there.
+GOAL_HOLD_STEPS = 22
 
 
 def _transition_allowed(
@@ -134,6 +136,29 @@ def _cost_to_goal(
     return costs
 
 
+@dataclass(frozen=True)
+class GoalMap:
+    """Distances from every cell to one goal. They ignore other robots, so repeated searches can share them."""
+
+    steps: dict[tuple[int, int], int]
+    costs: dict[tuple[int, int], float]
+
+
+def goal_map(
+    goal: dict,
+    navigability: list[list[bool]],
+    one_way_aisles: Optional[list[dict]] = None,
+    cell_cost_fn=None,
+) -> GoalMap:
+    def congestion_cost(cell: dict) -> float:
+        return 0.0 if cell_cost_fn is None else DYNAMIC_CONGESTION_MULTIPLIER * float(cell_cost_fn(cell, cell, 0))
+
+    return GoalMap(
+        steps=_steps_to_goal(goal, navigability, one_way_aisles),
+        costs=_cost_to_goal(goal, navigability, one_way_aisles, congestion_cost),
+    )
+
+
 def _next_free_goal_steps(goal: dict, blocked_cells: set[tuple], max_horizon: int) -> list[Optional[int]]:
     """For each time step, the first step from then on at which the goal is free (None if there is none)."""
     next_free: list[Optional[int]] = [None] * (max_horizon + 1)
@@ -156,7 +181,37 @@ def a_star(
     one_way_aisles: Optional[list[dict]] = None,
     cell_cost_fn=None,
 ) -> list[dict]:
+    """Cheapest path for one robot that respects the constraints addressed to it."""
+    blocked_cells, blocked_edges = _index_constraints(robot_id, constraints or [])
+    return find_path(
+        start,
+        goal,
+        navigability,
+        blocked_cells,
+        blocked_edges,
+        max_horizon=max_horizon,
+        preferred_path=preferred_path,
+        one_way_aisles=one_way_aisles,
+        cell_cost_fn=cell_cost_fn,
+    )
+
+
+def find_path(
+    start: dict,
+    goal: dict,
+    navigability: list[list[bool]],
+    blocked_cells: Set[tuple],
+    blocked_edges: Set[tuple],
+    max_horizon: int = 120,
+    preferred_path: Optional[list[dict]] = None,
+    one_way_aisles: Optional[list[dict]] = None,
+    cell_cost_fn=None,
+    known_distances: Optional[GoalMap] = None,
+) -> list[dict]:
     """A* with parent-pointer path reconstruction.
+
+    ``blocked_cells`` holds (col, row, step) and ``blocked_edges`` (from col, from row, to col,
+    to row, step). Returns just the start when there is no path.
 
     Avoids copying the growing path list at every heap push (was O(n²) memory).
     Each node stores only its parent key; path is reconstructed once on goal reach.
@@ -167,7 +222,6 @@ def a_star(
     at every time step. A lone route has nothing to wait for, so it uses plain distance.
     ``cell_cost_fn`` must depend only on the cell entered; its result is cached per cell.
     """
-    blocked_cells, blocked_edges = _index_constraints(robot_id, constraints or [])
     preferred_keys = [cell_key(cell) for cell in preferred_path] if preferred_path else []
     congestion_costs: dict[tuple[int, int], float] = {}
 
@@ -198,8 +252,8 @@ def a_star(
     timeless = not has_reservations and not preferred_keys
     visited: set[tuple[int, int, int, int]] = set()
     if has_reservations:
-        steps = _steps_to_goal(goal, navigability, one_way_aisles)
-        route_costs = _cost_to_goal(goal, navigability, one_way_aisles, congestion_cost_at)
+        distances = known_distances or goal_map(goal, navigability, one_way_aisles, cell_cost_fn)
+        steps, route_costs = distances.steps, distances.costs
         next_free = _next_free_goal_steps(goal, blocked_cells, max_horizon)
     start_key = (start["col"], start["row"], 0, 0, 0, 0)
 
@@ -278,6 +332,30 @@ def a_star(
     return [start]
 
 
+def path_cost(path: list[dict], preferred_path: Optional[list[dict]] = None, cell_cost_fn=None) -> float:
+    """What ``find_path`` charges for a path: moves, waits, turns, congestion and leaving the preferred route."""
+    cost = 0.0
+    heading = (0, 0)
+    wait_streak = 0
+    for t in range(1, len(path)):
+        current, nxt = path[t - 1], path[t]
+        step = (nxt["col"] - current["col"], nxt["row"] - current["row"])
+        if step == (0, 0):
+            wait_streak = min(MAX_WAIT_STREAK, wait_streak + 1)
+            cost += WAIT_COST + WAIT_STREAK_PENALTY * (wait_streak - 1)
+        else:
+            wait_streak = 0
+            cost += STRAIGHT_MOVE_COST
+            if heading != (0, 0) and step != heading:
+                cost += TURN_COST
+        heading = step
+        if preferred_path and t < len(preferred_path) and preferred_path[t] != nxt:
+            cost += ROUTE_DEVIATION_COST
+        if cell_cost_fn is not None:
+            cost += DYNAMIC_CONGESTION_MULTIPLIER * float(cell_cost_fn(nxt, nxt, 0))
+    return cost
+
+
 def edge_crosses(a1: dict, a2: dict, b1: dict, b2: dict) -> bool:
     return a1 == b2 and a2 == b1
 
@@ -308,7 +386,7 @@ def _reserve_path(
     # Hold the final cell well past path end so other robots don't crowd in while
     # this robot performs a pickup or deposit action (each takes up to 10 ticks).
     final = path[-1]
-    for hold_time in range(len(path), len(path) + 22):
+    for hold_time in range(len(path), len(path) + GOAL_HOLD_STEPS):
         reservations[(final["col"], final["row"], hold_time)] = robot_id
 
 

@@ -20,6 +20,24 @@
       }
     },
     {
+      "id": "joint_planning",
+      "label": "Joint planning",
+      "description": "Balanced settings, but robots' paths are planned together instead of one by one. Compare it with Balanced to see what the planner changes.",
+      "plugins": {
+        "dispatch": "dispatch_balanced_v1",
+        "slotting": "slotting_adaptive_v1",
+        "traffic": "traffic_joint_v1",
+        "stationScheduling": "station_scheduling_balanced_v1"
+      },
+      "tuning": {
+        "maxTasksInFlight": 18,
+        "replanMinIntervalTicks": 6,
+        "dockApproachLimit": 3,
+        "storagePolicyIntervalTicks": 60,
+        "outboundRequestsPerWorker": 3
+      }
+    },
+    {
       "id": "throughput",
       "label": "Throughput",
       "description": "Favor higher task concurrency and faster replans to maximize flow.",

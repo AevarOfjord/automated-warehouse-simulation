@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from io import StringIO
 import importlib.util
 import os
@@ -13,6 +13,7 @@ import sysconfig
 import time
 from typing import Callable, Optional
 
+from .joint_planning import CONFLICT_WINDOW, MAX_EXPANSIONS, PYTHON_MAX_EXPANSIONS, conflict_based_plan
 from .pathfinding import a_star, prioritized_plan
 
 
@@ -26,6 +27,10 @@ NATIVE_MODULE_NAME = "warehouse_planner_ext"
 class PlannerConfig:
     planning_window: int = 120
     commit_horizon: int = 12
+    # Plan robots together with conflict-based search instead of one by one in priority order.
+    joint: bool = False
+    conflict_window: int = CONFLICT_WINDOW
+    max_expansions: int = MAX_EXPANSIONS
 
 
 @dataclass(frozen=True)
@@ -34,6 +39,8 @@ class PlannerEnvironment:
     one_way_aisles: list[dict]
     choke_points: set[tuple[int, int]]
     buffered_cells: set[tuple[int, int]]
+    # Aisle segments that traffic control gives to one robot at a time. Only the joint planner uses this.
+    exclusive_segments: tuple[frozenset[tuple[int, int]], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -49,6 +56,8 @@ class PlanPathsRequest:
     preferred_paths: dict[int, list[dict]]
     environment: PlannerEnvironment
     traffic: PlannerTrafficState
+    # Robots in fixed_paths that are driving and could give way. Only the joint planner uses this.
+    adjustable: list[dict] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -57,6 +66,11 @@ class PlanPathsResult:
     committed_paths: dict[int, list[dict]]
     conflicts_resolved: int
     total_nodes: int
+    # Steps for which the paths are free of collisions if robots keep the planned order. 0 if unknown.
+    ordered_steps: int = 0
+    # Joint planning only: choices the search tried, and whether it found collision-free paths.
+    expansions: int = 0
+    solved: bool = True
 
 
 @dataclass(frozen=True)
@@ -104,6 +118,9 @@ def _cell_cost_table(request: PlanPathsRequest) -> list[tuple[int, int, float]]:
 
 class FleetPlanner:
     def plan_paths(self, request: PlanPathsRequest) -> PlanPathsResult:
+        raise NotImplementedError
+
+    def plan_jointly(self, request: PlanPathsRequest) -> PlanPathsResult:
         raise NotImplementedError
 
     def route_single_agent(
@@ -173,6 +190,35 @@ class PythonRollingHorizonPlanner(FleetPlanner):
             total_nodes=total_nodes,
         )
 
+    def plan_jointly(self, request: PlanPathsRequest) -> PlanPathsResult:
+        plan = conflict_based_plan(
+            request.active,
+            request.goals,
+            request.environment.navigability,
+            request.fixed_paths,
+            request.preferred_paths,
+            request.adjustable,
+            one_way_aisles=request.environment.one_way_aisles,
+            cell_cost_fn=request.traffic.cell_cost_fn,
+            choke_points=request.environment.choke_points,
+            buffered_cells=request.environment.buffered_cells,
+            exclusive_segments=request.environment.exclusive_segments,
+            max_horizon=self.config.planning_window,
+            window=self.config.conflict_window,
+            max_expansions=min(self.config.max_expansions, PYTHON_MAX_EXPANSIONS),
+        )
+        return PlanPathsResult(
+            paths=plan.paths,
+            committed_paths={
+                robot_id: path[: max(1, self.config.commit_horizon + 1)] for robot_id, path in plan.paths.items()
+            },
+            conflicts_resolved=plan.conflicts_resolved,
+            total_nodes=sum(len(path) for path in plan.paths.values()),
+            ordered_steps=self.config.conflict_window if plan.solved else 0,
+            expansions=plan.expansions,
+            solved=plan.solved,
+        )
+
     def route_single_agent(
         self,
         start: dict,
@@ -221,6 +267,7 @@ class NativeRollingHorizonPlanner(PythonRollingHorizonPlanner):
         compile_cmd = [
             *build_shared,
             "-O3",
+            "-fPIC",
             "-std=c++20",
             "-Wall",
             "-Wextra",
@@ -246,7 +293,7 @@ class NativeRollingHorizonPlanner(PythonRollingHorizonPlanner):
         spec.loader.exec_module(module)
         return module
 
-    def _serialize_plan_request(self, request: PlanPathsRequest) -> str:
+    def _serialize_plan_request(self, request: PlanPathsRequest, *, joint: bool = False) -> str:
         height = len(request.environment.navigability)
         width = len(request.environment.navigability[0]) if height else 0
         blocked_cells = [
@@ -265,14 +312,31 @@ class NativeRollingHorizonPlanner(PythonRollingHorizonPlanner):
         fixed_paths = [f"{robot_id} {_encode_path(path)}" for robot_id, path in sorted(request.fixed_paths.items())]
         preferred_paths = [f"{robot_id} {_encode_path(path)}" for robot_id, path in sorted(request.preferred_paths.items())]
 
-        active = [
-            f"{robot['id']} {robot['cell']['col']} {robot['cell']['row']} {robot.get('priorityRank', {'CROSS_DOCK': 0, 'RETRIEVE': 1, 'STORE': 2, 'REPLENISH': 3, 'CHARGE': 4, 'RECOVERY': 5, 'PARK': 6}.get(robot.get('taskType', 'PARK'), 7))}"
-            for robot in request.active
-        ]
+        def robot_lines(robots: list[dict]) -> list[str]:
+            return [
+                f"{robot['id']} {robot['cell']['col']} {robot['cell']['row']} {robot.get('priorityRank', {'CROSS_DOCK': 0, 'RETRIEVE': 1, 'STORE': 2, 'REPLENISH': 3, 'CHARGE': 4, 'RECOVERY': 5, 'PARK': 6}.get(robot.get('taskType', 'PARK'), 7))}"
+                for robot in robots
+            ]
+
+        active = robot_lines(request.active)
         goals = [f"{robot_id} {goal['col']} {goal['row']}" for robot_id, goal in sorted(request.goals.items())]
 
+        joint_lines: list[str] = []
+        if joint:
+            segments = [
+                _encode_path([{"col": col, "row": row} for col, row in sorted(segment)])
+                for segment in request.environment.exclusive_segments
+            ]
+            joint_lines = [
+                f"SEARCH {self.config.conflict_window} {self.config.max_expansions}",
+                f"ADJUSTABLE {len(request.adjustable)}",
+                *robot_lines(request.adjustable),
+                f"SEGMENTS {len(segments)}",
+                *segments,
+            ]
+
         lines = [
-            "PLAN",
+            "JOINT" if joint else "PLAN",
             f"WINDOW {self.config.planning_window}",
             f"COMMIT {self.config.commit_horizon}",
             f"GRID {width} {height}",
@@ -294,11 +358,12 @@ class NativeRollingHorizonPlanner(PythonRollingHorizonPlanner):
             *active,
             f"GOALS {len(goals)}",
             *goals,
+            *joint_lines,
             "END",
         ]
         return "\n".join(lines) + "\n"
 
-    def _read_plan_result(self, output: str, stderr: str) -> PlanPathsResult:
+    def _read_plan_result(self, output: str, stderr: str, *, joint: bool = False) -> PlanPathsResult:
         stream = StringIO(output)
         first = stream.readline().strip()
         if first != "OK":
@@ -310,6 +375,15 @@ class NativeRollingHorizonPlanner(PythonRollingHorizonPlanner):
             raise RuntimeError("native planner returned malformed header")
         conflicts_resolved = int(conflicts_line[1])
         total_nodes = int(nodes_line[1])
+
+        solved = True
+        expansions = 0
+        if joint:
+            search_line = stream.readline().strip().split()
+            if search_line[:1] != ["SEARCH"]:
+                raise RuntimeError("native planner omitted search section")
+            solved = search_line[1] == "1"
+            expansions = int(search_line[2])
 
         paths: dict[int, list[dict]] = {}
         committed_paths: dict[int, list[dict]] = {}
@@ -339,12 +413,19 @@ class NativeRollingHorizonPlanner(PythonRollingHorizonPlanner):
             committed_paths=committed_paths,
             conflicts_resolved=conflicts_resolved,
             total_nodes=total_nodes,
+            ordered_steps=self.config.conflict_window if joint and solved else 0,
+            expansions=expansions,
+            solved=solved,
         )
 
     def plan_paths(self, request: PlanPathsRequest) -> PlanPathsResult:
         payload = self._serialize_plan_request(request)
         output = self._module.plan(payload)
         return self._read_plan_result(output, "")
+
+    def plan_jointly(self, request: PlanPathsRequest) -> PlanPathsResult:
+        payload = self._serialize_plan_request(request, joint=True)
+        return self._read_plan_result(self._module.plan(payload), "", joint=True)
 
 
 class RollingHorizonPlanner(FleetPlanner):
@@ -368,6 +449,13 @@ class RollingHorizonPlanner(FleetPlanner):
             self.impl = PythonRollingHorizonPlanner(self.config)
 
     def plan_paths(self, request: PlanPathsRequest) -> PlanPathsResult:
+        """Plan in the configured way. If the joint search gives up, plan in priority order instead."""
+        if self.config.joint:
+            result = self.impl.plan_jointly(request)
+            if result.solved:
+                return result
+            fallback = self.impl.plan_paths(request)
+            return replace(fallback, expansions=result.expansions, solved=False)
         return self.impl.plan_paths(request)
 
     def route_single_agent(
@@ -596,14 +684,7 @@ class PlannerFacade(FleetPlanner):
             ) or preferred_paths.get(robot_id, [])
         started_ns = time.perf_counter_ns()
         result = self.local_planner.plan_paths(
-            PlanPathsRequest(
-                active=request.active,
-                goals=request.goals,
-                fixed_paths=request.fixed_paths,
-                preferred_paths=preferred_paths,
-                environment=request.environment,
-                traffic=request.traffic,
-            )
+            replace(request, preferred_paths=preferred_paths)
         )
         self._record_local_ms(started_ns)
         return result
